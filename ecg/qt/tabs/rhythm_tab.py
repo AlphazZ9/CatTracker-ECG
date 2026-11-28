@@ -114,8 +114,12 @@ class RhythmTab(QtWidgets.QScrollArea):
         trow.addWidget(help_badge(
             "Click: that beat in Signal\n"
             "Right click: the next flagged beat\n"
-            "Ctrl + wheel: zoom the time (over the left axis: the vertical scale)\n"
-            "Drag: move · Reset zoom: the whole charts"))
+            "Wheel: zoom the time, as on the ECG (over the left axis: the vertical "
+            "scale)\n"
+            "Drag: move the time · the bar under the charts: Home, Back, Forward, "
+            "Pan, Zoom, Save\n"
+            "Poincaré, entropy, spectrum, distribution: Ctrl + wheel\n"
+            "Reset zoom: every chart whole"))
         trow.addSpacing(6)
         self.lbl_flagged = QtWidgets.QLabel("")
         self.lbl_flagged.setProperty("muted", True)
@@ -133,8 +137,7 @@ class RhythmTab(QtWidgets.QScrollArea):
         self.btn_spikes.toggled.connect(self._spikes_toggled)
         trow.addWidget(self.btn_spikes)
         self.btn_reset_zoom = QtWidgets.QPushButton("Reset zoom")
-        self.btn_reset_zoom.setToolTip("Every chart of the page back to its whole view "
-                                       "(Ctrl + wheel zooms, a drag moves)")
+        self.btn_reset_zoom.setToolTip("Every chart of the page back to its whole view")
         self.btn_reset_zoom.clicked.connect(lambda: self.charts.reset_zoom())
         trow.addWidget(self.btn_reset_zoom)
         sec1 = QtWidgets.QWidget()
@@ -145,11 +148,15 @@ class RhythmTab(QtWidgets.QScrollArea):
         left.setSpacing(4)
         left.addWidget(self.charts.tacho_rr, 1)
         left.addWidget(self.charts.tacho, 1)
-        # The legend of the marks only (the interactions are behind the "?").
+        # Under the tachograms, the toolbar of the ECG trace (Home, Back,
+        # Forward, Pan, Zoom, Save) with the legend of the marks beside it
+        # (the interactions are behind the "?").
         hint = QtWidgets.QLabel("▲ / ▼ beyond the scale  ·  ○ excluded  ·  bold line: "
                                 "9-beat median")
         hint.setProperty("muted", True)
-        left.addWidget(hint)
+        hint.setContentsMargins(12, 0, 0, 0)
+        self.charts.tacho_nav.add_widget(hint)
+        left.addWidget(self.charts.tacho_nav)
         s1.addLayout(left, 3)
         right = QtWidgets.QVBoxLayout()
         right.setSpacing(4)

@@ -327,10 +327,16 @@ annotations shaded and the flagged beats (sudden acceleration / deceleration)
 circled. Their scale leaves out the rare extreme beats (0.5th–99.5th
 percentile; the ones beyond are marked at the edge). Click a point and the
 Signal page shows that beat; a right click goes to the next flagged beat.
-**Ctrl + wheel** zooms the time of both charts together (over the left axis:
-the vertical scale), a drag moves them, **Reset zoom** brings every chart of
-the page back to its whole view; Poincaré, entropy, spectrum and RR
-distribution zoom the same way (a plain wheel scrolls the page). The RR
+The tachograms zoom as the ECG trace: the **wheel** zooms the time of both
+charts together around the pointer (0.8 or 1.25 times per notch; over the
+left axis: the vertical scale), a drag moves them, and the bar under them
+holds the same tools as the trace's: **Home** (the whole charts), **Back /
+Forward**, **Pan**, **Zoom** (a box: left button in, right button out; a flat
+box zooms the time only), **Save** (the two charts as a PNG image) and the
+pointer's time and value. Over them the wheel zooms instead of scrolling the
+page. **Reset zoom** brings every chart of the page back to its whole view;
+Poincaré, entropy, spectrum and RR distribution zoom with **Ctrl + wheel**
+(a plain wheel scrolls the page over them). The RR
 distribution carries the triangular-index fit (HTI and TINN, dashed), as the
 export does. **▲▼ Spike markers** shows or hides the flagged
 beats; **Review** centres the next one on the Signal page. On the right, the

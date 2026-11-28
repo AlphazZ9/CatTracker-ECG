@@ -69,23 +69,93 @@ def _alpha(color: str, a: int) -> QtGui.QColor:
     return c
 
 
+WHEEL_STEP = 0.8            # one wheel notch: a view 0.8 times as long (or 1.25), as the ECG
+MIN_SPAN_FRACTION = 1e-3    # the time zoom stops at this share of the whole chart
+
+
 class _ZoomBox(pg.ViewBox):
     """The view of a zoomable chart: Ctrl + wheel zooms (on the plot the time
-    axis only when *time_only*, on an axis that axis), a drag pans."""
+    axis only when *time_only*, on an axis that axis), a drag pans.
+
+    With *tk_wheel* (the tachograms) the wheel zooms the time as on the ECG
+    trace: 0.8 / 1.25 times per notch around the pointer, within the chart
+    drawn. *mode* is the tool of the chart's bar (ChartNav): "" (a drag
+    moves the time), "pan" (both axes; a right drag stretches) or "zoom" (a
+    box: left zooms in, right zooms out; a flat box the time only, a narrow
+    one the height only); *nav* is told of the views the tools make."""
 
     def __init__(self) -> None:
         super().__init__()
         self.time_only = False
+        self.tk_wheel = False
+        self.mode = ""
+        self.nav = None
 
     def wheelEvent(self, ev, axis=None):  # noqa: N802 (Qt name)
+        if self.tk_wheel and axis is None:
+            ev.accept()
+            delta = ev.delta()
+            if not delta or ev.orientation() == QtCore.Qt.Orientation.Horizontal:
+                return
+            (x0, x1), _y = self.viewRange()
+            cur = max(x1 - x0, 1e-12)
+            lo, hi = self.nav.full_x() if self.nav is not None else (x0, x1)
+            full = max(hi - lo, 1e-12)
+            new = min(full, max(full * MIN_SPAN_FRACTION, cur * WHEEL_STEP ** (delta / 120.0)))
+            x = float(self.mapToView(ev.pos()).x())
+            frac = min(1.0, max(0.0, (x - x0) / cur))
+            start = max(lo, min(x - frac * new, hi - new))
+            self.setXRange(start, start + new, padding=0)
+            return
         if axis is None and self.time_only:
             axis = 0
         super().wheelEvent(ev, axis)
 
     def mouseDragEvent(self, ev, axis=None):  # noqa: N802 (Qt name)
+        left = ev.button() == QtCore.Qt.MouseButton.LeftButton
+        right = ev.button() == QtCore.Qt.MouseButton.RightButton
+        if self.mode == "zoom" and axis is None and (left or right):
+            self._box_zoom(ev, out=right)
+            return
+        if self.mode == "pan":
+            if ev.isStart() and self.nav is not None:
+                self.nav.mark()
+            super().mouseDragEvent(ev, axis)
+            if ev.isFinish() and self.nav is not None:
+                self.nav.push()
+            return
         if axis is None and self.time_only:
             axis = 0
         super().mouseDragEvent(ev, axis)
+
+    def _box_zoom(self, ev, out: bool) -> None:
+        """Matplotlib's zoom to a box (as the ECG trace's Zoom tool)."""
+        from ecg.qt.widgets.ecg_plot import ZOOM_MIN_PX, _zoom_out
+        ev.accept()
+        p0, p1 = ev.buttonDownPos(), ev.pos()
+        if not ev.isFinish():
+            self.updateScaleBox(p0, p1)
+            return
+        self.rbScaleBox.hide()
+        dx, dy = abs(p1.x() - p0.x()), abs(p1.y() - p0.y())
+        if dx < ZOOM_MIN_PX and dy < ZOOM_MIN_PX:
+            return
+        a, b = self.mapToView(p0), self.mapToView(p1)
+        bx0, bx1 = sorted((float(a.x()), float(b.x())))
+        by0, by1 = sorted((float(a.y()), float(b.y())))
+        (vx0, vx1), (vy0, vy1) = self.viewRange()
+        if dx < ZOOM_MIN_PX:
+            bx0, bx1 = vx0, vx1
+        if dy < ZOOM_MIN_PX:
+            by0, by1 = vy0, vy1
+        if out:
+            bx0, bx1 = _zoom_out(vx0, vx1, bx0, bx1) if dx >= ZOOM_MIN_PX else (vx0, vx1)
+            by0, by1 = _zoom_out(vy0, vy1, by0, by1) if dy >= ZOOM_MIN_PX else (vy0, vy1)
+        if self.nav is not None:
+            self.nav.mark()
+        self.setRange(xRange=(bx0, bx1), yRange=(by0, by1), padding=0)
+        if self.nav is not None:
+            self.nav.push()
 
 
 class _Chart(pg.PlotWidget):
@@ -97,6 +167,7 @@ class _Chart(pg.PlotWidget):
         self._box = _ZoomBox()
         super().__init__(parent, viewBox=self._box)
         self._zoom = False
+        self._plain_wheel = False         # the wheel zooms without Ctrl (ChartNav)
         self._home: "Optional[list]" = None
         self.setMenuEnabled(False)
         self.hideButtons()
@@ -121,7 +192,7 @@ class _Chart(pg.PlotWidget):
 
     def wheelEvent(self, ev: QtGui.QWheelEvent) -> None:  # noqa: N802 (Qt name)
         ctrl = bool(ev.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier)
-        if self._zoom and ctrl:
+        if self._zoom and (ctrl or self._plain_wheel):
             super().wheelEvent(ev)
             ev.accept()
         else:
@@ -259,6 +330,10 @@ class RhythmCharts(QtCore.QObject):
             chart.enable_zoom(time_only=True)
         for chart in (self.poincare, self.mse, self.psd, self.hist):
             chart.enable_zoom()
+        # The tachograms zoom as the ECG trace: the plain wheel, and the Tk
+        # toolbar under them (Home, Back, Forward, Pan, Zoom, Save).
+        from ecg.qt.widgets.chart_nav import ChartNav
+        self.tacho_nav = ChartNav([(self.tacho_rr, "RR", "ms"), (self.tacho, "HR", "bpm")])
 
         self.apply_palette(theme.current())
 
@@ -267,6 +342,7 @@ class RhythmCharts(QtCore.QObject):
         for chart in (self.tacho, self.tacho_rr, self.poincare, self.mse, self.psd,
                       self.hist):
             chart.go_home()
+        self.tacho_nav.reset()
 
     # ── data ────────────────────────────────────────────────
     def set_results(self, results: "Optional[dict]", spikes: "Optional[np.ndarray]" = None,
@@ -286,6 +362,7 @@ class RhythmCharts(QtCore.QObject):
         for chart in (self.tacho, self.tacho_rr, self.poincare, self.mse, self.psd,
                       self.hist):
             chart.set_home()                  # what Reset zoom comes back to
+        self.tacho_nav.reset()
 
     def set_unit(self, unit: str) -> None:
         """Kept for callers of the former HR / RR switch: both are drawn."""
@@ -524,6 +601,7 @@ class RhythmCharts(QtCore.QObject):
     def apply_palette(self, p: "theme.Palette") -> None:
         for chart in (self.tacho, self.tacho_rr, self.poincare, self.mse, self.psd, self.hist):
             chart.style(p)
+        self.tacho_nav.apply_palette(p)
         self.r_line.setPen(pg.mkPen(_alpha(p.TEXT, 50), width=1))
         # 1 px pens and no grid on the tachograms: a wider pen is drawn segment
         # by segment and a translucent grid on every frame -- with ~72 000

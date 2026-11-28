@@ -165,40 +165,89 @@ def test_tab_states_follow_the_freshness(qtbot, analysed):
     assert not w.tabs.tabToolTip(i).startswith(f"{TAB_HRV}: up to date")
 
 
-def test_the_tachograms_zoom_and_come_back(qtbot):
-    """Ctrl + wheel zooms the time of both tachograms (one axis), Reset zoom
-    brings every chart back to its drawn view; a plain wheel is left to the
-    page (it scrolls)."""
+def test_the_tachograms_zoom_and_come_back(qtbot, tmp_path):
+    """The tachograms zoom as the ECG trace: the plain wheel zooms the time
+    (0.8 times per notch, both lanes on one axis, never past the whole);
+    their bar: a box zoom, Back / Forward / Home, Save; Reset zoom brings
+    every chart back to its drawn view."""
     import numpy as np
     from PySide6 import QtCore, QtGui
     from ecg.qt.widgets.rhythm_charts import RhythmCharts
     charts = RhythmCharts()
-    for c in (charts.tacho, charts.tacho_rr):
+    nav = charts.tacho_nav
+    for c in (charts.tacho, charts.tacho_rr, nav):
         qtbot.addWidget(c)
+    for c in (charts.tacho, charts.tacho_rr):
         c.resize(600, 200)
         c.show()
     rng = np.random.default_rng(0)
     rr = 115 + rng.normal(0, 3, 600)
     charts.set_results({"rr_ms": rr, "rr_t_s": np.cumsum(rr) / 1000.0,
                         "rr_valid": np.ones(len(rr), bool)})
-    home = charts.tacho.getPlotItem().getViewBox().viewRange()[0]
+    vb = charts.tacho.getPlotItem().getViewBox()
+    home = vb.viewRange()[0]
 
-    def wheel(chart, ctrl: bool) -> None:
+    def wheel(chart, ctrl: bool = False, delta: int = 120) -> None:
         pos = QtCore.QPointF(300, 100)
         mods = (QtCore.Qt.KeyboardModifier.ControlModifier if ctrl
                 else QtCore.Qt.KeyboardModifier.NoModifier)
         ev = QtGui.QWheelEvent(pos, chart.mapToGlobal(pos.toPoint()).toPointF(),
-                               QtCore.QPoint(0, 0), QtCore.QPoint(0, 120),
+                               QtCore.QPoint(0, 0), QtCore.QPoint(0, delta),
                                QtCore.Qt.MouseButton.NoButton, mods,
                                QtCore.Qt.ScrollPhase.NoScrollPhase, False)
         chart.wheelEvent(ev)
 
-    wheel(charts.tacho, ctrl=False)
-    assert charts.tacho.getPlotItem().getViewBox().viewRange()[0] == home
-    wheel(charts.tacho, ctrl=True)
-    zoomed = charts.tacho.getPlotItem().getViewBox().viewRange()[0]
-    assert zoomed[1] - zoomed[0] < home[1] - home[0]
+    wheel(charts.tacho)                                     # no Ctrl needed
+    zoomed = vb.viewRange()[0]
+    assert abs((zoomed[1] - zoomed[0]) - 0.8 * (home[1] - home[0])) < 1e-6
     # the RR lane follows (one time axis)
     assert np.allclose(charts.tacho_rr.getPlotItem().getViewBox().viewRange()[0], zoomed)
+    for _ in range(20):
+        wheel(charts.tacho_rr, delta=-120)                  # out: never past the whole
+    assert np.allclose(vb.viewRange()[0], home)
+    wheel(charts.tacho, ctrl=True)
+    assert vb.viewRange()[0][1] - vb.viewRange()[0][0] < home[1] - home[0]
+
+    # The Zoom tool: a box (time and height), then Back / Forward / Home.
+    class Drag:
+        def __init__(self, p0, p1):
+            self.p0, self.p1 = p0, p1
+
+        def button(self):
+            return QtCore.Qt.MouseButton.LeftButton
+
+        def buttonDownPos(self, *_a):
+            return self.p0
+
+        def pos(self):
+            return self.p1
+
+        def isStart(self):
+            return False
+
+        def isFinish(self):
+            return True
+
+        def accept(self):
+            pass
+
+    before = vb.viewRange()
+    nav.set_mode("zoom")
+    r = vb.boundingRect()
+    vb.mouseDragEvent(Drag(QtCore.QPointF(r.width() * 0.3, r.height() * 0.2),
+                           QtCore.QPointF(r.width() * 0.6, r.height() * 0.8)))
+    boxed = vb.viewRange()
+    assert boxed[0][1] - boxed[0][0] < before[0][1] - before[0][0]
+    assert boxed[1][1] - boxed[1][0] < before[1][1] - before[1][0]
+    nav.go_back()
+    assert np.allclose(vb.viewRange()[0], before[0])        # the view before the box
+    nav.go_forward()
+    assert np.allclose(vb.viewRange()[0], boxed[0])
+    nav.go_home()
+    assert np.allclose(vb.viewRange()[0], home) and not nav.act_back.isEnabled()
+    nav.set_mode("")
+    out = nav.save_image(str(tmp_path / "tachos.png"))
+    assert out and (tmp_path / "tachos.png").stat().st_size > 1000
+    wheel(charts.tacho)
     charts.reset_zoom()
-    assert np.allclose(charts.tacho.getPlotItem().getViewBox().viewRange()[0], home)
+    assert np.allclose(vb.viewRange()[0], home)
