@@ -168,10 +168,21 @@ narrow the view. **RR · HR · Quality** (ECG card) shows or hides the RR,
 heart-rate and beat-quality lanes under the trace (beat quality: correlation
 with the recording's beat template, 0.90 dashed).
 
-The row at the foot of the page reads the signal quality ("Quality 100/100 ·
-good"), the agreement of the other detectors after **Check agreement**, the
-**Beats to check** flagged on the tachogram after Analyze (‹ / › centre the
-previous / next one), **Review artifacts** and the analysis window.
+The **Signal quality** panel at the right gives the score out of 100 in the
+colour of its grade (green from 85, orange from 60, red below), the template
+correlation and the beats and time below 0.90, then each beat's correlation
+over time and its histogram. Both charts start a little under the bulk of the
+beats, so the band near 1 where most of them lie is readable: the few beats
+below show at the edge (a red triangle over time, one red bar at the left of
+the histogram). Beats are green from 0.95, amber between 0.90 and 0.95, red
+below; the dashed line is 0.90. Under it, **Review artifacts…** and **Check
+agreement** (the agreement of the other detectors shows at the foot of the
+page). **Beats to check** (‹ / ›) centres the beats flagged on the tachogram
+after Analyze.
+
+In a narrow window, the bars give way rather than cut their buttons:
+**Annotations** and **Noisy regions** are then in **More**, and the header
+drops the version and "Not saved".
 
 **Edit peaks** and **Mark noise** work one at a time (and not while a zoom
 tool is on). With **Edit peaks**, left click near a peak to exclude / restore
@@ -316,10 +327,16 @@ annotations shaded and the flagged beats (sudden acceleration / deceleration)
 circled. Their scale leaves out the rare extreme beats (0.5th–99.5th
 percentile; the ones beyond are marked at the edge). Click a point and the
 Signal page shows that beat; a right click goes to the next flagged beat.
-**Ctrl + wheel** zooms the time of both charts together (over the left axis:
-the vertical scale), a drag moves them, **Reset zoom** brings every chart of
-the page back to its whole view; Poincaré, entropy, spectrum and RR
-distribution zoom the same way (a plain wheel scrolls the page). The RR
+The tachograms zoom as the ECG trace: the **wheel** zooms the time of both
+charts together around the pointer (0.8 or 1.25 times per notch; over the
+left axis: the vertical scale), a drag moves them, and the bar under them
+holds the same tools as the trace's: **Home** (the whole charts), **Back /
+Forward**, **Pan**, **Zoom** (a box: left button in, right button out; a flat
+box zooms the time only), **Save** (the two charts as a PNG image) and the
+pointer's time and value. Over them the wheel zooms instead of scrolling the
+page. **Reset zoom** brings every chart of the page back to its whole view;
+Poincaré, entropy, spectrum and RR distribution zoom with **Ctrl + wheel**
+(a plain wheel scrolls the page over them). The RR
 distribution carries the triangular-index fit (HTI and TINN, dashed), as the
 export does. **▲▼ Spike markers** shows or hides the flagged
 beats; **Review** centres the next one on the Signal page. On the right, the
