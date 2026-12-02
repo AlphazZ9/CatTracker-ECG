@@ -251,3 +251,33 @@ def test_the_tachograms_zoom_and_come_back(qtbot, tmp_path):
     wheel(charts.tacho)
     charts.reset_zoom()
     assert np.allclose(vb.viewRange()[0], home)
+
+
+def test_poincare_ellipse_is_drawn_and_pairs_beyond_the_scale_marked(qtbot):
+    """The SD1 / SD2 ellipse reaches the screen (the time-series downsampling
+    dropped it), and each pair beyond the drawn scale has its triangle at the
+    edge, placed again as the view moves."""
+    import numpy as np
+    import pandas as pd
+    from ecg.qt.widgets.rhythm_charts import RhythmCharts
+    charts = RhythmCharts()
+    qtbot.addWidget(charts.poincare)
+    charts.poincare.resize(400, 400)
+    charts.poincare.show()
+    rng = np.random.default_rng(1)
+    rr = 115 + rng.normal(0, 3, 800)
+    rr[[100, 300, 500]] = (230.0, 60.0, 240.0)              # a few extreme intervals
+    nl = pd.DataFrame({"HRV_SD1": [2.5], "HRV_SD2": [3.5]})
+    charts.set_results({"rr_ms": rr, "rr_t_s": np.cumsum(rr) / 1000.0,
+                        "rr_valid": np.ones(len(rr), bool), "hrv_nonlin": nl})
+    x, _y = charts.p_ellipse.getData()                      # what is drawn
+    assert x is not None and len(x) > 50
+    a, b = charts._p_pairs
+    (x0, x1), (y0, y1) = charts.poincare.getPlotItem().getViewBox().viewRange()
+    out = int(((a < x0) | (a > x1) | (b < y0) | (b > y1)).sum())
+    assert out > 0 and charts.poincare_beyond == out and len(charts.p_edge.data) == out
+    ex, ey = charts.p_edge.getData()
+    assert (ex >= x0).all() and (ex <= x1).all() and (ey >= y0).all() and (ey <= y1).all()
+    charts.poincare.getPlotItem().getViewBox().setRange(xRange=(0, 300), yRange=(0, 300),
+                                                         padding=0)
+    assert len(charts.p_edge.data) == 0                     # all in view: no marks

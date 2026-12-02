@@ -294,8 +294,23 @@ class RhythmCharts(QtCore.QObject):
         self.p_identity = pg.PlotDataItem()
         self.p_points = pg.ScatterPlotItem(size=4, symbol="o")
         self.p_ellipse = pg.PlotDataItem()
-        for item in (self.p_identity, self.p_points, self.p_ellipse):
+        # The pairs beyond the scale: a small triangle at the edge, pointing
+        # where they are (as on the tachograms); placed again as the view moves.
+        self.p_edge = pg.ScatterPlotItem(size=7)
+        for item in (self.p_identity, self.p_points, self.p_ellipse, self.p_edge):
             self.poincare.addItem(item)
+        # No downsampling of the ellipse and the identity line (set on them
+        # once added: the plot gives its own setting to what it adds): made
+        # for long time series, it dropped the SD1 / SD2 ellipse (a closed
+        # curve, its first and last x equal) from the screen.
+        for item in (self.p_identity, self.p_ellipse):
+            item.setDownsampling(ds=1, auto=False)
+        self.p_ellipse.setZValue(3)
+        self.p_edge.setZValue(4)
+        self._p_pairs: "Optional[tuple]" = None
+        self.poincare_beyond = 0                 # pairs beyond the drawn scale
+        self.poincare.getPlotItem().getViewBox().sigRangeChanged.connect(
+            lambda *_a: self._place_poincare_edges())
         self.mse = _Chart()
         self.mse.setMinimumHeight(85)
         self.mse.setLabel("bottom", "Scale factor")
@@ -438,8 +453,11 @@ class RhythmCharts(QtCore.QObject):
     def _draw_poincare(self) -> None:
         r = self._results
         if r is None or r.get("rr_ms") is None:
-            for item in (self.p_points, self.p_ellipse, self.p_identity, self.m_line):
+            for item in (self.p_points, self.p_ellipse, self.p_identity, self.m_line,
+                         self.p_edge):
                 item.setData([], [])
+            self._p_pairs = None
+            self.poincare_beyond = 0
             self.poincare.say("Click Analyze to see the Poincaré plot.")
             return
         from ecg.core.analysis import successive_valid_pairs
@@ -449,6 +467,8 @@ class RhythmCharts(QtCore.QObject):
         a, b = successive_valid_pairs(rr, valid)
         if len(a) < 1:
             self.poincare.say("Too few valid RR pairs.")
+            self._p_pairs = None
+            self.p_edge.setData([], [])
             return
         self.poincare.say("")
         self.p_points.setData(a, b)
@@ -456,8 +476,11 @@ class RhythmCharts(QtCore.QObject):
         lo, hi = rng if rng is not None else (float(min(a.min(), b.min())),
                                               float(max(a.max(), b.max())))
         self.p_identity.setData([lo, hi], [lo, hi])
+        self._p_pairs = (np.asarray(a, float), np.asarray(b, float))
         self.poincare.setXRange(lo, hi, padding=0)
         self.poincare.setYRange(lo, hi, padding=0)
+        self.poincare_beyond = int(((a < lo) | (a > hi) | (b < lo) | (b > hi)).sum())
+        self._place_poincare_edges()
         nl = r.get("hrv_nonlin")
         sd1 = sd2 = float("nan")
         try:
@@ -484,6 +507,30 @@ class RhythmCharts(QtCore.QObject):
         else:
             self.m_line.setData([], [])
             self.mse.say("No multiscale entropy (see the status above)")
+
+    def _place_poincare_edges(self) -> None:
+        """The pairs outside the view, each as a triangle on the edge it lies
+        beyond (the farther side when beyond two), pointing to it."""
+        pairs = getattr(self, "_p_pairs", None)
+        if pairs is None:
+            self.p_edge.setData([], [])
+            return
+        a, b = pairs
+        (x0, x1), (y0, y1) = self.poincare.getPlotItem().getViewBox().viewRange()
+        out = (a < x0) | (a > x1) | (b < y0) | (b > y1)
+        if not out.any():
+            self.p_edge.setData([], [])
+            return
+        ao, bo = a[out], b[out]
+        w, h = max(x1 - x0, 1e-9), max(y1 - y0, 1e-9)
+        over_x = np.maximum(x0 - ao, ao - x1) / w
+        over_y = np.maximum(y0 - bo, bo - y1) / h
+        mx, my = 0.02 * w, 0.02 * h
+        xs = np.clip(ao, x0 + mx, x1 - mx)
+        ys = np.clip(bo, y0 + my, y1 - my)
+        symbols = np.where(over_x >= over_y, np.where(ao > x1, "t2", "t3"),
+                           np.where(bo > y1, "t1", "t"))
+        self.p_edge.setData(xs, ys, symbol=list(symbols))
 
     def _draw_psd(self) -> None:
         p = theme.current()
@@ -609,7 +656,8 @@ class RhythmCharts(QtCore.QObject):
         self.r_trend.setPen(pg.mkPen(p.TEXT, width=1))
         self.r_excl.setPen(pg.mkPen(p.MUTED, width=1.2))
         self.r_excl.setBrush(pg.mkBrush(None))
-        self.r_flag.setPen(pg.mkPen(p.ACCENT, width=1.6))
+        # The flagged beats (to check): the same orange ring on both lanes.
+        self.r_flag.setPen(pg.mkPen(p.ORANGE, width=1.6))
         self.r_flag.setBrush(pg.mkBrush(None))
         for item in (self.r_over, self.r_under):
             item.setPen(pg.mkPen(None))
@@ -618,11 +666,13 @@ class RhythmCharts(QtCore.QObject):
         self.t_trend.setPen(pg.mkPen(p.ACCENT, width=1))
         self.t_excl.setPen(pg.mkPen(p.MUTED, width=1.2))
         self.t_excl.setBrush(pg.mkBrush(None))
-        self.t_flag.setPen(pg.mkPen(p.TEXT, width=1.6))
+        self.t_flag.setPen(pg.mkPen(p.ORANGE, width=1.6))
         self.t_flag.setBrush(pg.mkBrush(None))
         for item in (self.t_over, self.t_under):
             item.setPen(pg.mkPen(None))
             item.setBrush(pg.mkBrush(p.MUTED))
+        self.p_edge.setPen(pg.mkPen(None))
+        self.p_edge.setBrush(pg.mkBrush(p.MUTED))
         self.p_points.setPen(pg.mkPen(None))
         self.p_points.setBrush(pg.mkBrush(_alpha(p.ACCENT, 90)))
         self.p_identity.setPen(pg.mkPen(p.BORDER2, width=1, style=QtCore.Qt.PenStyle.DashLine))
