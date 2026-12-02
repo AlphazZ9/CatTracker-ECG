@@ -18,6 +18,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ecg.core.metric_table import TIER_ALL, MetricTable, rhythm_cards, rhythm_rows
 from ecg.core.models import MouseECG
+from ecg.qt import theme
 from ecg.qt.figure_host import Field, StatusLabel, TextBox
 
 if TYPE_CHECKING:
@@ -149,14 +150,15 @@ class RhythmTab(QtWidgets.QScrollArea):
         left.addWidget(self.charts.tacho_rr, 1)
         left.addWidget(self.charts.tacho, 1)
         # Under the tachograms, the toolbar of the ECG trace (Home, Back,
-        # Forward, Pan, Zoom, Save) with the legend of the marks beside it
-        # (the interactions are behind the "?").
-        hint = QtWidgets.QLabel("▲ / ▼ beyond the scale  ·  ○ excluded  ·  bold line: "
-                                "9-beat median")
+        # Forward, Pan, Zoom, Save), then the legend of the marks (the
+        # interactions are behind the "?").
+        hint = self.lbl_tacho_legend = QtWidgets.QLabel()
         hint.setProperty("muted", True)
-        hint.setContentsMargins(12, 0, 0, 0)
-        self.charts.tacho_nav.add_widget(hint)
+        hint.setWordWrap(True)
+        hint.setText(self._tacho_legend(theme.current()))
         left.addWidget(self.charts.tacho_nav)
+        # Its own line: in the bar, a toolbar hides what does not fit.
+        left.addWidget(hint)
         s1.addLayout(left, 3)
         right = QtWidgets.QVBoxLayout()
         right.setSpacing(4)
@@ -178,8 +180,7 @@ class RhythmTab(QtWidgets.QScrollArea):
         prow.addLayout(stats, 1)
         right.addLayout(prow, 3)
         right.addWidget(self.charts.mse, 1)
-        pairs = QtWidgets.QLabel("Successive valid pairs only: no pair crosses an excluded "
-                                 "interval.")
+        pairs = self.lbl_pairs = QtWidgets.QLabel(self.PAIRS_NOTE)
         pairs.setProperty("muted", True)
         pairs.setWordWrap(True)
         right.addWidget(pairs)
@@ -344,6 +345,10 @@ class RhythmTab(QtWidgets.QScrollArea):
                 psd = None
         spikes = host.ui.rr_spike_times if host.ui.show_spike_markers else None
         self.charts.set_results(r, spikes, self.win.recording.analysis.annotations, psd)
+        n_out = self.charts.poincare_beyond
+        self.lbl_pairs.setText(self.PAIRS_NOTE + (
+            f" {n_out} pair{'s' if n_out != 1 else ''} beyond the scale: the triangles at "
+            "its edge (Ctrl + wheel to zoom out)." if n_out else ""))
         self.win.detection.refresh_to_check()
         n = 0 if host.ui.rr_spike_times is None else len(host.ui.rr_spike_times)
         self.lbl_flagged.setText(f"{n} beats flagged" if r is not None and n else "")
@@ -364,9 +369,19 @@ class RhythmTab(QtWidgets.QScrollArea):
         """A click on the heart-rate chart: that beat, centred in Signal."""
         self.win.detection.center_on(t)
 
+    PAIRS_NOTE = "Successive valid pairs only: no pair crosses an excluded interval."
+
+    @staticmethod
+    def _tacho_legend(p) -> str:
+        """The marks of the tachograms, in their colours."""
+        return (f'<span style="color:{p.ORANGE}">○</span> flagged beat (to check)  ·  '
+                f'<span style="color:{p.MUTED}">○</span> excluded  ·  ▲ / ▼ beyond the '
+                f'scale  ·  bold line: 9-beat median')
+
     def apply_palette(self, p) -> None:
         self.asym_charts.apply_palette(p)
         self.charts.apply_palette(p)
+        self.lbl_tacho_legend.setText(self._tacho_legend(p))
 
     def _text_toggled(self, on: bool) -> None:
         self.text_card.setVisible(on)
