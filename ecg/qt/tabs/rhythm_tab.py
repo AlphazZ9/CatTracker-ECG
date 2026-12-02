@@ -374,9 +374,10 @@ class RhythmTab(QtWidgets.QScrollArea):
     @staticmethod
     def _tacho_legend(p) -> str:
         """The marks of the tachograms, in their colours."""
-        return (f'<span style="color:{p.ORANGE}">○</span> flagged beat (to check)  ·  '
-                f'<span style="color:{p.MUTED}">○</span> excluded  ·  ▲ / ▼ beyond the '
-                f'scale  ·  bold line: 9-beat median')
+        return (f'bold line: trend (running median)  ·  pale band: beat-to-beat spread '
+                f'(every beat once zoomed in)  ·  <span style="color:{p.ORANGE}">○</span> '
+                f'flagged beat (to check)  ·  <span style="color:{p.MUTED}">○</span> excluded '
+                f'(short ticks at the bottom when many)  ·  ▲ / ▼ beyond the scale')
 
     def apply_palette(self, p) -> None:
         self.asym_charts.apply_palette(p)

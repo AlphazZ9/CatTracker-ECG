@@ -281,3 +281,47 @@ def test_poincare_ellipse_is_drawn_and_pairs_beyond_the_scale_marked(qtbot):
     charts.poincare.getPlotItem().getViewBox().setRange(xRange=(0, 300), yRange=(0, 300),
                                                          padding=0)
     assert len(charts.p_edge.data) == 0                     # all in view: no marks
+
+
+def test_tachogram_overview_follows_the_zoom(qtbot):
+    """A long recording on the tachograms: in a wide view the beats are a
+    pale band and the trend a median over many beats, the time in minutes,
+    the many flagged beats short ticks at the bottom; zoomed in, every beat
+    is drawn, the trend over 9 beats, the time in seconds, flagged beats
+    as rings at their value."""
+    import numpy as np
+    from ecg.qt.widgets.rhythm_charts import RAW_MAX_BPP, TREND_MIN_BEATS, RhythmCharts
+    charts = RhythmCharts()
+    for c in (charts.tacho, charts.tacho_rr):
+        qtbot.addWidget(c)
+        c.resize(700, 220)
+        c.show()
+    rng = np.random.default_rng(2)
+    rr = 115 + rng.normal(0, 3, 20000)                      # ~38 min of mouse beats
+    t = np.cumsum(rr) / 1000.0
+    spikes = t[::200]                                        # 100 flagged beats
+    charts.set_results({"rr_ms": rr, "rr_t_s": t, "rr_valid": np.ones(len(rr), bool)},
+                       spikes=spikes)
+    qtbot.wait(20)
+    lo, hi, band = charts._bands["HR"]
+    vb = charts.tacho.getPlotItem().getViewBox()
+    assert band.isVisible() and not charts.t_line.isVisible()
+    x, y = charts.t_trend.getData()
+    assert 0 < len(x) <= 3 * vb.width()                     # ~two points per pixel (and margins)
+    blo, bhi = lo.getData()[1], hi.getData()[1]
+    assert np.all(blo <= bhi)
+    axis = charts.tacho.getAxis("bottom")
+    assert axis.tickStrings([600.0, 1200.0], 1.0, 600.0) == ["10", "20"]   # minutes
+    assert charts.t_flag.opts["symbol"] == "|"              # many: ticks at the bottom
+    # Zoomed in on 6 s: every beat, a 9-beat trend, seconds, rings.
+    t0 = float(spikes[50]) - 3.0
+    vb.setXRange(t0, t0 + 6.0, padding=0)
+    charts._refresh_view()
+    n_view = int(((t >= t0) & (t <= t0 + 6.0)).sum())
+    assert n_view / vb.width() <= RAW_MAX_BPP
+    assert charts.t_line.isVisible() and not band.isVisible()
+    assert axis.tickStrings([2.0], 1.0, 1.0) != ["0.0333333"]
+    assert axis._span() <= 600.0
+    x, _y = charts.t_trend.getData()
+    assert len(x) > 0 and TREND_MIN_BEATS == 9
+    assert charts.t_flag.opts["symbol"] == "o"              # few: rings at the beat

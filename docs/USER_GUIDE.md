@@ -322,10 +322,18 @@ analysed and the mean heart rate; the key values follow, heart rate first.
 
 **Tachogram and Poincaré** fills the window under the key values. On the left,
 the RR intervals (above) and the instantaneous heart rate (below) on one time
-axis: every beat as a thin line, its 9-beat running median thick, the
-annotations shaded and the flagged beats (sudden acceleration / deceleration)
-circled. Their scale leaves out the rare extreme beats (0.5th–99.5th
-percentile; the ones beyond are marked at the edge). Click a point and the
+axis, drawn for the view they are at. The thick line is the trend: a running
+median over the beats of a few pixels (at least 9 beats), so it stays
+readable from the whole hour down to a few seconds. Behind it, the beats
+themselves: once zoomed in, every beat as a thin line; in a wide view, where
+a line of thousands of beats was a solid block, their spread as a pale band
+(5th to 95th percentile of the beats of each pair of pixels). Past 10
+minutes in view the time reads in minutes. The flagged beats (sudden
+acceleration / deceleration) are orange rings and the excluded ones grey
+rings, both turning into short ticks along the bottom when more than 30 are
+in view; the annotations are shaded. The scale leaves out the rare extreme
+beats (0.5th–99.5th percentile; the ones beyond are marked at the edge,
+smaller when many). Click a point and the
 Signal page shows that beat; a right click goes to the next flagged beat.
 The tachograms zoom as the ECG trace: the **wheel** zooms the time of both
 charts together around the pointer (0.8 or 1.25 times per notch; over the
