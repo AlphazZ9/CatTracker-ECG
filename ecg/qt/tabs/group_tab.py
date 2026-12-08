@@ -739,7 +739,7 @@ class GroupTab(QtWidgets.QScrollArea):
         from matplotlib.figure import Figure
         from ecg.app.group_tab_figure import draw_group_tab_figure
         from ecg.app.group_helpers import _file_tag
-        from ecg.app.theme import light_plot_theme
+        from ecg.app.theme import publication_style
         res = self.res
         if res is None:
             return
@@ -752,7 +752,7 @@ class GroupTab(QtWidgets.QScrollArea):
             return
         fig = Figure(figsize=FIG_SIZE, dpi=300, facecolor="white", layout="constrained")
         try:
-            with light_plot_theme():          # on white whatever the theme on screen
+            with publication_style():          # on white whatever the theme on screen
                 draw_group_tab_figure(fig, res, metric=self._fig_metric(),
                                       show_animals=self.chk_lines.isChecked())
                 fig.savefig(path, dpi=300, facecolor="white", bbox_inches="tight")

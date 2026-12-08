@@ -756,7 +756,7 @@ class MainWindow(QtWidgets.QMainWindow):
         rp = self.figures._windowed_peaks()
         lo, hi = ctl.results_rr_bounds()
         self._nonlin_basis = self.figures.freshness.capture(rr_bounds=(lo, hi))
-        self.figures.lbl_nonlin_status.configure(text="Computing SampEn / DFA…")
+        self.figures.lbl_nonlin_status.configure(text="Computing SampEn…")
         self.run_job("Non-linear HRV", analyse_hrv_nonlinear, rp, s.fs,
                      max_beats=ctl.entropy_cap(), rr_min_ms=lo, rr_max_ms=hi,
                      breaks=ctl.hrv_breaks(), peaks_bound=True,
@@ -843,6 +843,70 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self._can_recompute():
             return
         self._run_nonlinear(then=lambda: self.set_status("Non-linear HRV recomputed"))
+
+    def compute_dfa(self) -> None:
+        """Rhythm & HRV > Compute DFA (AnalysisController.run_dfa): DFA α1 /
+        α2 and the MFDFA indices into the non-linear result, in the
+        background; asked first when it would take over a minute."""
+        from ecg.core.analysis import dfa_seconds_estimate, window_dfa
+        from ecg.core.metric_table import MISSING, format_metric
+        if not self._can_recompute():
+            return
+        r = self.recording.analysis.results
+        nl = r.get("hrv_nonlin") if r else None
+        if nl is None or getattr(nl, "empty", True):
+            self.set_status("Compute the non-linear HRV first (Analyze or Recompute "
+                            "non-linear).", warn=True)
+            return
+        ctl, s = self.figures.analysis_ctrl, self.recording.signal
+        rp = self.figures._windowed_peaks()
+        if rp is None or len(rp) < 13:
+            self.set_status("Not enough peaks in the analysis window for DFA.", warn=True)
+            return
+        n_rr = int(nl.attrs.get("n_rr_valid") or len(rp) - 1)
+        est = dfa_seconds_estimate(n_rr)
+        if est > 60:
+            mins = est / 60.0
+            when = f"about {mins:.0f} minutes" if mins < 90 else f"about {mins / 60:.1f} hours"
+            answer = QtWidgets.QMessageBox.question(
+                self, "Compute DFA",
+                f"DFA on {n_rr:,} RR intervals takes {when} (its time grows with the square "
+                "of the number of beats: NeuroKit fits every window size from 12 beats to a "
+                "tenth of the recording).\n\nCompute it now?")
+            if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+        lo, hi = ctl.results_rr_bounds()
+        breaks = ctl.hrv_breaks()
+        self.figures.lbl_nonlin_status.configure(
+            text=f"Computing DFA on {n_rr:,} RR intervals…")
+        self.rhythm.btn_dfa.setEnabled(False)
+
+        def _done(values: dict) -> None:
+            res = self.recording.analysis.results
+            cur = res.get("hrv_nonlin") if res else None
+            if cur is not nl:                 # the non-linear result was replaced
+                log.info("DFA: dropped, the non-linear result changed while it ran")
+                return
+            for k, v in (values or {}).items():
+                cur[k] = v
+            cur.attrs["dfa_computed"] = True
+            self.session_dirty = True
+            text, color = ctl._nonlin_status(cur, just_computed=True)
+            self.figures.lbl_nonlin_status.configure(text=text.strip(), text_color=color)
+            a1 = format_metric("hrv_nonlin.HRV_DFA_alpha1", cur["HRV_DFA_alpha1"].values[0])
+            a2 = (format_metric("hrv_nonlin.HRV_DFA_alpha2", cur["HRV_DFA_alpha2"].values[0])
+                  if "HRV_DFA_alpha2" in cur.columns else MISSING)
+            pc = self.figures.plot_ctrl
+            pc.run_plot_chain([("Non-linear metrics", lambda: pc.plot_nonlinear(res)),
+                               ("Metrics", lambda: pc.plot_table_views(res)),
+                               ("Charts", self.rhythm.refresh_charts)],
+                              on_complete=lambda: self.set_status(
+                                  f"DFA done  α1 = {a1}  α2 = {a2}"))
+
+        self.run_job("DFA", lambda progress_cb=None: window_dfa(
+                         rp, s.fs, rr_min_ms=lo, rr_max_ms=hi, breaks=breaks),
+                     on_done=_done, on_end=lambda: self.rhythm.btn_dfa.setEnabled(True),
+                     peaks_bound=True)
 
     def _can_recompute(self) -> bool:
         if self.recording.analysis.results is None:

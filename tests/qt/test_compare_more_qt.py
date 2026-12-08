@@ -83,6 +83,7 @@ def test_prism_exports_and_figures(qtbot, window, tmp_path):
     assert filled.exists() and "Prism template new.pzfx" in t.lbl_exp.text()
     t.export_figures(str(tmp_path / "figs.pdf"))
     assert (tmp_path / "figs_tachograms.pdf").exists()
+    assert (tmp_path / "figs_hr_tachograms.pdf").exists()
     assert (tmp_path / "figs_poincare.pdf").exists()
 
 
@@ -114,7 +115,7 @@ def test_the_setup_is_kept_in_the_session(qtbot, window):
     t = window.compare
     _compare(qtbot, t, [("Pre", 10.0, 70.0), ("Post", 70.0, 130.0)])
     t.ed_stim.setText("70")
-    t.cb_view.setCurrentIndex(1)
+    t.cb_view.setCurrentIndex(t.cb_view.findData("poincare"))
     window.session.save()
     qtbot.waitUntil(lambda: window.session.saved_at is not None, timeout=60000)
     state = load_session(str(FIXTURE))
@@ -130,7 +131,7 @@ def test_the_setup_is_kept_in_the_session(qtbot, window):
     qtbot.waitUntil(lambda: bool(w2.compare.segs), timeout=60000)
     t2 = w2.compare
     assert t2.read_rows() == [("Pre", 10.0, 70.0), ("Post", 70.0, 130.0)]
-    assert t2.ed_stim.text() == "70" and t2.cb_view.currentIndex() == 1
+    assert t2.ed_stim.text() == "70" and t2.cb_view.currentData() == "poincare"
     assert [s["n_beats"] for s in t2.segs] == [s["n_beats"] for s in t.segs]
     w2.jobs.cancel_all()
     w2.jobs.wait(5000)

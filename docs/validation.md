@@ -136,6 +136,7 @@ la référence. Dans ce cas :
 |---|---|---|---|---|
 | — | 6.2.0 | Référence initiale | — | — |
 | 24/11/2026 | 6.2.0 | Scénario « zones bruitées » ajouté | 538 valeurs nouvelles ; les 1 666 existantes inchangées | Référence enregistrée de nouveau avec le code de la version 6.2.0 (commit `df556ec`, avant toute extraction), et non avec le code en cours de migration |
+| 08/12/2026 | 7.2.0 | Ajouts de la version Tk 6.2.5 : spectre calculé autour des zones bruitées ; DFA à la demande (Compute DFA) | Scénario « zones bruitées » : spectre (VLF, LF, HF, LF/HF…) et LF/HF des époques et fenêtres glissantes calculés là où ils étaient retenus (8 valeurs, 2 formes, 2 motifs de retrait en moins). 80 attributs nouveaux (`psd_segments*`, `psd_span_s`, `dfa_computed`). Toutes les autres valeurs inchangées, DFA compris (la référence lance Compute DFA après Analyze : mêmes nombres, bit pour bit) | Une zone bruitée de plus de 2 s ne retient plus le spectre de toute la fenêtre : la série est coupée, le spectre de Welch est calculé par tronçon puis moyenné. Sans zone bruitée longue, le spectre est identique. Vérifié avec les bibliothèques de la référence (neurokit2 0.2.13, numpy 2.4.4, scipy 1.17.1, pandas 2.3.3) : `check` sur `main` avant ce changement : 0 différence |
 
 ## Changements de bibliothèques observés (non acceptés)
 

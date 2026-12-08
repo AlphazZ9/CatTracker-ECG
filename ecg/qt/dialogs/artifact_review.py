@@ -7,7 +7,10 @@ Review artifacts: the RR artifact candidates of the peaks
 min R-R of the settings, the HRV max R-R, 11-beat local median, 20 %
 deviation), one row each with its context on the signal and a Keep /
 Remove decision, then apply_artifact_decisions / merge_artifact_reports
-as ECGApp._open_artifact_review does.
+as ECGApp._open_artifact_review does. The beats the detection missed (an
+RR about twice its neighbours': detection.missed_beat_candidates) are
+listed too, with an Add beat / Skip decision; an added beat joins the
+peaks like one placed by hand.
 """
 from __future__ import annotations
 
@@ -17,7 +20,7 @@ import numpy as np
 from PySide6 import QtGui, QtWidgets
 
 from ecg.core.detection import (apply_artifact_decisions, detect_rr_artifacts,
-                                merge_artifact_reports)
+                                merge_artifact_reports, missed_beat_candidates)
 from ecg.core.models import MouseECG
 from ecg.qt.widgets.mpl_canvas import MplCanvas
 
@@ -30,6 +33,7 @@ TYPE_LABEL = {
     "nonphysio": "Non-physiological (outside HR bounds)",
     "ectopic": "Ectopic beat (premature: RR shorter than local median)",
     "duplicate": "Duplicate / sub-minimum interval",
+    "missed": "Missed beat (RR about twice the local median): a beat is proposed here",
 }
 CONTEXT_S = 1.2
 
@@ -65,9 +69,13 @@ class ArtifactReviewDialog(QtWidgets.QDialog):
                     item.setToolTip(TYPE_LABEL.get(c["type"], c["type"]))
                 self.table.setItem(i, col, item)
             cb = QtWidgets.QComboBox()
-            cb.addItem("Remove", "remove")
-            cb.addItem("Keep", "keep")
-            cb.setCurrentIndex(0 if c["decision"] == "remove" else 1)
+            if c["type"] == "missed":         # a missed beat is added or skipped
+                cb.addItem("Add beat", "add")
+                cb.addItem("Skip", "keep")
+            else:
+                cb.addItem("Remove", "remove")
+                cb.addItem("Keep", "keep")
+            cb.setCurrentIndex(0 if c["decision"] in ("remove", "add") else 1)
             cb.currentIndexChanged.connect(lambda _i, k=i, w=cb: self._decide(k, w.currentData()))
             self.table.setCellWidget(i, 6, cb)
         self.table.resizeColumnsToContents()
@@ -79,7 +87,7 @@ class ArtifactReviewDialog(QtWidgets.QDialog):
         bar = QtWidgets.QHBoxLayout()
         b_keep = QtWidgets.QPushButton("Keep all")
         b_keep.clicked.connect(lambda: self._set_all("keep"))
-        b_rm = QtWidgets.QPushButton("Remove all")
+        b_rm = QtWidgets.QPushButton("Remove / add all")
         b_rm.clicked.connect(lambda: self._set_all("remove"))
         bar.addWidget(b_keep)
         bar.addWidget(b_rm)
@@ -93,6 +101,7 @@ class ArtifactReviewDialog(QtWidgets.QDialog):
         lay.addLayout(bar)
         QtGui.QShortcut(QtGui.QKeySequence("K"), self, activated=lambda: self._key("keep"))
         QtGui.QShortcut(QtGui.QKeySequence("R"), self, activated=lambda: self._key("remove"))
+        QtGui.QShortcut(QtGui.QKeySequence("A"), self, activated=lambda: self._key("remove"))
         self._update_counter()
         if self.candidates:
             self.table.selectRow(0)
@@ -119,8 +128,10 @@ class ArtifactReviewDialog(QtWidgets.QDialog):
 
     def _update_counter(self) -> None:
         n_rm = sum(1 for c in self.candidates if c["decision"] == "remove")
-        self.lbl_counter.setText(f"{len(self.candidates)} candidates · {n_rm} to remove  "
-                                 "(K: keep, R: remove, then the next one)")
+        n_add = sum(1 for c in self.candidates if c["decision"] == "add")
+        self.lbl_counter.setText(f"{len(self.candidates)} candidates · {n_rm} to remove"
+                                 + (f" · {n_add} to add" if n_add else "")
+                                 + "  (K: keep / skip, R or A: remove / add, then the next one)")
 
     def result_candidates(self) -> "list[dict]":
         return self.candidates
@@ -130,8 +141,9 @@ class ArtifactReviewDialog(QtWidgets.QDialog):
         if not 0 <= idx < len(self.candidates):
             return
         c, fs, sig = self.candidates[idx], self.fs, self.sig
-        from ecg.app.theme import ARTIFACT_TYPE_COLOR, ORANGE
-        color = ARTIFACT_TYPE_COLOR.get(c["type"], ORANGE)
+        from ecg.app.theme import ARTIFACT_TYPE_COLOR, BLUE, ORANGE
+        missed = c["type"] == "missed"
+        color = ARTIFACT_TYPE_COLOR.get(c["type"], BLUE if missed else ORANGE)
         samp = int(c["sample"])
         lo = max(0, samp - int(CONTEXT_S * fs))
         hi = min(len(sig) - 1, samp + int(CONTEXT_S * fs))
@@ -144,7 +156,9 @@ class ArtifactReviewDialog(QtWidgets.QDialog):
                 if p != samp:
                     ax.scatter([p / fs], [sig[p]], color="#2E9E5B", s=40, marker="^", zorder=4)
             ax.axvline(samp / fs, color=color, lw=1.5)
-            ax.scatter([samp / fs], [sig[samp]], color=color, s=90, marker="^", zorder=6)
+            ax.scatter([samp / fs], [sig[samp]], color=color, s=90, marker="^", zorder=6,
+                       label="Proposed beat" if missed else "Suspect beat")
+            ax.legend(loc="upper right", fontsize=8)
             ax.set_xlim(lo / fs, hi / fs)
             ax.set_xlabel("Time (s)")
             ax.set_ylabel("Amplitude (norm.)")
@@ -185,9 +199,18 @@ def review_artifacts(window: "MainWindow") -> None:
             return
         apply_review(window, rp, fs, dlg.result_candidates(), prev_report)
 
-    window.run_job("Artifact review", detect_rr_artifacts, rp, fs, rr_min_ms=rr_min,
-                   rr_max_ms=rr_max, window_beats=WINDOW_BEATS, dev_threshold=DEV_THRESHOLD,
-                   signal=sig, progress=False, peaks_bound=True, on_done=done)
+    def find(progress_cb=None) -> "list[dict]":
+        found = detect_rr_artifacts(rp, fs, rr_min_ms=rr_min, rr_max_ms=rr_max,
+                                    window_beats=WINDOW_BEATS, dev_threshold=DEV_THRESHOLD,
+                                    signal=sig)
+        # Beats the detection missed: an RR about twice its neighbours'
+        # (found later as pauses by the event detection otherwise).
+        flagged = {int(c["sample"]) for c in found}
+        missed = [c for c in missed_beat_candidates(rp, sig, fs, window_beats=WINDOW_BEATS)
+                  if int(c["sample"]) not in flagged]
+        return sorted(found + missed, key=lambda c: int(c["sample"]))
+
+    window.run_job("Artifact review", find, progress=False, peaks_bound=True, on_done=done)
 
 
 def apply_review(window: "MainWindow", rp: np.ndarray, fs: float, result: "list[dict]",
@@ -195,8 +218,16 @@ def apply_review(window: "MainWindow", rp: np.ndarray, fs: float, result: "list[
     """The decisions applied: the Tk review's state writes."""
     rec = window.recording
     d, a = rec.detection, rec.analysis
-    corrected, report = apply_artifact_decisions(rp, result, fs=fs)
+    to_add = sorted({int(c["sample"]) for c in result
+                     if c["type"] == "missed" and c["decision"] == "add"})
+    corrected, report = apply_artifact_decisions(
+        rp, [c for c in result if c["type"] != "missed"], fs=fs)
     removed = report["n_in"] - report["n_out"]
+    if to_add:
+        # Added like a beat placed by hand: kept by a re-detection.
+        corrected = np.unique(np.concatenate([corrected, np.asarray(to_add, dtype=int)]))
+        d.manual_added |= set(to_add)
+        d.manual_excluded -= set(to_add)
     d.rpeaks_ok = corrected
     a.artifact_report = merge_artifact_reports(
         prev_report, report, corrected, window.figures.analysis_ctrl.break_tol_samples(fs))
@@ -205,10 +236,15 @@ def apply_review(window: "MainWindow", rp: np.ndarray, fs: float, result: "list[
         removed_samples = {c["sample"] for c in result if c["decision"] == "remove"}
         d.manual_excluded -= removed_samples
         d.manual_added -= removed_samples
-    art = (f"Artifact review: −{removed} beats (non-physio={report['n_nonphysio']}  "
+    # The array the trace and the right-click edits read the added beats from.
+    d.rpeaks_manual_added = np.array(sorted(d.manual_added), dtype=int)
+    art = (f"Artifact review: −{removed} beats"
+           + (f", +{len(to_add)} missed beat(s) added" if to_add else "")
+           + f" (non-physio={report['n_nonphysio']}  "
            f"ectopic={report['n_ectopic']}  dup={report['n_duplicate']}  "
            f"kept={report['n_kept']})")
-    if removed > 0:
+    if removed > 0 or to_add:
+        window.detection.mark_peaks_edited()
         window.detection._drop_results()
         a.epoch_df = None
         window.figures.analysis_ctrl.invalidate_autonomic()

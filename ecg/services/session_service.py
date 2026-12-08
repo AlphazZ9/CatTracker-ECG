@@ -33,7 +33,8 @@ from ecg.core.pipeline import prepare_signal
 from ecg.core.recording import AnalysisState, DetectionState, SignalState
 from ecg.core.wave_template import WaveTemplate
 from ecg.io.loaders import (
-    _deserialise_results, _serialise_results, load_mat_signal, read_spike2_markers,
+    _deserialise_results, _serialise_results, load_mat_signal, read_spike2_marker_codes,
+    read_spike2_markers,
 )
 
 log = logging.getLogger("ecg")
@@ -163,6 +164,7 @@ def restore_bundle(state: dict, path: str,
     signal_crop = signal_crop_info(prep.t_start, prep.t_end, len(sig_raw) / fs)
     # Spike2 markers re-read from the file (not saved in the session).
     markers = read_spike2_markers(path, prep.t_start, prep.t_end)
+    marker_codes = read_spike2_marker_codes(path, prep.t_start, prep.t_end)
     sig_raw = sig_raw[i0:i1]
     n_samples = len(sig_raw)
 
@@ -206,6 +208,7 @@ def restore_bundle(state: dict, path: str,
         "signal_bundle":    signal_bundle,
         "signal_crop":      signal_crop,
         "markers":          markers,
+        "marker_codes":     marker_codes,
         "filter_params":    fp,
         "thresh_amp":       float(state.get("threshold", float(state.get("thresh_amp", 0.5)))),
         # The slider FRACTION (0.01-2.0, apply_threshold()'s thresh_frac

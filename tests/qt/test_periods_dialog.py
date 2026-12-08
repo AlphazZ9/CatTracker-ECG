@@ -89,6 +89,31 @@ def test_mark_noise_drag_and_right_click(qtbot, window):
     assert (window.recording.detection.rpeaks_ok == peaks_before).all()
 
 
+@pytest.mark.skipif(not analysis.NK_AVAILABLE, reason="neurokit2 not installed")
+def test_ctrl_z_undoes_a_noisy_region_without_touching_the_peaks(qtbot, window, monkeypatch):
+    window.open_path(str(FIXTURE), check_session=False)
+    window.detection.detect()
+    qtbot.waitUntil(lambda: window.recording.detection.rpeaks_ok is not None, timeout=60000)
+    det = window.detection
+    a = window.recording.analysis
+    monkeypatch.setattr(det, "apply_threshold", lambda: pytest.fail("peaks re-detected"))
+    det.btn_mark_noise.setChecked(True)
+    det._noise_drawn(2.0, 4.0)
+    det._noise_drawn(8.0, 9.0)
+    assert len(a.noise_regions) == 2 and det.btn_undo.isEnabled()
+    det.undo()
+    assert a.noise_regions == [{"t_start": 2.0, "t_end": 4.0, "note": ""}]
+    det.undo()
+    assert a.noise_regions == [] and det.btn_redo.isEnabled()
+    det.redo()
+    assert len(a.noise_regions) == 1
+    det._clicked(3.0, "right")                # removing one is undoable too
+    assert a.noise_regions == []
+    det.undo()
+    assert len(a.noise_regions) == 1
+    assert window.detection.btn_noise.text() == "Noisy regions (1)"
+
+
 def test_suggest_from_channels_adds_the_ticked_suggestions(qtbot, window, monkeypatch):
     from ecg.io.export import ANNOTATION_COLORS
     from ecg.services import annotation_suggest_service as svc
@@ -116,3 +141,41 @@ def test_suggest_from_channels_adds_the_ticked_suggestions(qtbot, window, monkey
     # one colour per source channel
     assert anns[1]["color"] == anns[2]["color"] == ANNOTATION_COLORS[0][0]
     assert m.table.rowCount() == 3 and window.session_dirty
+
+
+def test_suggest_keys_and_channels_can_be_ignored(qtbot, window, monkeypatch, tmp_path):
+    """Untick a keyboard key or a channel: its suggestions are hidden, the
+    choice is remembered, and Compare segments' Stim markers leave it out."""
+    from ecg.io import marker_prefs
+    from ecg.services import annotation_suggest_service as svc
+    monkeypatch.setattr(marker_prefs, "PREFS_PATH", tmp_path / "prefs.json")
+    found = [{"t_start": 10.0, "t_end": 11.0, "label": "Keyboard '1'", "source": "Keyboard",
+              "code": "1"},
+             {"t_start": 60.0, "t_end": 61.0, "label": "Stim (20 pulses)", "source": "Stim"},
+             {"t_start": 90.0, "t_end": 91.0, "label": "Keyboard '0'", "source": "Keyboard",
+              "code": "0"}]
+    monkeypatch.setattr(svc, "collect",
+                        lambda *a: (found, ["Keyboard", "Stim"], {"1": 1, "0": 1}))
+    window.open_path(str(FIXTURE), check_session=False)
+    m = PeriodsManager(window, "annotation", window.detection.annotations_changed)
+    qtbot.addWidget(m)
+    m.suggest()
+    dlg = m.suggest_dialog
+    qtbot.waitUntil(lambda: dlg.btn_add.isEnabled(), timeout=10000)
+    assert dlg.table.rowCount() == 3 and set(dlg.key_checks) == {"1", "0"}
+    dlg.key_checks["0"].setChecked(False)
+    qtbot.waitUntil(lambda: dlg.table.rowCount() == 2)
+    assert marker_prefs.load_ignored_keys() == {"0"} and "hidden" in dlg.lbl.text()
+    dlg.chan_checks["Stim"].setChecked(False)
+    qtbot.waitUntil(lambda: dlg.table.rowCount() == 1)
+    assert marker_prefs.load_ignored_channels() == {"Stim"}
+    assert [s["source"] for s in dlg.suggestions] == ["Keyboard"]
+    # Compare segments' Stim at list leaves them out too.
+    sig = window.recording.signal
+    sig.markers = {"Keyboard": [10.0, 90.0], "Stim": [60.0]}
+    sig.marker_codes = {"Keyboard": ["1", "0"], "Stim": [""]}
+    kept = marker_prefs.keep_markers(sig.markers, sig.marker_codes,
+                                     marker_prefs.load_ignored_keys())
+    assert kept == {"Keyboard": [10.0]}
+    dlg.add()
+    assert [a["label"] for a in window.recording.analysis.annotations] == ["Keyboard '1'"]

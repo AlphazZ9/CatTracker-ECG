@@ -199,12 +199,23 @@ electrode contact), choose **Mark noise** and drag over the stretch: it is
 shaded. Every RR interval touching it is left out of heart rate and HRV, as
 an interval across a removed beat is — so beats missed in the noise do not
 read as a slower heart rate. Right-click a noisy region to remove it;
-**More › Noisy regions** lists them all (add, edit, delete by times).
-Results computed before show as out of date: run **Analyze** again. Noisy
-regions are saved with the session.
+**More › Noisy regions** lists them all (add, edit, delete by times);
+**Ctrl+Z** undoes the last noisy-region change (drawn, edited, deleted or
+removed) as it undoes a peak edit. Results computed before show as out of
+date: run **Analyze** again. Noisy regions are saved with the session. The
+frequency HRV (LF / HF) is computed on the stretches between noisy regions
+and averaged, never interpolated across them; the spectrum's note says how
+many stretches it rests on ([Methods](METHODS.md#hrv-analysis)).
+
+**Polarity: invert?** After a detection on a trace that looks upside down
+(deep negative R waves), an orange chip appears in the bar. One click ticks
+**Invert signal** (in **Settings…**) and detects again; it goes away once the
+trace reads the right way up.
 
 **More** also holds **Review artifacts…** (the beats flagged as artifacts,
-one by one) and **Annotations** (the recording's events: drug, stimulus…;
+one by one, and the likely missed beats: an RR about twice its neighbours
+with a beat-shaped peak half-way; for those the choice is **Add beat** or
+**Skip**, shortcut **A** to add) and **Annotations** (the recording's events: drug, stimulus…;
 the count is in brackets). Automatic artifact correction on Analyze is a
 switch of **Settings…**. **Check agreement** (in **Detection…**) runs the
 other detectors on the same signal and circles the accepted beats none of
@@ -395,6 +406,14 @@ Excel).
 field, the status and what each block rests on, then RR asymmetry: the share of
 decelerations and accelerations (Porta PI, Guzik GI) and the ΔRR distribution.
 
+**DFA α1 / α2** (and the multifractal DFA indices) are computed only when you
+click **Compute DFA** (beside **Recompute non-linear**): NeuroKit's method fits
+every window size from 12 beats to a tenth of the recording, so its time grows
+with the square of the recording length (about 5 s for an hour, 1 min for 4 h,
+40 min for 24 h; the app asks first when it is over a minute). Analyze or
+Recompute non-linear clears it; the status line and the Excel Cover sheet say
+when it was not computed.
+
 Poincaré SD1/SD2, DFA α1/α2 and the asymmetry / fragmentation indices use
 **every valid beat of the analysis window**. Only the slow entropy block
 (SampEn, ApEn, FuzzyEn, MSE, CD, …) is capped for runtime, to **Entropy cap
@@ -490,13 +509,23 @@ the median RR in more than 0.5 % of the pairs), and an SD1 more than 1.5× its
 value without the 2 % most extreme pairs — a few missed or extra beats drive
 it: check the peaks before using that segment.
 
-**RR tachograms / Poincaré** switches the plot. The tachograms are
-superimposed on one plot (time within each segment), except when **Δ %
+The **change of heart rate** heads the results, per comparison, in bpm and %
+(Δ HR S2 vs S1: +55.0 bpm (+11.9 %), with the mean HR before and after), and
+heads the Excel summary.
+
+**RR tachograms / HR tachograms / Poincaré** switches the plot (HR = 60000 /
+RR, in bpm, laid out like the RR ones; **Figures…** saves both). The
+tachograms are drawn one after the other on one plot, in time order (Pre then
+Post, a dashed line between them, each labelled with its name and window, its
+mean as a dashed line), except when **Δ %
 against:** is *Pairs (2 vs 1, 4 vs 3, 6 vs 5)*: each pair then gets its own
 panel ("Post Stim 1min vs Pre Stim 1min"; an odd last segment alone), so
 windows of different pairs and durations are never drawn together; the panels
 share one RR scale (the Y-scale bar and the wheel zoom act on all of them),
-and **Figures…** follows the same layout. The Poincaré view draws the
+and **Figures…** follows the same layout. The Y range is fitted to 99 % of the
+values (a missed beat or an artifact no longer squashes the rest): points
+beyond it are counted in the corner ("1 point off scale (zoom out to see
+them)"). The Poincaré view draws the
 segments side by side on the same square axes (identity line, centre, SD1 / SD2
 ellipse; only successive valid pairs; at 1 kHz the points are jittered ± half a
 sample for display only). **Export** (the Results card, once ▶ Compare has run): **Excel…** writes a
@@ -824,7 +853,12 @@ Choose the **Event-locked** tab of Time course.
    keyboard / marker channels (one per key or code; the key **0** is left out,
    here and in the stimulation markers of Compare segments) and the trains of
    stimulus pulses of a TTL channel — for you to tick, rename and add
-   (Spike2 .smr or its MATLAB export). A pacing / stimulation period is an
+   (Spike2 .smr or its MATLAB export). Above the list, **Channels** and
+   **Keyboard keys** show every channel and key found, with how many times
+   each was pressed: untick a key pressed by mistake, or one that marks
+   nothing in your protocol, to ignore it here and in the **Stim marker**
+   list of Compare segments. The choice is remembered; no key is ignored
+   until you untick it. A pacing / stimulation period is an
    annotation too (sessions saved with the former *Pacing* periods open with
    them as annotations).
    Give events of the same kind the same label.
@@ -1363,14 +1397,14 @@ the series those values come from, without basis n or state.
 - **What is in this report**: one line per module (Signal quality, Rhythm & HRV,
   Time course, Autonomic CSI/CPI, Intervals, Events) with its state, its key
   result and an **Include** tick. A line out of date says why next to its value.
-- **Formats**: one tile per export — **Excel**, **PDF report**, **GraphPad
-  Prism**, **Figures (ZIP)** (Excel + figures), **RR series** (CSV), **Events
-  PDF**. Tick the ones you want (Excel, PDF and Prism at first), then
-  **Export N files** asks for a folder once and writes each file there under its
-  usual name. A right click on a tile exports that format alone, asking where.
-  **Refresh** rebuilds the page; what the exports leave out is named under the
-  module lines; **Show the text report** gives the text report with **Copy text**
-  and **Save text…**.
+- **Export Excel**, **GraphPad Prism**, **PDF report**, **Copy text** and
+  **Save text…**. **More** holds the other exports: **Figures (ZIP)** (Excel +
+  figures), **Figures…** (each figure in PNG 300 dpi, PDF and SVG, on white
+  whatever the theme, 17.5 cm wide: a journal's double column, with its font
+  sizes; text stays text in the PDF and SVG, editable in Illustrator or
+  Inkscape), **RR series (CSV)** and **Events (PDF)**. **Refresh** rebuilds
+  the page; what the exports leave out is named under the module lines;
+  **Text report** shows the text report.
 
 **Include** decides what the Excel workbook, the ZIP (its workbook and its
 figures), the Prism file, the PDF report and the text report hold. It is on by default for what is

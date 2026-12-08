@@ -19,7 +19,7 @@ from typing import Callable, Optional
 from ecg.core.analysis import signal_crop_info
 from ecg.core.detection import apply_threshold
 from ecg.core.pipeline import prepare_signal
-from ecg.io.loaders import load_mat_signal, read_spike2_markers
+from ecg.io.loaders import load_mat_signal, read_spike2_marker_codes, read_spike2_markers
 
 
 def load_raw(path: str, params: dict,
@@ -41,12 +41,14 @@ def load_raw(path: str, params: dict,
     signal_crop = signal_crop_info(t0, t1, len(sig) / fs if fs else None)
     sig = sig[i0:i1]
     markers = read_spike2_markers(path, t0, t1)
+    marker_codes = read_spike2_marker_codes(path, t0, t1)
     if sig.std() < 1e-10:
         raise ValueError("Signal is flat — wrong channel.")
     if progress_cb is not None:
         progress_cb(80, f"Signal loaded — {len(sig) / fs:.0f} s")
     return {"fs": fs, "signal_raw": sig, "signal_raw_norm": normalize(sig),
             "dur_s": len(sig) / fs, "signal_crop": signal_crop, "markers": markers,
+            "marker_codes": marker_codes,
             "detected_ch": detected_ch, "fs_from_file": detected_fs is not None}
 
 
@@ -89,6 +91,7 @@ def load_and_detect(path: str, params: dict,
     sig = sig[i0:i1]
     # Spike2 marker channels in this signal's time base ({} otherwise).
     markers = read_spike2_markers(path, t0, t1)
+    marker_codes = read_spike2_marker_codes(path, t0, t1)
 
     if sig.std() < 1e-10:
         raise ValueError("Signal is flat — wrong channel.")
@@ -122,6 +125,7 @@ def load_and_detect(path: str, params: dict,
         "dur_s":           dur_s,
         "signal_crop":     signal_crop,
         "markers":         markers,
+        "marker_codes":    marker_codes,
         "detected_ch":     detected_ch,
         "detected_fs":     detected_fs,
         "requested_ch":    params["channel"],

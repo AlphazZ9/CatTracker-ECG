@@ -3,6 +3,7 @@ outputs (core, frequency and non-linear HRV), and the Rhythm & HRV figures
 and tables drawn by the shared figure code."""
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from ecg.core import analysis
@@ -37,9 +38,19 @@ def analysed(qtbot):
     w.jobs.wait(5000)
 
 
-def test_analyze_gives_the_reference_results(analysed):
+def test_analyze_gives_the_reference_results(qtbot, analysed):
     ref, manifest = golden.load(ROOT / "tests" / "regression" / "reference", "synthetic_mouse_ecg")
     r = analysed.recording.analysis.results
+    # DFA is not computed by Analyze: "DFA not computed", then Compute DFA
+    # (as the reference) fills it in the background.
+    nl = r["hrv_nonlin"]
+    assert nl.attrs["dfa_computed"] is False and np.isnan(nl["HRV_DFA_alpha1"].values[0])
+    assert "Compute DFA" in analysed.figures.lbl_nonlin_status.text()
+    analysed.compute_dfa()
+    qtbot.waitUntil(lambda: nl.attrs["dfa_computed"] is True, timeout=60000)
+    qtbot.waitUntil(lambda: analysed.statusBar().currentMessage().startswith("DFA done"),
+                    timeout=30000)
+    assert "Compute DFA" not in analysed.figures.lbl_nonlin_status.text()
     # The reference's analysis/core/results also holds the frequency, non-linear
     # and interval frames added after Analyze: compare those parts separately.
     later = ("/hrv_freq/", "/hrv_nonlin/", "/intervals/")
@@ -325,3 +336,22 @@ def test_tachogram_overview_follows_the_zoom(qtbot):
     x, _y = charts.t_trend.getData()
     assert len(x) > 0 and TREND_MIN_BEATS == 9
     assert charts.t_flag.opts["symbol"] == "o"              # few: rings at the beat
+
+
+def test_figures_are_exported_in_the_publication_style(analysed, monkeypatch, tmp_path):
+    """Export figures: each figure as PNG (300 dpi), PDF and SVG (text kept
+    as text), on white whatever the theme on screen."""
+    from ecg.app import export_controller as ec
+    from PySide6 import QtGui, QtWidgets
+    from ecg.qt import theme
+    theme.apply(QtWidgets.QApplication.instance(), theme.DARK.name, 1.0)
+    monkeypatch.setattr(ec.filedialog, "askdirectory", lambda **_k: str(tmp_path))
+    analysed.figures.export_ctrl.export_figures()
+    out = next(tmp_path.glob("*_ECG_figures_*"))
+    pngs = sorted(p.stem for p in out.glob("*.png"))
+    assert pngs and pngs == sorted(p.stem for p in out.glob("*.pdf")) \
+        == sorted(p.stem for p in out.glob("*.svg"))
+    img = QtGui.QImage(str(out / (pngs[0] + ".png")))
+    assert img.pixelColor(2, 2).name() == "#ffffff"            # white, not the dark theme
+    svg = (out / (pngs[0] + ".svg")).read_text(encoding="utf-8")
+    assert "<text" in svg                                      # text kept as text

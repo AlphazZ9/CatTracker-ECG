@@ -23,9 +23,12 @@ if TYPE_CHECKING:
     from ecg.qt.main_window import MainWindow
 
 EXPORTS = (("Excel…", "export_excel"), ("PDF report…", "export_pdf_report"),
-           ("Figures (ZIP)…", "export_zip"), ("Prism…", "export_prism"),
+           ("Figures (ZIP)…", "export_zip"), ("Figures…", "export_figures"),
+           ("Prism…", "export_prism"),
            ("RR series (CSV)…", "export_rr_csv"), ("Events (PDF)…", "export_arrhythmia_pdf"),
            ("Copy text", "copy_report"), ("Save text…", "save_report_txt"))
+# The exports of the More menu (the others are on the bar).
+MORE = ("export_zip", "export_figures", "export_rr_csv", "export_arrhythmia_pdf")
 
 
 class ReportTab(QtWidgets.QWidget):
@@ -89,13 +92,12 @@ class ReportTab(QtWidgets.QWidget):
         more.setText("More")
         more.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QtWidgets.QMenu(more)
-        for m in ("export_zip", "export_rr_csv", "export_arrhythmia_pdf"):
+        for m in MORE:
             b = self.buttons[m]
             act = menu.addAction(b.text())
             act.triggered.connect(b.click)
-        menu.aboutToShow.connect(lambda: [a.setEnabled(self.buttons[m].isEnabled()) for a, m in
-                                          zip(menu.actions(), ("export_zip", "export_rr_csv",
-                                                               "export_arrhythmia_pdf"))])
+        menu.aboutToShow.connect(lambda: [a.setEnabled(self.buttons[m].isEnabled())
+                                          for a, m in zip(menu.actions(), MORE)])
         more.setMenu(menu)
         bar.addWidget(more)
         bar.addStretch(1)
@@ -121,7 +123,7 @@ class ReportTab(QtWidgets.QWidget):
         rl.addWidget(self.warn_left_out)
         rl.addStretch(1)
         body.addWidget(card("What is in this report", right), 3)
-        for m in ("export_zip", "export_rr_csv", "export_arrhythmia_pdf"):
+        for m in MORE:
             self.buttons[m].setParent(self)
             self.buttons[m].hide()
 
@@ -174,8 +176,8 @@ class ReportTab(QtWidgets.QWidget):
                                   if view.left_out else "")
         self.warn_left_out.setVisible(bool(view.left_out))
         has = self.win.recording.analysis.results is not None
-        for m in ("export_excel", "export_pdf_report", "export_zip", "export_prism",
-                  "copy_report", "save_report_txt"):
+        for m in ("export_excel", "export_pdf_report", "export_zip", "export_figures",
+                  "export_prism", "copy_report", "save_report_txt"):
             self.buttons[m].setEnabled(has)
         self.buttons["export_rr_csv"].setEnabled(self.win.recording.detection.rpeaks_ok is not None)
         self.buttons["export_arrhythmia_pdf"].setEnabled(

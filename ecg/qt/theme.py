@@ -356,6 +356,8 @@ def load_font() -> "str | None":
     when they could not be loaded (the system's font is then used)."""
     global _font_family
     if _font_family is None:
+        if QtGui.QGuiApplication.instance() is None:
+            return None             # no application yet: Qt cannot load a font (crashes)
         families: "list[str]" = []
         for name in FONT_FILES:
             fid = QtGui.QFontDatabase.addApplicationFont(str(ASSETS / "fonts" / name))
