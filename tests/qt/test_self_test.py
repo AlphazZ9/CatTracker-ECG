@@ -24,4 +24,4 @@ def test_self_test_on_the_fixture(tmp_path):
                        timeout=600)
     text = out.read_text(encoding="utf-8")
     assert p.returncode == 0, text + p.stderr[-2000:]
-    assert text.startswith("ok ") and "tabs 8" in text and "intervals" in text
+    assert text.startswith("ok ") and "tabs 9" in text and "intervals" in text

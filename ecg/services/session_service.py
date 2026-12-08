@@ -123,6 +123,62 @@ def model_session_fields(signal: SignalState, detection: DetectionState,
     return out
 
 
+def breathing_to_session(analysis: Any) -> "Optional[dict]":
+    """The Breathing tab's work worth keeping: the settings the breaths were
+    found with and the annotations (breaths added or removed, noise
+    stretches; an older session's decisions on the flagged events too);
+    None: nothing yet. The breaths themselves are found again on restore."""
+    out: dict = {}
+    settings = getattr(analysis, "breathing_settings", None)
+    if settings:
+        out["settings"] = dict(settings)
+    for key, attr in (("review", "breathing_review"), ("edits", "breathing_edits")):
+        items = list(getattr(analysis, attr, None) or [])
+        if items:
+            out[key] = [dict(d) for d in items]
+    return out or None
+
+
+def _breathing_edit(d: Any) -> "Optional[dict]":
+    """One saved annotation, checked: a breath added or removed, or a noise
+    stretch; None when it is neither."""
+    if not isinstance(d, dict):
+        return None
+    try:
+        if d.get("op") in ("add", "remove"):
+            return {"op": str(d["op"]), "t": float(d["t"])}
+        if d.get("op") == "noise":
+            return {"op": "noise", "t_start": float(d["t_start"]), "t_end": float(d["t_end"])}
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def breathing_from_session(state: dict) -> dict:
+    """breathing_to_session's dict, checked (older sessions: empty). Unlike
+    the Tk version, the noise stretches and Subtract beat come back too."""
+    raw = state.get("breathing")
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    st = raw.get("settings")
+    try:
+        if isinstance(st, dict):
+            out["settings"] = {"band": [float(v) for v in st["band"]][:2],
+                               "blank_ms": [float(v) for v in st["blank_ms"]][:2],
+                               "k": float(st["k"]), "tuned": bool(st.get("tuned", False)),
+                               "subtract": bool(st.get("subtract", False))}
+    except (KeyError, TypeError, ValueError):
+        pass
+    out["review"] = [{"kind": str(d["kind"]), "t": float(d["t"]),
+                      "ok": None if d.get("ok") is None else bool(d["ok"])}
+                     for d in raw.get("review") or []
+                     if isinstance(d, dict) and "kind" in d and "t" in d]
+    out["edits"] = [e for e in (_breathing_edit(d) for d in raw.get("edits") or [])
+                    if e is not None]
+    return out
+
+
 def restore_bundle(state: dict, path: str,
                    prepare: "Callable[[np.ndarray, Any, dict], dict]" = prepare_signal) -> dict:
     """Everything a saved session *state* restores, for the recording file
@@ -237,6 +293,7 @@ def restore_bundle(state: dict, path: str,
         "annotations":      list(state.get("annotations", []))
                             + pacing_as_annotations(state.get("pacing_periods")),
         "noise_regions":    list(state.get("noise_regions", [])),
+        "breathing":        breathing_from_session(state),
         "analysis_t_start": float(state.get("analysis_t_start", 0.0)),
         "analysis_t_end":   float(state.get("analysis_t_end",   0.0)),
         "analysed_window":  analysed_window,

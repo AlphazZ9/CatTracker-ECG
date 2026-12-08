@@ -187,6 +187,13 @@ class QtSession:
         a.windowed_view = dict(bundle.get("windowed_view") or {})
         a.annotations = list(bundle["annotations"])
         a.noise_regions = list(bundle["noise_regions"])
+        # Breathing: the settings and the annotations (the breaths themselves
+        # are found again when the tab opens).
+        br = bundle.get("breathing") or {}
+        a.breathing_review = list(br.get("review", []))
+        a.breathing_edits = list(br.get("edits", []))
+        a.breathing_settings = br.get("settings")
+        a.breathing = a.breathing_detected = a.breathing_tuning = a.breathing_basis = None
         a.wave_template = bundle.get("wave_template")
         host.analysis_ctrl.invalidate_autonomic(peaks_changed=False)
         host.analysis_ctrl.apply_autonomic_params(bundle.get("autonomic_params"))
@@ -301,6 +308,7 @@ class QtSession:
             win.compare.restore_setup(bundle.get("compare_segments"))
         except Exception as exc:
             log.warning("Compare segments setup not restored: %s", exc, exc_info=True)
+        win.breathing.restored()
         win.session_dirty = False
         self.saved_at = saved_at
         win.set_status(status, warn=bool(legacy))

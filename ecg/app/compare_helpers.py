@@ -24,7 +24,11 @@ from ecg.core.segment_plan import (MAX_SEGMENTS, PAIRS, PAIRWISE, comparators_re
 log = logging.getLogger("ecg")
 
 
-_VIEWS = ("rr", "hr", "poincare")
+_VIEWS = ("rr", "hr", "br", "poincare")
+# The breathing view: what a segment keeps of the breaths (Breathing tab)
+BR_TRACE_KEYS = ("t_br", "br_each", "br_trend")
+NO_BREATHS = ("No breaths for these segments: open the Breathing tab "
+              "(the breaths are found there, on the current peaks).")
 
 
 def _fmt_s(v: "Any") -> str:
@@ -128,9 +132,12 @@ def tachogram_groups(n: int, comparators: "Optional[list[Optional[int]]]" = None
 def draw_rr_tachograms(fig, segs: "list[dict]", colors: "list[str]",
                        comparators: "Optional[list[Optional[int]]]" = None,
                        names: "Optional[list[str]]" = None, quantity: str = "rr") -> list:
-    """The RR tachograms (*quantity* "rr") or the HR tachograms ("hr": the
-    instantaneous heart rate, 60000 / RR, bpm) of *segs* on *fig*, one after
-    the other (not superimposed): the segments of a panel placed end to end in the order
+    """The RR tachograms (*quantity* "rr"), the HR tachograms ("hr": the
+    instantaneous heart rate, 60000 / RR, bpm) or the breathing rate ("br":
+    each breath's rate, faint, under the running median of 9 breaths, the
+    breaths found on the Breathing tab) of *segs* on *fig*, one after
+    the other (not
+    superimposed): the segments of a panel placed end to end in the order
     of their start, a dashed line between them, each with its name, its
     real time span and its mean (dashed). In Pairs mode one panel per
     pair, stacked, sharing the RR scale so the pairs compare at a glance
@@ -140,8 +147,14 @@ def draw_rr_tachograms(fig, segs: "list[dict]", colors: "list[str]",
     groups = tachogram_groups(len(segs), comparators)
     if not groups:
         return []
+    if quantity == "br" and not any(len(s_.get("t_br", ())) for s_ in segs):
+        ax = fig.add_subplot(111)
+        ax.axis("off")
+        ax.text(0.5, 0.5, NO_BREATHS, ha="center", va="center", fontsize=10,
+                color=PLOT.get("muted", "#888"), transform=ax.transAxes)
+        return [ax]
     axes = list(np.atleast_1d(fig.subplots(len(groups), 1, sharey=True, squeeze=False)).ravel())
-    tkey = "t_rr"
+    tkey = "t_br" if quantity == "br" else "t_rr"
     shown: "list[np.ndarray]" = []          # the values drawn, for the Y range
     for ax, grp in zip(axes, groups):
         style_axes(ax)
@@ -150,9 +163,17 @@ def draw_rr_tachograms(fig, segs: "list[dict]", colors: "list[str]",
         x0, gap, ticks = 0.0, None, []
         for n_, i in enumerate(order):
             s, c = segs[i], colors[i % len(colors)]
-            t, r = np.asarray(s["t_rr"], dtype=float), np.asarray(s["rr_ms"], dtype=float)
+            if quantity == "br":
+                t = np.asarray(s.get("t_br", ()), dtype=float)
+                r = np.asarray(s.get("br_trend", ()), dtype=float)
+            else:
+                t, r = np.asarray(s["t_rr"], dtype=float), np.asarray(s["rr_ms"], dtype=float)
             if not (len(t) and len(r)):
                 continue
+            if quantity == "br":
+                each = np.asarray(s.get("br_each", ()), dtype=float)
+                if len(each) == len(t):
+                    ax.plot(t - t[0] + x0, each, color=c, lw=0.5, alpha=0.25)
             if quantity == "hr":
                 with np.errstate(divide="ignore", invalid="ignore"):
                     r = np.where(r > 0, 60000.0 / r, np.nan)
@@ -169,7 +190,7 @@ def draw_rr_tachograms(fig, segs: "list[dict]", colors: "list[str]",
                     fontsize=8, color=c, clip_on=False)
             ticks.append((x0, t[0]))
             x0 += span + gap
-        ax.set_ylabel({"hr": "HR (bpm)"}.get(quantity, "RR (ms)"),
+        ax.set_ylabel({"hr": "HR (bpm)", "br": "Breaths / min"}.get(quantity, "RR (ms)"),
                       fontsize=9)
         if len(groups) > 1:
             ax.set_title(f"{names[grp[1]]} vs {names[grp[0]]}" if len(grp) == 2

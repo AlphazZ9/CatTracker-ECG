@@ -849,6 +849,10 @@ class SignalController:
         self.app.detection.hover_samp       = None
         self.app.detection.hover_samp_near  = False
         self.app.ui.hover_after_id   = None
+        an = self.app.analysis
+        an.breathing = an.breathing_tuning = an.breathing_basis = None
+        an.breathing_detected = an.breathing_settings = None
+        an.breathing_review, an.breathing_edits = [], []
         self.app.analysis.arrhythmia_events    = []
         self.app.analysis.arrhythmia_tsv       = ""
         self.app.analysis.premature_summary    = None

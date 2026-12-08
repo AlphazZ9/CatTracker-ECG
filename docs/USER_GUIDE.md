@@ -26,7 +26,8 @@ will look different; the workflow is identical.
 9. [Report tab](#report-tab)
 10. [Parameters & interpretation](#parameters--interpretation)
 11. [Exporting & saving your work](#exporting--saving-your-work)
-12. [Tips & troubleshooting](#tips--troubleshooting)
+12. [Breathing tab](#breathing-tab)
+13. [Tips & troubleshooting](#tips--troubleshooting)
 
 ---
 
@@ -48,9 +49,10 @@ answers a question:
 | **Signal** | Is the signal good and are the peaks right? | ECG, peak editing, heart rate, quality |
 | **Rhythm & HRV** | What are the rhythm and its variability over the window? | RR / HR, time domain, frequency, non-linear, RR asymmetry |
 | **Time course** | How do they change over time? | Epochs, Sliding, Autonomic and Event-locked (four tabs) |
-| **Compare segments** | Is window B different from window A? | Two windows: metric table, RR tachograms or Poincaré, export, group table |
+| **Compare segments** | Is window B different from window A? | Two windows: metric table, RR / HR / breathing tachograms or Poincaré, export, group table |
 | **Morphology & Intervals** | What does a beat look like and how long are its intervals? | Steps: mean beat, landmarks, intervals |
 | **Events** | What happened that should not have? | Event ribbon, event list, ECG zoom |
+| **Breathing** | How did the animal breathe? | Breaths found between the beats, rate, doubts pointed out, breaths and noise annotated by you |
 | **Group** | Do the animals of the experiment differ, by group or sex? | Group table, animals, figure, statistics, Prism |
 | **Report & exports** | What goes out? | Module states, Include, formats, provenance |
 
@@ -513,8 +515,13 @@ The **change of heart rate** heads the results, per comparison, in bpm and %
 (Δ HR S2 vs S1: +55.0 bpm (+11.9 %), with the mean HR before and after), and
 heads the Excel summary.
 
-**RR tachograms / HR tachograms / Poincaré** switches the plot (HR = 60000 /
-RR, in bpm, laid out like the RR ones; **Figures…** saves both). The
+**RR tachograms / HR tachograms / Breathing / Poincaré** switches the plot (HR
+= 60000 / RR, in bpm, laid out like the RR ones; **Figures…** saves both).
+**Breathing** draws each segment's breathing rate the same way: each breath's
+rate faint, the running median of 9 breaths in the segment's colour, its mean
+dashed, the breaths in noise on the Breathing tab left out. It needs the
+breaths found on the current peaks (open the Breathing tab once); **Figures…**
+then also saves it (*_breathing*). The
 tachograms are drawn one after the other on one plot, in time order (Pre then
 Post, a dashed line between them, each labelled with its name and window, its
 mean as a dashed line), except when **Δ %
@@ -1397,6 +1404,8 @@ the series those values come from, without basis n or state.
 - **What is in this report**: one line per module (Signal quality, Rhythm & HRV,
   Time course, Autonomic CSI/CPI, Intervals, Events) with its state, its key
   result and an **Include** tick. A line out of date says why next to its value.
+  A last line shows the Breathing tab's state and result; still experimental,
+  it is not in the exports yet.
 - **Export Excel**, **GraphPad Prism**, **PDF report**, **Copy text** and
   **Save text…**. **More** holds the other exports: **Figures (ZIP)** (Excel +
   figures), **Figures…** (each figure in PNG 300 dpi, PDF and SVG, on white
@@ -1572,6 +1581,178 @@ data for your strain and experimental conditions.
   point by point. One deliberate difference: the exported Poincaré spreads
   the points stacked by the sampling grid by at most half a sampling step
   (said on the figure); the screen shows them unspread.
+
+---
+
+## Breathing tab
+
+The **Breathing** tab (still being developed) finds the breaths in the ECG
+trace. It is kept apart from the other analyses: only Compare segments and
+the group table use the breaths (below), and the session keeps the settings,
+your decisions and your edits (the breaths are found again from them).
+Opening the tab
+after **Detect Peaks** finds them, with the settings auto-tuned for the
+recording; the dot on the tab head is green when they were found on the
+current peaks, orange on earlier ones (its tooltip says so: **Find breaths**
+again).
+
+The tab shows, on one line, the settings (band, blanking, k, **Subtract
+beat**), **Auto-tune**,
+**Find breaths**, **Export CSV…** and **?** (how the breaths are found, the
+settings chosen, the rules below); then the summary tiles (breaths, median
+rate, interval CV and RMSSD, burst duration, **HR swing / breath**, doubts)
+and one view at a time:
+- **Trace**: the ECG with each breath's burst shaded, over the activity
+  envelope (grey: the EMG activity, the beats taken out; blue: smoothed) with
+  one dot at the top of each burst. 10 s at first: the **2 s · 5 s · 10 s ·
+  30 s · 1 min** buttons beside the arrows set the window, and the mouse wheel
+  zooms in and out around the time under the cursor (1 s to 2 min). ◀ ▶ move
+  one window, ◀◀ ▶▶ six; the toolbar still zooms on a box;
+- **Rate over time**: the breathing rate (a line: the median of 9 breaths,
+  over the faint rate of each breath, 60 / its interval) with the heart rate
+  (5 s running median) and the median rate of the whole recording (dashed;
+  **Median** shows or hides it). **All / 30 min / 10 min / 2 min** set the
+  span shown (◀ ▶ move half of it), the mouse wheel zooms in and out around
+  the cursor, and the rate axis fits what is shown; click a time to see the
+  trace there;
+- **Distributions**: the breath intervals and the burst amplitudes (log
+  scale), each with the threshold that flags an event;
+- **Around events**: the breathing rate and the heart rate around each
+  event, an annotation's start (a stimulation, an injection; **Events**
+  chooses the label, *All* takes every annotation). **Before (s)** and
+  **After (s)** set the windows (30 s and 60 s by default). One faint line per
+  event, the median ± MAD over the events in bold, the event's median
+  duration shaded; each graph's title gives the median before → after, the
+  median change and the paired two-sided Wilcoxon test (an event counts for a
+  rate when 80 % of both windows have it; the excluded intervals are left
+  out). **Export events CSV…** writes one line per event (before, after,
+  change, whether it counts).
+
+**The heart with the breathing.** The **HR swing / breath** tile is the
+respiratory sinus arrhythmia: in each breath cycle (one breath to the next,
+at least 3 beats) the beat-to-beat heart rate's maximum minus its minimum,
+the median over the cycles. Its note gives the lag at which the heart rate
+follows the breathing rate (their cross-correlation over the slow changes,
+10 s averages, within ±30 s; negative: the heart rate leads) and their
+correlation there.
+
+**Annotate: Breath and Noise.** A weak breath can be missed, a noisy
+stretch can give false ones. **Annotate** (under the views: **Off · Breath ·
+Noise**) works on the Trace:
+- **Breath**: a click where a breath was missed adds one (placed on the top
+  of the activity nearby, circled in green), a click on a breath's dot removes
+  it (a grey ×). Before you click, the mouse shows what the click would do:
+  the breath it would add (a green circle, its burst shaded on the ECG), the
+  one it would remove (a ×), or that a breath is already there.
+- **Noise**: drag over a stretch too noisy to trust; it is shaded grey and
+  hatched, on the Trace and the Rate. Its breaths leave every statistic, and
+  the intervals touching it leave the interval statistics (not bridged). A
+  click on a noise stretch removes it. A moment after you mark or remove one,
+  the breaths are found again (same settings) with the noise left out: none
+  is looked for there, and the breathing rhythm and the thresholds come from
+  the rest of the trace. A movement of a second or two, left in, can make the
+  rhythm read several times too slow and most breaths go missing; marked as
+  noise, it no longer counts.
+
+**Undo** takes back the last annotation (a noise stretch removed by a click
+comes back). The annotations are kept by time:
+they apply again when the breaths are found with other settings (**Find
+breaths**, **Auto-tune**), and every count, Compare segments, the Group table
+and the CSV (columns *added_by_user*, *breath_in_analysis*,
+*interval_in_analysis*) use them; *Breaths in noise (n)* says how many breaths
+the noise left out.
+
+**How much correcting it needed.** Once you added or removed breaths, the bar
+under the views says, outside the noise, the share of your breaths (as you
+left them) the detection had found, and the share of its own breaths you
+kept — on this recording, its sensitivity and its precision against you.
+
+The annotations (shaded, with their label) are drawn on the Trace and the
+Rate; the Spike2 marker channels and the noisy regions are not, so the
+breaths stay readable.
+
+**Doubts: shown, not decided.** The breathing is irregular at places, and two
+rules point out what may need a look: a **long interval** (at least 2× the
+median of the ~9 intervals around it: a missed burst, a gap; compared with its
+neighbours, so a breathing that slows down is not flagged all along) and a
+**large burst** (at least 2.5× the median amplitude: a deep breath, or noise
+from a movement or the cable). They are doubts, nothing more: every breath
+stays in the analysis. The **Doubts** bar under the views shows them one at a
+time (◀ ▶ or the arrow keys, or click the *Doubts* tile), in the middle of the
+trace; what you see there you settle by annotating — a breath added or
+removed, a noise stretch over it (a doubt in noise is greyed, *in noise*, and
+no longer counted). When a long interval has a weak bump of activity in its
+middle (at least a tenth of the usual breath's prominence), it is circled in
+orange as a **possible breath ?** and **Add the possible breath** (or **A**)
+adds it as a Breath annotation: the interval, split in two, is no longer a
+doubt. **Save Session** keeps the settings the breaths were found with and
+your annotations; on restore, the breaths are found again with those settings
+when the tab opens and the annotations apply as before. Sessions saved by
+earlier versions, with events kept or excluded, still open: each excluded
+event becomes a noise stretch over it (the same breaths and intervals left
+out), the kept ones are dropped.
+
+On subcutaneous leads each breath shows as a short burst of fast, small
+activity between the beats (the respiratory muscles). The tab band-passes
+the trace (the EMG band), takes off the average beat (**Subtract beat**: for
+each beat, the median of the 31 beats around it, aligned on it to the
+sample and scaled to it; only ±3–5 ms around the R peak are then blanked) —
+or, unticked, blanks every QRS / T around the R peak (−15 to +35 ms by
+default, half of each cycle at 600 bpm) —, takes the RMS of the rest on 10 ms
+bins (less what every beat leaves there, its
+beat-locked median), finds the breathing rhythm (0.2–6 Hz, i.e. 12–360 / min,
+from all its harmonics, so slow breathing is not mistaken for twice its rate)
+and keeps one burst per cycle. The smallest spacing allowed between two
+breaths follows the rhythm of each minute of the recording, so a breathing
+that speeds up a lot over a long recording still gets one breath per burst.
+Where it speeds up for a few seconds only (a stimulation, an arousal: twice
+the rhythm of the minute around it), a peak that falls in the middle of two
+breaths and is at least half as prominent as them is kept as a breath too.
+
+**Settings chosen per recording.** The tab finds them **auto-tuned**: on up
+to four 60 s windows spread over the recording it picks
+- the **blanking around each beat**, from the average fast activity locked
+  on the R peaks (where it stands above 3× its level between the beats);
+- the **band**, among 50 / 100 / 150 / 250 Hz × 400 / 600 / 900 / 1500 Hz
+  (below 0.45 × the sampling rate), whose activity has the clearest breathing
+  rhythm (*rhythm clarity*: the share of its power at the breathing rhythm);
+- the **sensitivity k** giving one burst per cycle, as regularly as possible
+  (*regularity*: the share of intervals within 0.6–1.6× the local median).
+
+The settings chosen are written in the boxes and summarised under them.
+Change any and press **Find breaths** to use them as typed; **Auto-tune**
+chooses them again. Lower k finds weaker bursts. The CSV gives, per breath, its
+onset, peak and end (recording time), duration, interval, rate, whether
+it was added by you, the long interval before it and its burst when flagged
+(*doubt*, or *in noise*), and whether the breath and the interval
+before it are in the analysis.
+
+**Subtract beat** is ticked for breaths found from now on; a session saved
+before keeps the blanking it was found with (tick it and **Find breaths**
+to change). On synthetic mouse recordings whose breaths are known
+(`python tools/breath_bench.py`: 450–700 bpm, weak bursts, pauses, deep
+breaths, two movements marked as noise, R peaks jittered by up to 3
+samples), it found more of the breaths at every burst size — F1 0.94 vs
+0.93 for clear bursts, 0.79 vs 0.54 for medium ones, 0.43 vs 0.24 for faint
+ones — and placed them 2–3× closer to the true time; without the movements
+marked, the blanking found 13 % of them.
+
+The sampling rate must be at least ~400 Hz (the bursts are above 150 Hz).
+Still being developed: check the shaded bursts on your recordings.
+
+**In Compare segments.** Once breaths are found (on the current peaks), the
+Compare segments table gains a **Breathing** section for each segment —
+breathing rate (median and mean), breath interval mean / SD / CV / RMSSD,
+burst duration and amplitude, breaths and breath events excluded (without
+the events you excluded), the HR swing per breath (RSA, in bpm and %), the
+HR lag to the breathing rate and their correlation —
+with their Δ % like the other rows, and the exports include them. An interval
+counts in a segment when both its breaths lie inside it.
+
+**In the group table.** *Add open recording* (Group tab) writes these
+whole-recording Breathing metrics with the other whole-recording metrics,
+when the breaths were found on the current peaks: the Group tab's *Whole
+recording* analysis compares them between the groups.
 
 ---
 

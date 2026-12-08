@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ecg.qt import theme
 from ecg.qt.figure_host import TextBox
 
 if TYPE_CHECKING:
@@ -170,6 +171,7 @@ class ReportTab(QtWidgets.QWidget):
             self.lines.setItem(i, 0, tick)
             for c, text in enumerate((line.label, line.state, line.result), start=1):
                 self.lines.setItem(i, c, QtWidgets.QTableWidgetItem(text))
+        self._breathing_line()
         self.lines.resizeColumnsToContents()
         self.text.setPlainText(view.text)
         self.lbl_left_out.setText(("Left out of the exports: " + ", ".join(view.left_out))
@@ -188,12 +190,39 @@ class ReportTab(QtWidgets.QWidget):
         self.provenance.resizeColumnToContents(0)
         self._filling = False
 
+    def _breathing_line(self) -> None:
+        """The Breathing tab's line (still experimental): its state and
+        result, shown but not in the exports yet (no Include tick)."""
+        from ecg.experimental.respiration import breath_metrics, exclusions
+        an = self.win.recording.analysis
+        res = an.breathing
+        text = "—"
+        if res is not None and getattr(res, "n", 0):
+            m = breath_metrics(res, review=exclusions(an))
+            n_kept = m.get("br_n", float("nan"))           # without the breaths in noise
+            n_txt = f"{n_kept:.0f}" if n_kept == n_kept else str(res.n)
+            text = f"{n_txt} breaths · {m['br_rate']:.0f} /min"
+        text += "  ·  experimental: not in the exports yet"
+        i = self.lines.rowCount()
+        self.lines.setRowCount(i + 1)
+        tick = QtWidgets.QTableWidgetItem("")
+        tick.setFlags(tick.flags() & ~QtCore.Qt.ItemFlag.ItemIsEnabled)
+        self.lines.setItem(i, 0, tick)
+        for c, t in enumerate(("Breathing", self.win.breathing.state(), text), start=1):
+            item = QtWidgets.QTableWidgetItem(t)
+            if c == 3:
+                item.setForeground(QtGui.QColor(theme.current().MUTED))
+            self.lines.setItem(i, c, item)
+
     def _tick_changed(self, item: QtWidgets.QTableWidgetItem) -> None:
         """An Include tick, kept with the state it was given in
         (UIState.report_include, report_view.include_choices)."""
         if self._filling or item.column() != 0:
             return
-        key, state = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        data = item.data(QtCore.Qt.ItemDataRole.UserRole)
+        if data is None:                     # the Breathing line: no tick
+            return
+        key, state = data
         self.win.figures.ui.report_include[key] = [
             item.checkState() == QtCore.Qt.CheckState.Checked, state]
         self.refresh()
