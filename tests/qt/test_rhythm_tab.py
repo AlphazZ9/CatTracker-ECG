@@ -347,7 +347,7 @@ def test_figures_are_exported_in_the_publication_style(analysed, monkeypatch, tm
     theme.apply(QtWidgets.QApplication.instance(), theme.DARK.name, 1.0)
     monkeypatch.setattr(ec.filedialog, "askdirectory", lambda **_k: str(tmp_path))
     analysed.figures.export_ctrl.export_figures()
-    out = next(tmp_path.iterdir())
+    out = next(tmp_path.glob("*_ECG_figures_*"))
     pngs = sorted(p.stem for p in out.glob("*.png"))
     assert pngs and pngs == sorted(p.stem for p in out.glob("*.pdf")) \
         == sorted(p.stem for p in out.glob("*.svg"))
