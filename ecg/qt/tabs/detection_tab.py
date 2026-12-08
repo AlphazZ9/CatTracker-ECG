@@ -550,6 +550,7 @@ class DetectionTab(QtWidgets.QWidget):
         self.btn_edit.setEnabled(False)
         self.btn_mark_noise.setChecked(False)
         self.btn_mark_noise.setEnabled(False)
+        self.chk_free.setChecked(False)       # a new file: snapping again
         self.btn_review.setEnabled(False)
         self.btn_polarity.hide()
         self.btn_agreement.setEnabled(False)

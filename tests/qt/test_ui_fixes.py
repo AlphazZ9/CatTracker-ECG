@@ -255,3 +255,36 @@ def test_signal_page_navigation_buttons(window, qtbot):
     assert abs(det.plot.window()[0] - 20.0) < 1e-6
     det.go_to(det._end())
     assert abs(det.plot.window()[1] - det._end()) < 1e-6
+
+
+def test_a_new_file_turns_the_edit_modes_off(qtbot):
+    """Edit peaks, Free placement, Mark noise and the Events edit button
+    are all off after another file is opened (Tk 856adc4)."""
+    from pathlib import Path
+    from ecg.qt.main_window import MainWindow
+    fixture = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "synthetic_mouse_ecg.mat"
+    w = MainWindow()
+    qtbot.addWidget(w)
+    w.show()
+    w.open_path(str(fixture))
+    w.detection.detect()
+    qtbot.waitUntil(lambda: w.recording.detection.rpeaks_ok is not None, timeout=60000)
+    w.detection.btn_edit.setChecked(True)
+    w.detection.chk_free.setChecked(True)
+    w.events.btn_edit.setChecked(True)
+    w.open_path(str(fixture))
+    assert not w.detection.btn_edit.isChecked()
+    assert not w.detection.chk_free.isChecked()
+    assert not w.detection.btn_mark_noise.isChecked()
+    assert not w.events.btn_edit.isChecked()
+
+
+def test_start_up_does_not_import_neurokit():
+    """neurokit2 (and scikit-learn) load on first use, not with the window."""
+    import subprocess
+    import sys
+    code = ("import sys, ecg.qt.main_window, ecg.qt.app; "
+            "print('neurokit2' in sys.modules, 'sklearn' in sys.modules)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         check=True).stdout.split()
+    assert out == ["False", "False"]

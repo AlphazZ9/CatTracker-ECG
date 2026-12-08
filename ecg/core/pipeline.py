@@ -30,12 +30,8 @@ from ecg.core.filtering import bandpass, filter_description, notch, normalize
 from ecg.core.ml_detector import NO_MODEL_STATUS, MLPeakModel, NoModelError, detect_peaks_ml
 from ecg.core.models import FilterParams, MouseECG
 
-# Detected here rather than imported from ecg.ui.theme (the same neurokit2
-# module): see the note in ecg.core.analysis.
-try:
-    import neurokit2 as nk
-except ImportError:
-    nk = None
+# neurokit2 is imported on first use (ecg.lazy_nk): see ecg.core.analysis.
+from ecg.lazy_nk import nk
 
 log = logging.getLogger("ecg")
 

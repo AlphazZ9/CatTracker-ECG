@@ -321,3 +321,4 @@ class EventsTab(QtWidgets.QWidget):
             self.win.figures.slot(name).clear()
         self.win.figures.lbl_arr_event_title.configure(text="Select an event")
         self.win.figures.lbl_arrhythmia_status.configure(text=NEEDS_PEAKS)
+        self.btn_edit.setChecked(False)           # a new file: edit mode off
