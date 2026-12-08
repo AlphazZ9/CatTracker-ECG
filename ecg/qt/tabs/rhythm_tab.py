@@ -241,6 +241,14 @@ class RhythmTab(QtWidgets.QScrollArea):
                                    "bounds")
         self.btn_nonlin.clicked.connect(window.recompute_nonlinear)
         nrow.addWidget(self.btn_nonlin)
+        self.btn_dfa = QtWidgets.QPushButton("Compute DFA")
+        self.btn_dfa.setToolTip("DFA α1 / α2 and the multifractal DFA indices (NeuroKit's "
+                                "method) on every valid RR of the analysis window. Not "
+                                "computed by Analyze: its time grows with the square of the "
+                                "number of beats (about 5 s for an hour, 1 min for 4 h, "
+                                "40 min for 24 h). Analyze or Recompute non-linear clears it.")
+        self.btn_dfa.clicked.connect(window.compute_dfa)
+        nrow.addWidget(self.btn_dfa)
         nrow.addWidget(QtWidgets.QLabel("Entropy cap (RR):"))
         # Runtime cap of the O(N²) entropy block only (SampEn, ApEn, MSE…):
         # Poincaré and DFA always use every beat of the analysis window.

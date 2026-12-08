@@ -13,6 +13,7 @@ the Tk interface). The tab writes the results into the window's Recording
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from typing import TYPE_CHECKING
@@ -29,6 +30,8 @@ from ecg.services.detection_service import load_and_detect
 
 if TYPE_CHECKING:
     from ecg.qt.main_window import MainWindow
+
+log = logging.getLogger("ecg")
 
 # Method box: label -> FilterParams.detection_method. The Tk interface
 # starts on SG + Derivative; so does this one.
@@ -306,6 +309,14 @@ class DetectionTab(QtWidgets.QWidget):
         # On the detection bar (Annotations, Noisy regions), beside the tools
         # (Clear edits) and in the quality panel (Review artifacts), as Tk;
         # the More menu lists them too.
+        # Shown only when the R waves of the trace look negative.
+        self.btn_polarity = QtWidgets.QPushButton("Polarity: invert?")
+        self.btn_polarity.setToolTip("The R waves of this trace look negative (most windows "
+                                     "of the recording vote so): the detectors expect them "
+                                     "upward. Click to invert the signal and detect again.")
+        self.btn_polarity.clicked.connect(self.invert_from_hint)
+        self.btn_polarity.hide()
+        self._bar_row.addWidget(self.btn_polarity)
         self._bar_row.addWidget(self.btn_annotations)
         self._bar_row.addWidget(self.btn_noise)
         tools.insertWidget(tools.indexOf(self.btn_undo), self.btn_clear_edits)
@@ -540,6 +551,7 @@ class DetectionTab(QtWidgets.QWidget):
         self.btn_mark_noise.setChecked(False)
         self.btn_mark_noise.setEnabled(False)
         self.btn_review.setEnabled(False)
+        self.btn_polarity.hide()
         self.btn_agreement.setEnabled(False)
         self.lbl_agreement.setText("")
         self.ed_win0.clear()
@@ -600,6 +612,7 @@ class DetectionTab(QtWidgets.QWidget):
         s.time = np.arange(len(s.raw)) / fs
         s.crop = bundle.get("signal_crop")
         s.markers = bundle.get("markers") or {}
+        s.marker_codes = bundle.get("marker_codes") or {}
         s.channel = bundle.get("detected_ch")
         s.inverted = False
         self.seg_trace.buttons[1].setChecked(True)      # what is shown: the raw signal
@@ -650,6 +663,7 @@ class DetectionTab(QtWidgets.QWidget):
         s.inverted = bundle.get("inverted", False)
         s.channel = bundle.get("detected_ch")
         s.markers = bundle.get("markers") or {}
+        s.marker_codes = bundle.get("marker_codes") or {}
         d.all_candidates = bundle["all_cands"]
         d.all_prominences = bundle["all_proms"]
         d.rpeaks_ok = bundle["rpeaks_ok"]
@@ -675,9 +689,34 @@ class DetectionTab(QtWidgets.QWidget):
         self._show_peaks()
         self.win.peaks_changed()
         self.win.update_file_label()
+        self.update_polarity_hint()
         warning = bundle.get("detector_warning")
         self.win.set_status(warning or f"{len(d.rpeaks_ok):,} peaks detected · "
                                        f"{s.filter_text or ''}", warn=bool(warning))
+
+    def update_polarity_hint(self) -> None:
+        """The Polarity chip, shown when the detection trace's R waves look
+        negative (detection.looks_inverted), hidden otherwise."""
+        s = self.win.recording.signal
+        show = False
+        if s.filtered is not None and s.fs:
+            try:
+                from ecg.core.detection import looks_inverted
+                show = bool(looks_inverted(s.filtered, float(s.fs)))
+            except Exception as exc:
+                log.debug("polarity hint: %s", exc)
+        self.btn_polarity.setVisible(show)
+        color = theme.current().ORANGE
+        self.btn_polarity.setStyleSheet(f"color: {color}; border: 1px solid {color};")
+
+    def invert_from_hint(self) -> None:
+        """Polarity chip: flip Settings > Invert signal polarity and detect again."""
+        chk = self.win.settings.chk_invert
+        chk.setChecked(not chk.isChecked())
+        self.btn_polarity.hide()
+        self.win.set_status("Signal inverted (Settings > Invert signal polarity): "
+                            "detecting again…", notice=False)
+        self.detect()
 
     # ── threshold ───────────────────────────────────────────
     def apply_threshold(self) -> None:
@@ -977,13 +1016,14 @@ class DetectionTab(QtWidgets.QWidget):
         a = max(a, 0.0)
         if b - a < self.NOISE_MIN_S:
             return
+        self.push_noise_undo()
         regions = self.win.recording.analysis.noise_regions
         regions.append({"t_start": round(a, 3), "t_end": round(b, 3), "note": ""})
         regions.sort(key=lambda r: float(r["t_start"]))
         self.win.session_dirty = True
         self.noise_changed()
         self.win.set_status(f"Noisy region {a:.2f}–{b:.2f} s marked: its RR intervals are left "
-                            "out of HR / HRV at the next Analyze.")
+                            "out of HR / HRV at the next Analyze (Ctrl+Z to undo).")
 
     def _noise_click(self, t: float, button: str) -> None:
         if button != "right":
@@ -991,6 +1031,7 @@ class DetectionTab(QtWidgets.QWidget):
         regions = self.win.recording.analysis.noise_regions
         hit = [i for i, r in enumerate(regions) if float(r["t_start"]) <= t <= float(r["t_end"])]
         if hit:
+            self.push_noise_undo()
             for i in reversed(hit):
                 del regions[i]
             self.win.session_dirty = True
@@ -1044,9 +1085,39 @@ class DetectionTab(QtWidgets.QWidget):
     def redo(self) -> None:
         self._undo_redo(redo=True)
 
+    # A noisy-region change is an entry of its own on the same undo stack:
+    # ("noise", the regions before it). Undoing it puts the regions back
+    # without detecting the peaks again (they did not change).
+    NOISE_ENTRY = "noise"
+
+    def _noise_snapshot(self) -> tuple:
+        return (self.NOISE_ENTRY,
+                tuple(dict(r) for r in self.win.recording.analysis.noise_regions))
+
+    def push_noise_undo(self) -> None:
+        """Snapshot the noisy regions before one is added or removed."""
+        from ecg.core.peak_editing import UNDO_LIMIT
+        d = self.win.recording.detection
+        d.edit_undo.append(self._noise_snapshot())
+        if len(d.edit_undo) > UNDO_LIMIT:
+            d.edit_undo.pop(0)
+        d.edit_redo.clear()
+        self._update_undo_buttons()
+
     def _undo_redo(self, redo: bool) -> None:
         d = self.win.recording.detection
         src, dst = (d.edit_redo, d.edit_undo) if redo else (d.edit_undo, d.edit_redo)
+        if src and src[-1][0] == self.NOISE_ENTRY:
+            dst.append(self._noise_snapshot())
+            a = self.win.recording.analysis
+            a.noise_regions[:] = [dict(r) for r in src.pop()[1]]
+            self.win.session_dirty = True
+            self.noise_changed()
+            self._update_undo_buttons()
+            self.win.set_status(f"{'Redone' if redo else 'Undone'} the last noisy-region "
+                                f"change ({len(a.noise_regions)} noisy region(s))",
+                                warn=True, notice=False)
+            return
         sets = undo_redo(src, dst, d.manual_excluded, d.manual_added)
         if sets is None:
             self.win.set_status("Nothing to redo." if redo else "Nothing to undo.")

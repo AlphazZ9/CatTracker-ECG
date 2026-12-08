@@ -168,6 +168,7 @@ class QtSession:
         s.prepare_params = sb.get("prepare_params")
         s.crop = bundle.get("signal_crop")
         s.markers = bundle.get("markers") or {}
+        s.marker_codes = bundle.get("marker_codes") or {}
         d.thresh_amp = bundle["thresh_amp"]
         d.manual_excluded = set(bundle["manual_excluded"])
         d.manual_added = set(bundle["manual_added"])
@@ -193,6 +194,7 @@ class QtSession:
         a.t_start = bundle["analysis_t_start"]
         a.t_end = bundle["analysis_t_end"]
         win.detection.show_window_in_entries()
+        win.detection.update_polarity_hint()
         a.analysed_window = bundle.get("analysed_window") if bundle["results"] is not None else None
 
         formula = normalize_qtc_formula(bundle.get("qtc_formula", "mitchell"))

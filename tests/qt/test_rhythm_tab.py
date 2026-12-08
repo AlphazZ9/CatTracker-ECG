@@ -3,6 +3,7 @@ outputs (core, frequency and non-linear HRV), and the Rhythm & HRV figures
 and tables drawn by the shared figure code."""
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from ecg.core import analysis
@@ -37,9 +38,19 @@ def analysed(qtbot):
     w.jobs.wait(5000)
 
 
-def test_analyze_gives_the_reference_results(analysed):
+def test_analyze_gives_the_reference_results(qtbot, analysed):
     ref, manifest = golden.load(ROOT / "tests" / "regression" / "reference", "synthetic_mouse_ecg")
     r = analysed.recording.analysis.results
+    # DFA is not computed by Analyze: "DFA not computed", then Compute DFA
+    # (as the reference) fills it in the background.
+    nl = r["hrv_nonlin"]
+    assert nl.attrs["dfa_computed"] is False and np.isnan(nl["HRV_DFA_alpha1"].values[0])
+    assert "Compute DFA" in analysed.figures.lbl_nonlin_status.text()
+    analysed.compute_dfa()
+    qtbot.waitUntil(lambda: nl.attrs["dfa_computed"] is True, timeout=60000)
+    qtbot.waitUntil(lambda: analysed.statusBar().currentMessage().startswith("DFA done"),
+                    timeout=30000)
+    assert "Compute DFA" not in analysed.figures.lbl_nonlin_status.text()
     # The reference's analysis/core/results also holds the frequency, non-linear
     # and interval frames added after Analyze: compare those parts separately.
     later = ("/hrv_freq/", "/hrv_nonlin/", "/intervals/")

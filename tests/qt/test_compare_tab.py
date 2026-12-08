@@ -77,10 +77,17 @@ def test_compare_gives_compute_segment_stats(qtbot, window):
     res = rec.analysis.last_comparison
     assert res is not None and res.comps == [None, 0, 0]
     assert t.table.rowCount() > 20 and comparison_tsv(res)
+    # The main measure heads the results: Δ HR of each comparison, bpm and %.
+    from ecg.core.analysis import delta_hr
+    d_bpm, d_pct = delta_hr(t.segs[0], t.segs[1])
+    assert f"Δ HR Mid vs Pre: {d_bpm:+.1f} bpm ({d_pct:+.1f} %)" in t.lbl_dhr.text()
+    assert t.lbl_dhr.text().count("Δ HR") == 2
     # pairwise: each against the previous one, without recomputing the segments
     segs = t.segs
     t._ref_picked(list(t._ref_opts.values()).index(PAIRWISE))
     assert t.segs is segs and rec.analysis.last_comparison.comps == [None, 0, 1]
-    t.cb_view.setCurrentIndex(1)                  # Poincaré draws
+    t.cb_view.setCurrentIndex(t.cb_view.findData("hr"))       # HR tachograms draw
+    assert t.plot.figure.axes[0].get_ylabel() == "HR (bpm)"
+    t.cb_view.setCurrentIndex(t.cb_view.findData("poincare"))  # Poincaré draws
     window.detection.apply_threshold()            # new peaks: results dropped
     assert not t.segs and rec.analysis.last_comparison is None

@@ -314,6 +314,7 @@ class SessionController:
         self.app.signal.prepare_params  = sb.get("prepare_params")
         self.app.signal.crop            = bundle.get("signal_crop")
         self.app.signal.markers         = bundle.get("markers") or {}
+        self.app.signal.marker_codes    = bundle.get("marker_codes") or {}
         self.app.signal.inverted = sb.get("inverted", False)
 
         # ── Restore user-edited state (session values win over freshly

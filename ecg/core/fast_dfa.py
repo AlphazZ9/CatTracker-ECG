@@ -201,3 +201,13 @@ def install() -> bool:
             log.info("fast DFA not installed: NeuroKit's own DFA is used")
         _STATE["installed"] = ok
         return ok
+
+
+def hrv_dfa(rri, out: dict) -> dict:
+    """neurokit2.hrv.hrv_nonlinear._hrv_dfa(rri, out) with its defaults
+    (DFA α1, α2 and their MFDFA indices, in *out*), through the faster
+    fractal DFA installed here (the same numbers)."""
+    install()
+    from neurokit2.hrv.hrv_nonlinear import _hrv_dfa   # NeuroKit 0.2.13 internals
+    _hrv_dfa(rri, out=out)
+    return out

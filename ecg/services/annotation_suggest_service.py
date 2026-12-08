@@ -16,13 +16,17 @@ from typing import Optional
 
 from ecg.core import annotation_suggest as sug
 from ecg.io import event_channels as evc
+from ecg.io import marker_prefs
 from ecg.io.export import ANNOTATION_COLORS
 
 
 def collect(filepath: Optional[str], channel: Optional[str], crop: "Optional[dict]",
-            t_max: Optional[float], annotations: "list[dict]") -> "tuple[list[dict], list[str]]":
-    """(suggestions not annotated yet, the channels read) for the file. Runs
-    off the main thread: reads the file only."""
+            t_max: Optional[float], annotations: "list[dict]"
+            ) -> "tuple[list[dict], list[str], dict[str, int]]":
+    """(suggestions not annotated yet, the channels read, {keyboard key: times
+    pressed}) for the file, every key included (the ignored ones are hidden
+    by the dialog: ecg.io.marker_prefs). Runs off the main thread: reads the
+    file only."""
     crop = crop or {}
     t0 = float(crop.get("t_start") or 0.0)
     t1 = crop.get("t_end")
@@ -35,7 +39,7 @@ def collect(filepath: Optional[str], channel: Optional[str], crop: "Optional[dic
              + sug.from_waveforms(waves, t_max=t_max))
     found.sort(key=lambda d: d["t_start"])
     read = [k for k, v in events.items() if v] + list(waves)
-    return sug.drop_existing(found, annotations), read
+    return sug.drop_existing(found, annotations), read, marker_prefs.key_counts(events)
 
 
 def to_annotations(picked: "list[tuple[dict, str]]") -> "list[dict]":

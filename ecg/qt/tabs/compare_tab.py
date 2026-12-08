@@ -19,6 +19,7 @@ group Poincaré and the setup kept in sessions: ecg.qt.tabs.compare_more.
 """
 from __future__ import annotations
 
+from html import escape
 from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
@@ -31,6 +32,7 @@ from ecg.core.segment_plan import (MAX_SEGMENTS, PAIRS, PAIRWISE, comparators_ca
                                    comparators_reference, comparison_pairs, quality_flags,
                                    reference_comparators, unique_tags)
 from ecg.io.segment_export import ComparisonResult, comparison_tsv, write_csv, write_xlsx
+from ecg.qt import theme
 from ecg.qt.figure_host import StatusLabel
 from ecg.qt.tabs.compare_more import CompareMoreMixin, fmt_s
 
@@ -170,7 +172,9 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         self.lbl_ref.setProperty("muted", True)
         ref_row.addWidget(self.lbl_ref, 1)
         self.cb_view = QtWidgets.QComboBox()
-        self.cb_view.addItems(["RR tachograms", "Poincaré"])
+        for text, key in (("RR tachograms", "rr"), ("HR tachograms", "hr"),
+                          ("Poincaré", "poincare")):
+            self.cb_view.addItem(text, key)
         self.cb_view.currentIndexChanged.connect(lambda *_a: self.redraw_plot())
         ref_row.addWidget(self.cb_view)
         self.chk_jitter = QtWidgets.QCheckBox("Jitter")
@@ -180,6 +184,11 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
                                                     self.redraw_plot()))
         ref_row.addWidget(self.chk_jitter)
         rl.addLayout(ref_row)
+        # The main measure, above the table: the change of heart rate.
+        self.lbl_dhr = QtWidgets.QLabel("")
+        self.lbl_dhr.setWordWrap(True)
+        self.lbl_dhr.setTextFormat(QtCore.Qt.TextFormat.RichText)
+        rl.addWidget(autohide(self.lbl_dhr))
         self.lbl_cmp = QtWidgets.QLabel("")
         self.lbl_cmp.setWordWrap(True)
         rl.addWidget(autohide(self.lbl_cmp))
@@ -312,6 +321,7 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         self.table.setRowCount(0)
         self.table.setColumnCount(0)
         self.lbl_cmp.setText("")
+        self.lbl_dhr.setText("")
         self.lbl_flags.setText("")
         self.lbl_ref.setText("")
         self.cb_ref.clear()
@@ -436,6 +446,19 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
                  for c, (j, k) in zip(self.cmps, pairs)]
         self.lbl_cmp.setText("\n".join(ln[0] for ln in lines)
                              + (f"\n{lines[0][1]}" if lines and len(lines[0]) > 1 else ""))
+        # The main measure first: Δ HR of each comparison, in bpm and %.
+        from ecg.core.analysis import delta_hr
+        muted = theme.current().MUTED
+        heads_hr = []
+        for j, k in pairs:
+            d_bpm, d_pct = delta_hr(segs[j], segs[k])
+            if np.isfinite(d_bpm):
+                heads_hr.append(
+                    f"<span style='font-size:14pt; font-weight:600'>Δ HR {escape(names[k])} vs "
+                    f"{escape(names[j])}: {d_bpm:+.1f} bpm ({d_pct:+.1f} %)</span>"
+                    f"<span style='color:{muted}'>&nbsp;&nbsp; mean HR 60000/mean NN "
+                    f"{segs[j]['hr_mean']:.1f} → {segs[k]['hr_mean']:.1f} bpm</span>")
+        self.lbl_dhr.setText("<br>".join(heads_hr))
         single_ref = isinstance(comparators_reference(comps), int)
         self.lbl_ref.setText((comparators_caption(comps, names)
                               + ("  ·  the reference column is marked (ref.)"
@@ -491,14 +514,16 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         from ecg.app.poincare_figure import draw_poincare_set
         segs = self.segs
         colors = [segment_color(k) for k in range(len(segs))]
-        if self.cb_view.currentIndex() == 1:
+        view = self.cb_view.currentData()
+        if view == "poincare":
             n = len(segs)
             ncols = max(1, min(n, 4))           # _poincare_grid: at most 4 per row
             self.plot.update(lambda fig: draw_poincare_set(fig, segs, colors, jitter=self.jitter,
                                                            ncols=ncols))
         else:
             comps, names = list(self.comps), segment_names(segs)
-            self.plot.update(lambda fig: draw_rr_tachograms(fig, segs, colors, comps, names))
+            self.plot.update(lambda fig: draw_rr_tachograms(fig, segs, colors, comps, names,
+                                                            quantity=view))
 
     # ── export ──────────────────────────────────────────────
     def _result(self) -> "Optional[ComparisonResult]":

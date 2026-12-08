@@ -34,7 +34,7 @@ from ecg.core.analysis import (
     hrv_freq_withheld_reason,
     normalize_ensemble_beats,
     recompute_qtc_column, rr_bounds_label, rr_exclusion_text,
-    noise_breaks,
+    noise_breaks, spectrum_segments_text,
 )
 from ecg.core.autonomic import COV_METHODS, METHOD_NOTES
 from ecg.core.filtering import break_line_at_gaps
@@ -457,7 +457,9 @@ class AnalysisController:
             n_lf, n_hf = (s if s == MISSING else f"{s}%" for s in (n_lf, n_hf))
         except Exception as _exc:
             log.debug("freq status: LF/HF% formatting failed: %s", _exc, exc_info=True)
-        return f"  {done_label}  LFn={n_lf}  HFn={n_hf}  LF/HF={n_lfhf}", GREEN
+        seg = spectrum_segments_text(getattr(fd, "attrs", None))
+        return (f"  {done_label}  LFn={n_lf}  HFn={n_hf}  LF/HF={n_lfhf}"
+                + (f"  ·  {seg}" if seg else ""), GREEN)
 
     @staticmethod
     def _nonlin_status(nl: "pd.DataFrame | None",
@@ -467,7 +469,7 @@ class AnalysisController:
         if nl is None or nl.empty:
             if just_computed:
                 return "  Non-linear HRV could not be computed — see the log", ORANGE
-            return "  Core done — click to compute SampEn / DFA (slow!)", "#9C27B0"
+            return "  Core done — click to compute SampEn (slow!)", "#9C27B0"
         sampen = MISSING
         try:
             sampen = format_metric("hrv_nonlin.HRV_SampEn", nl["HRV_SampEn"].values[0])
@@ -490,7 +492,12 @@ class AnalysisController:
         # asymmetry/fragmentation indices were withheld (core analysis).
         if nl.attrs.get("pair_metrics_withheld"):
             note += "  ·  asymmetry indices withheld (RR gaps)"
-        return f"  Done  SampEn={sampen}{note}", ORANGE if note else GREEN
+        # DFA is computed on demand (its cost grows with the square of the
+        # number of beats); results of older versions always have it.
+        dfa_txt = ""
+        if nl.attrs.get("dfa_computed") is False:
+            dfa_txt = "  ·  DFA not computed: click Compute DFA"
+        return f"  Done  SampEn={sampen}{note}{dfa_txt}", ORANGE if note else GREEN
 
     def refresh_result_labels(self, freq_done_label: str = "Done") -> None:
         """Re-derive lbl_analysis_window, lbl_freq_status, lbl_nonlin_status
@@ -1372,7 +1379,8 @@ class AnalysisController:
             bounds = rr_bounds_label({"rr_min_ms": rr_lo, "rr_max_ms": rr_hi})
             table_text += (
                 f"\n\n  * {n_excl_win} window(s) contain RR intervals outside "
-                f"{bounds} or spanning removed beats (n_excluded) — "
+                f"{bounds} or spanning removed beats"
+                f"{' or noisy regions' if self.app.analysis.noise_regions else ''} (n_excluded) — "
                 f"excluded from every metric, not bridged.")
             if need_freq:
                 table_text += (
@@ -2423,7 +2431,8 @@ class AnalysisController:
             bounds = rr_bounds_label({"rr_min_ms": rr_lo, "rr_max_ms": rr_hi})
             table_text += (
                 f"\n\n  * {n_excl_ep} epoch(s) contain RR intervals outside "
-                f"{bounds} or spanning removed beats (N_excluded) — "
+                f"{bounds} or spanning removed beats"
+                f"{' or noisy regions' if self.app.analysis.noise_regions else ''} (N_excluded) — "
                 f"excluded from every metric, not bridged.")
         if n_skipped:
             table_text += (

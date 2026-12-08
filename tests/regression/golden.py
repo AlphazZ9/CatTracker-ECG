@@ -276,13 +276,20 @@ def _freq(app: _StubApp) -> pd.DataFrame:
 
 
 def _nonlinear(app: _StubApp) -> pd.DataFrame:
-    """run_nonlinear's worker, with its parameters."""
+    """run_nonlinear's worker, with its parameters, then Compute DFA."""
     from ecg.core.analysis import analyse_hrv_nonlinear
     ctl = app.analysis_ctrl
     lo, hi = ctl.results_rr_bounds()
     df = analyse_hrv_nonlinear(app._windowed_peaks(), app.signal.fs,
                                max_beats=ctl.entropy_cap(), rr_min_ms=lo, rr_max_ms=hi,
                                breaks=ctl.hrv_breaks())
+    # Then Compute DFA (on demand in the app: window_dfa), as the user would.
+    from ecg.core.analysis import window_dfa
+    if not df.empty:
+        for k, v in window_dfa(app._windowed_peaks(), app.signal.fs, rr_min_ms=lo,
+                               rr_max_ms=hi, breaks=ctl.hrv_breaks()).items():
+            df[k] = v
+        df.attrs["dfa_computed"] = True
     app.analysis.results["hrv_nonlin"] = df
     return df
 

@@ -4,6 +4,7 @@ spanning a removed beat is."""
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from ecg.core.analysis import noise_breaks, rr_interval_series
 
@@ -48,7 +49,7 @@ def test_a_drag_in_mark_noise_marks_a_region_and_a_right_click_removes_it():
     changed, status = [], []
     app = NS(detection=DetectionState(), analysis=AnalysisState(),
              signal=NS(fs=1000.0, filtered=np.zeros(20_000)), ui=NS(nav_pos=0.0),
-             _noise_regions_changed=lambda: changed.append(1),
+             _EDIT_UNDO_LIMIT=50, _noise_regions_changed=lambda: changed.append(1),
              _set_status=lambda *a, **k: status.append(a[0]),
              _draw_detail=lambda *a, **k: None)
     ctrl = DetectionController(app)
@@ -74,3 +75,24 @@ def test_the_strip_names_the_noisy_regions():
     t = NS(has=lambda k: k in vals, value=lambda k, d=None: vals.get(k, d))
     assert "spanning a removed beat" in exclusion_field(t).text
     assert "4 in a noisy region or across a removed beat" in exclusion_field(t, True).text
+
+
+def test_delta_hr_is_bpm_and_percent_of_the_reference():
+    from ecg.core.analysis import delta_hr
+    assert delta_hr({"hr_mean": 500.0}, {"hr_mean": 550.0}) == (50.0, 10.0)
+    d, p = delta_hr({"hr_mean": float("nan")}, {"hr_mean": 550.0})
+    assert np.isnan(d) and np.isnan(p)
+
+
+def test_an_upside_down_trace_looks_inverted():
+    from ecg.core.detection import looks_inverted
+    fs = 1000.0
+    t = np.arange(int(60 * fs)) / fs
+    rng = np.random.default_rng(0)
+    ecg = rng.normal(0, 0.05, len(t))
+    for b in np.arange(0.1, 60, 0.12):
+        i = int(b * fs)
+        ecg[i:i + 6] += np.array([0.3, 1.0, 2.0, 1.0, 0.3, -0.2])   # sharp R up
+    assert not looks_inverted(ecg, fs)
+    assert looks_inverted(-ecg, fs)
+    assert not looks_inverted(rng.normal(0, 1, len(t)), fs)       # noise: no alarm

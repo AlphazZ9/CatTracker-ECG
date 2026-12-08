@@ -164,6 +164,12 @@ class PeriodsManager(QtWidgets.QDialog):
     def selected(self) -> "list[int]":
         return sorted({i.row() for i in self.table.selectionModel().selectedRows()})
 
+    def _before_change(self) -> None:
+        """A noisy-region change can be undone (Ctrl+Z), as one marked on
+        the trace."""
+        if self.kind == "noise":
+            self.win.detection.push_noise_undo()
+
     def _changed(self) -> None:
         self.win.session_dirty = True
         self._on_changed()
@@ -177,6 +183,7 @@ class PeriodsManager(QtWidgets.QDialog):
             default = (t0, min(self._t_max(), t1))
         dlg = PeriodDialog(self, self.kind, self._t_max(), default=default)
         if dlg.exec() and dlg.result_period is not None:
+            self._before_change()
             self.periods().append(dlg.result_period)
             self._changed()
 
@@ -189,6 +196,7 @@ class PeriodsManager(QtWidgets.QDialog):
         idx = sel[0]
         dlg = PeriodDialog(self, self.kind, self._t_max(), existing=dict(self.periods()[idx]))
         if dlg.exec() and dlg.result_period is not None:
+            self._before_change()
             self.periods()[idx] = dlg.result_period
             self._changed()
 
@@ -211,6 +219,7 @@ class PeriodsManager(QtWidgets.QDialog):
                                                 f"Delete {len(sel)} row(s)?")
         if answer != QtWidgets.QMessageBox.StandardButton.Yes:
             return
+        self._before_change()
         for i in reversed(sel):
             del self.periods()[i]
         self._changed()
