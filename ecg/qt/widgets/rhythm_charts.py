@@ -221,6 +221,8 @@ class _Chart(pg.PlotWidget):
         self._zoom = False
         self._plain_wheel = False         # the wheel zooms without Ctrl (ChartNav)
         self._home: "Optional[list]" = None
+        self._title: "Optional[tuple[str, str]]" = None
+        self.grid = True                  # the light grid of chart_style
         self.setMenuEnabled(False)
         self.hideButtons()
         self.getPlotItem().getViewBox().setMouseEnabled(x=False, y=False)
@@ -275,12 +277,21 @@ class _Chart(pg.PlotWidget):
             self._placeholder.setPos((x0 + x1) / 2, (y0 + y1) / 2)
 
     def style(self, p: "theme.Palette") -> None:
+        from ecg.qt.widgets.chart_style import set_title, style_plot
         self.setBackground(p.PANEL)
-        for ax in ("left", "bottom"):
-            a = self.getAxis(ax)
-            a.setPen(pg.mkPen(p.BORDER2))
-            a.setTextPen(pg.mkPen(p.MUTED))
+        style_plot(self.getPlotItem(), p, grid=self.grid)
+        if self._title:
+            set_title(self.getPlotItem(), *self._title, p=p)
         self._placeholder.setColor(p.MUTED)
+
+    def set_title(self, title: str, detail: str = "") -> None:
+        """A bold title on the left, then the chart's key figures."""
+        from ecg.qt.widgets.chart_style import set_title
+        self._title = (title, detail) if title else None
+        set_title(self.getPlotItem(), title, detail)
+
+
+LANE_TITLES = {"RR": "RR intervals", "HR": "Instantaneous HR"}
 
 
 class RhythmCharts(QtCore.QObject):
@@ -307,6 +318,8 @@ class RhythmCharts(QtCore.QObject):
         self.tacho.setLabel("bottom", "Time", units="s")
         self.tacho.setLabel("left", "HR (bpm)")
         self.t_line = pg.PlotDataItem(connect="finite")        # every beat, thin
+        # Not smoothed (antialias): on the 2 px trend it doubled the time of
+        # a zoom step of a 2 h recording (23 -> 46 ms).
         self.t_trend = pg.PlotDataItem(connect="finite")       # its running median (the trend)
         self.t_excl = pg.ScatterPlotItem(size=6, symbol="o")
         self.t_flag = pg.ScatterPlotItem(size=9, symbol="o")
@@ -363,9 +376,9 @@ class RhythmCharts(QtCore.QObject):
         self.poincare.setMinimumHeight(95)
         self.poincare.setLabel("bottom", "RRₙ (ms)")
         self.poincare.setLabel("left", "RRₙ₊₁ (ms)")
-        self.p_identity = pg.PlotDataItem()
+        self.p_identity = pg.PlotDataItem(antialias=True)
         self.p_points = pg.ScatterPlotItem(size=4, symbol="o")
-        self.p_ellipse = pg.PlotDataItem()
+        self.p_ellipse = pg.PlotDataItem(antialias=True)
         # The pairs beyond the scale: a small triangle at the edge, pointing
         # where they are (as on the tachograms); placed again as the view moves.
         self.p_edge = pg.ScatterPlotItem(size=7)
@@ -387,7 +400,7 @@ class RhythmCharts(QtCore.QObject):
         self.mse.setMinimumHeight(85)
         self.mse.setLabel("bottom", "Scale factor")
         self.mse.setLabel("left", "SampEn")
-        self.m_line = pg.PlotDataItem(symbol="o", symbolSize=5)
+        self.m_line = pg.PlotDataItem(symbol="o", symbolSize=5, antialias=True)
         self.mse.addItem(self.m_line)
 
         # Power spectrum (log power), its bands shaded.
@@ -396,7 +409,7 @@ class RhythmCharts(QtCore.QObject):
         self.psd.setMinimumHeight(150)
         self.psd.setLabel("bottom", "Frequency", units="Hz")
         self.psd.setLabel("left", "PSD (ms²/Hz)")
-        self.s_line = pg.PlotDataItem()
+        self.s_line = pg.PlotDataItem(antialias=True)
         self.psd.addItem(self.s_line)
         self._s_bands: list = []
 
@@ -408,7 +421,7 @@ class RhythmCharts(QtCore.QObject):
         self.h_bars = pg.BarGraphItem(x=[], height=[], width=1.0)
         self.hist.addItem(self.h_bars)
         # The triangular-index fit (HTI / TINN) over it, as Tk and the export.
-        self.h_tri = pg.PlotDataItem()
+        self.h_tri = pg.PlotDataItem(antialias=True)
         self.h_tri_label = pg.TextItem("", anchor=(1, 0))
         self.hist.addItem(self.h_tri)
         self.hist.addItem(self.h_tri_label, ignoreBounds=True)
@@ -481,12 +494,14 @@ class RhythmCharts(QtCore.QObject):
                          *self._bands[unit][:2]):
                 item.setData([], [])
             self._lane_data[unit] = None
+            chart.set_title(LANE_TITLES[unit])
             chart.say("Detect the peaks, then click Analyze: every beat appears here."
                       if unit == "HR" else "")
             return
         chart.say("")
         t, rr, hr, valid = s
         y = hr if unit == "HR" else rr
+        chart.set_title(LANE_TITLES[unit], self._lane_detail(unit, y[valid]))
         rng = robust_range(y[valid], min_span=20.0 if unit == "HR" else 4.0)
         # The line breaks around excluded beats, and around the beats beyond
         # the scale (their triangles at the edge mark them): their long
@@ -501,13 +516,33 @@ class RhythmCharts(QtCore.QObject):
         vt = t[valid]
         self._lane_data[unit] = dict(t=t, y=y, valid=valid, vt=vt, vy=y[valid])
         for a in self._annotations:
+            # A pale band between two thin edges, its label at the top of the
+            # upper lane (as the Tk tachogram's): it no longer fills the chart.
             color = a.get("color") or p.MUTED
             region = pg.LinearRegionItem(values=(float(a["t_start"]), float(a["t_end"])),
-                                         movable=False, brush=pg.mkBrush(_alpha(color, 40)),
-                                         pen=pg.mkPen(None))
+                                         movable=False, brush=pg.mkBrush(_alpha(color, 22)),
+                                         pen=pg.mkPen(_alpha(color, 150), width=1))
             region.setZValue(-20)
+            if unit == "RR" and a.get("label"):
+                pg.InfLineLabel(region.lines[0], str(a["label"]), position=0.93,
+                                anchors=[(0, 0.5), (0, 0.5)], color=color)
             chart.addItem(region)
             regions.append(region)
+
+    def _lane_detail(self, unit: str, values: np.ndarray) -> str:
+        """The figures in a tachogram's title: mean and SD (RR), mean (HR),
+        and the flagged beats (as the Tk "RR Intervals · mean ... ms")."""
+        v = np.asarray(values, float)
+        v = v[np.isfinite(v)]
+        if not len(v):
+            return ""
+        if unit == "HR":
+            return f"mean {np.mean(v):.0f} bpm"
+        text = f"mean {np.mean(v):.1f} ms  ·  SD {np.std(v):.1f} ms"
+        n = 0 if self._spikes is None else int(len(self._spikes))
+        if n:
+            text += f"  ·  {n} flagged"
+        return text
 
     # ── the view's overview (points 1-4) ────────────────────
     def _view_moved(self, *_a) -> None:
@@ -615,6 +650,8 @@ class RhythmCharts(QtCore.QObject):
                 item.setData([], [])
             self._p_pairs = None
             self.poincare_beyond = 0
+            self.poincare.set_title("Poincaré diagram")
+            self.mse.set_title("Multiscale entropy")
             self.poincare.say("Click Analyze to see the Poincaré plot.")
             return
         from ecg.core.analysis import successive_valid_pairs
@@ -645,6 +682,9 @@ class RhythmCharts(QtCore.QObject):
             sd2 = float(nl["HRV_SD2"].values[0])
         except Exception as e:
             log.debug("SD1 / SD2 not in the non-linear table: %s", e)
+        self.poincare.set_title(
+            "Poincaré diagram", f"SD1 {sd1:.1f}  ·  SD2 {sd2:.1f} ms"
+            if np.isfinite(sd1) and np.isfinite(sd2) else "")
         if np.isfinite(sd1) and np.isfinite(sd2):
             c = float(np.mean(rr[valid]))
             th = np.linspace(0, 2 * np.pi, 120)
@@ -655,6 +695,14 @@ class RhythmCharts(QtCore.QObject):
             self.p_ellipse.setData([], [])
         attrs = getattr(nl, "attrs", {}) if nl is not None else {}
         scales, values = attrs.get("mse_scales") or [], attrs.get("mse_values") or []
+        point = attrs.get("mse_point_estimate")
+        try:
+            point = float(point) if point is not None else None
+        except (TypeError, ValueError):
+            point = None
+        self.mse.set_title("Multiscale entropy",
+                           f"Σ {point:.2f}" if point is not None and np.isfinite(point)
+                           and scales and values else "")
         if scales and values:
             vals = np.asarray(values, float)
             self.m_line.setData(np.asarray(scales, float), vals)
@@ -695,6 +743,7 @@ class RhythmCharts(QtCore.QObject):
             self.psd.removeItem(item)
         self._s_bands = []
         disp = getattr(self, "_psd", None)
+        self.psd.set_title("Power spectrum", self._lfhf_text())
         if not disp:
             self.s_line.setData([], [])
             self.psd.say("Click Analyze to see the power spectrum.")
@@ -712,12 +761,12 @@ class RhythmCharts(QtCore.QObject):
             self.s_line.setData([], [])
             return
         self.s_line.setData(f, pw)
-        colors = (p.LIGHT, p.ACCENT, p.MUTED)
+        colors = (p.LIGHT, p.plot_rr, p.plot_entropy)
         names = ("VLF", "LF", "HF")
         for (band, name, color) in zip(disp["bands"], names, colors):
             lo, hi = float(band[0]), float(band[1])
             region = pg.LinearRegionItem(values=(lo, hi), movable=False,
-                                         brush=pg.mkBrush(_alpha(color, 38)),
+                                         brush=pg.mkBrush(_alpha(color, 24)),
                                          pen=pg.mkPen(None))
             region.setZValue(-20)
             self.psd.addItem(region)
@@ -729,16 +778,25 @@ class RhythmCharts(QtCore.QObject):
         top = float(disp["bands"][-1][1])
         self.psd.setXRange(0.0, top, padding=0.01)
 
+    def _lfhf_text(self) -> str:
+        try:
+            v = float((self._results or {})["hrv_freq"]["HRV_LFHF"].values[0])
+        except Exception:
+            return ""
+        return f"LF/HF {v:.2f}" if np.isfinite(v) else ""
+
     def _draw_hist(self) -> None:
         s = self._series() if self._results is not None else None
         if s is None or not s[3].any():
             self.h_bars.setOpts(x=[], height=[], width=1.0)
             self.h_tri.setData([], [])
             self.h_tri_label.setText("")
+            self.hist.set_title("RR distribution")
             self.hist.say("Click Analyze to see the RR distribution.")
             return
         self.hist.say("")
         rr = s[1][s[3]]
+        self.hist.set_title("RR distribution", f"{len(rr):,} valid intervals")
         rng = robust_range(rr, pad_frac=0.05, min_span=4.0)
         lo, hi = rng if rng is not None else (float(rr.min()), float(rr.max()))
         # Bins a whole number of the sampling step (RR comes in steps of
@@ -807,19 +865,19 @@ class RhythmCharts(QtCore.QObject):
             chart.style(p)
         self.tacho_nav.apply_palette(p)
         # The beat-to-beat band: the lane's colour, pale, no outline.
-        for unit, col in (("RR", p.TEXT), ("HR", p.ACCENT)):
+        for unit, col in (("RR", p.plot_rr), ("HR", p.ACCENT)):
             lo, hi, fill = self._bands[unit]
             fill.setBrush(pg.mkBrush(_alpha(col, 45)))
             for curve in (lo, hi):
                 curve.setPen(pg.mkPen(None))
         # Every beat (drawn when zoomed in, the band standing in for it
         # otherwise): light, under the trend, yet readable on its own.
-        self.r_line.setPen(pg.mkPen(_alpha(p.TEXT, 90), width=1))
+        self.r_line.setPen(pg.mkPen(_alpha(p.plot_rr, 100), width=1))
         # 1 px pens and no grid on the tachograms: a wider pen is drawn segment
         # by segment and a translucent grid on every frame -- with ~72 000
         # beats (2 h) each step of a zoom took ~110 ms.
         # The trend has at most ~2 points per pixel: a wider pen costs nothing.
-        self.r_trend.setPen(pg.mkPen(p.TEXT, width=2))
+        self.r_trend.setPen(pg.mkPen(p.plot_rr, width=2))
         self.r_excl.setPen(pg.mkPen(p.MUTED, width=1.2))
         self.r_excl.setBrush(pg.mkBrush(None))
         # The flagged beats (to check): the same orange ring on both lanes.
@@ -840,14 +898,14 @@ class RhythmCharts(QtCore.QObject):
         self.p_edge.setPen(pg.mkPen(None))
         self.p_edge.setBrush(pg.mkBrush(p.MUTED))
         self.p_points.setPen(pg.mkPen(None))
-        self.p_points.setBrush(pg.mkBrush(_alpha(p.ACCENT, 90)))
+        self.p_points.setBrush(pg.mkBrush(_alpha(p.plot_rr, 90)))
         self.p_identity.setPen(pg.mkPen(p.BORDER2, width=1, style=QtCore.Qt.PenStyle.DashLine))
-        self.p_ellipse.setPen(pg.mkPen(p.TEXT, width=1.6))
-        self.m_line.setPen(pg.mkPen(p.TEXT, width=1.4))
-        self.m_line.setSymbolBrush(pg.mkBrush(p.TEXT))
+        self.p_ellipse.setPen(pg.mkPen(p.ACCENT, width=1.6))
+        self.m_line.setPen(pg.mkPen(p.plot_entropy, width=1.4))
+        self.m_line.setSymbolBrush(pg.mkBrush(p.plot_entropy))
         self.m_line.setSymbolPen(pg.mkPen(None))
         self.s_line.setPen(pg.mkPen(p.TEXT, width=1.4))
-        self.h_bars.setOpts(brush=pg.mkBrush(_alpha(p.ACCENT, 200)), pen=pg.mkPen(None))
+        self.h_bars.setOpts(brush=pg.mkBrush(_alpha(p.plot_rr, 190)), pen=pg.mkPen(None))
         if self._results is not None:
             self._draw_tacho()
             self._draw_psd()

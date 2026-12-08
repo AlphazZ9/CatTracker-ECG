@@ -278,6 +278,18 @@ class Toast(QtWidgets.QFrame):
 
 
 
+def style_heading(label: QtWidgets.QLabel) -> QtWidgets.QLabel:
+    """A section heading as the Tk cards': small grey capitals, a little
+    spaced ("TACHOGRAM AND POINCARÉ"). The text stays as written (only the
+    font shows it in capitals)."""
+    label.setProperty("role", "heading")
+    font = QtGui.QFont(label.font())
+    font.setCapitalization(QtGui.QFont.Capitalization.AllUppercase)
+    font.setLetterSpacing(QtGui.QFont.SpacingType.PercentageSpacing, 104)
+    label.setFont(font)
+    return label
+
+
 def page_header(title: str, subtitle: "Optional[QtWidgets.QLabel]" = None
                 ) -> QtWidgets.QHBoxLayout:
     """A page's title (large) and the line under it; widgets added to the
@@ -305,8 +317,7 @@ def card(title: "Optional[str]" = None, widget: "Optional[QtWidgets.QWidget]" = 
     if title or extra is not None:
         head = QtWidgets.QHBoxLayout()
         if title:
-            lbl = QtWidgets.QLabel(title)
-            lbl.setProperty("role", "heading")
+            lbl = style_heading(QtWidgets.QLabel(title))
             head.addWidget(lbl)
         head.addStretch(1)
         if extra is not None:

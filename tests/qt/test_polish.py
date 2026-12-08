@@ -104,3 +104,27 @@ def test_a_warning_shows_once(qtbot):
     assert "transparent" not in w.statusBar().styleSheet()
     w.set_status("Added peak", warn=True, notice=False)  # a routine note: no notice
     assert not w.toast.isVisible() and w.statusBar().currentMessage() == "Added peak"
+
+
+def test_toolbar_icons_are_drawn_in_the_colour_asked(qtbot):
+    """The chart toolbars' icons in a quiet grey on both themes, their soft
+    edges kept (the colour painted through the icon's opacity)."""
+    from ecg.qt.widgets.ecg_plot import nav_icon
+    for dark in (False, True):
+        img = nav_icon("home", dark, "#636366").pixmap(24, 24).toImage()
+        opaque = [img.pixelColor(x, y) for x in range(img.width()) for y in range(img.height())
+                  if img.pixelColor(x, y).alpha() == 255]
+        assert opaque and all(c.name() == "#636366" for c in opaque)
+        assert any(0 < img.pixelColor(x, y).alpha() < 255
+                   for x in range(img.width()) for y in range(img.height()))
+
+
+def test_section_headings_read_in_small_capitals(qtbot):
+    from PySide6 import QtGui
+    from ecg.qt.widgets.shell import card
+    frame = card("Tachogram and Poincaré")
+    qtbot.addWidget(frame)
+    head = [lbl for lbl in frame.findChildren(QtWidgets.QLabel)
+            if lbl.property("role") == "heading"][0]
+    assert head.text() == "Tachogram and Poincaré"          # the text kept as written
+    assert head.font().capitalization() == QtGui.QFont.Capitalization.AllUppercase

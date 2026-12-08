@@ -40,6 +40,9 @@ class Palette:
     plot_signal: str
     plot_rpeak: str
     plot_filtered: str
+    plot_rr: str       # RR intervals and what is drawn from them (Poincaré, histogram)
+    plot_entropy: str  # the multiscale entropy, the spectrum's HF band
+    GRID: str          # the charts' grid lines (opaque, light)
     STRIP_BG: str
     HAIRLINE: str
     ACCENT_TEXT: str
@@ -51,6 +54,8 @@ class Palette:
 # Red and white, after the platform's own light / dark system colours: the
 # ECG trace in near-black ink, the R peaks and the heart rate in red, the rest
 # in neutral greys. Green / orange only mark a state (up to date / out of date).
+# The data drawn from the RR intervals are blue and the entropy purple, as on
+# the Tk figures: each chart reads apart from the heart rate.
 LIGHT = Palette(
     name="Light", is_dark=False,
     BG="#FFFFFF", PANEL="#FFFFFF", CARD="#FFFFFF", SIDEBAR="#F5F5F7",
@@ -59,6 +64,7 @@ LIGHT = Palette(
     ACCENT="#D70015", ACCENT_SOFT="#FDECEE",
     RED="#D70015", BLUE="#0A66D6", GREEN="#248A3D", ORANGE="#E08600",
     plot_signal="#1D1D1F", plot_rpeak="#D70015", plot_filtered="#6A1B9A",
+    plot_rr="#0A66D6", plot_entropy="#7B3FB8", GRID="#DEDEE3",
     STRIP_BG="#FDECEE", HAIRLINE="#F2F2F7", ACCENT_TEXT="#B0000F", WARN_TEXT="#9A5000",
     SEGMENT_BG="#EFEFF4", WARN_BG="#FFF4E5",
 )
@@ -71,6 +77,7 @@ DARK = Palette(
     ACCENT="#FF453A", ACCENT_SOFT="#3D1F1E",
     RED="#FF453A", BLUE="#409CFF", GREEN="#30D158", ORANGE="#FF9F0A",
     plot_signal="#F2F2F7", plot_rpeak="#FF453A", plot_filtered="#BF5AF2",
+    plot_rr="#409CFF", plot_entropy="#BF5AF2", GRID="#3A3A3C",
     STRIP_BG="#3D1F1E", HAIRLINE="#2C2C2E", ACCENT_TEXT="#FF6961", WARN_TEXT="#FFB340",
     SEGMENT_BG="#3A3A3C", WARN_BG="#3A2B12",
 )
@@ -101,6 +108,9 @@ ASSETS = Path(__file__).resolve().parents[1] / "app" / "assets"
 PREFS_PATH = Path.home() / ".ecg_qt_prefs.json"
 LEGACY_THEME_PATH = Path.home() / ".ecg_theme.json"     # the Tk interface's
 FONT_SCALE_RANGE = (0.8, 1.6)
+# The text size at scale 1, as the Tk interface's 9 pt: small grey labels
+# under bold values make the hierarchy, not large text everywhere.
+BASE_PT = 9.0
 _font_scale = 1.0
 
 
@@ -146,13 +156,13 @@ def font_scale() -> float:
 
 
 def style_sheet(p: Palette, scale: float = 1.0) -> str:
-    """The application style sheet for palette *p* (text at *scale* x 10 pt)."""
+    """The application style sheet for palette *p* (text at *scale* x BASE_PT)."""
     # The spin box and combo box arrows and the check mark: drawn from the
     # app's own images, since a styled box without them shows broken arrows.
     up = (ASSETS / "chevron_up.svg").as_posix()
     down = (ASSETS / "chevron_down.svg").as_posix()
     check = (ASSETS / "check.svg").as_posix()
-    pt = 10 * scale
+    pt = BASE_PT * scale
     return f"""
     QWidget {{ background: {p.BG}; color: {p.TEXT}; font-size: {pt:.1f}pt; }}
     QMainWindow, QDialog {{ background: {p.BG}; }}
@@ -191,10 +201,13 @@ def style_sheet(p: Palette, scale: float = 1.0) -> str:
     QLabel[muted="true"] {{ color: {p.MUTED}; }}
     QLabel[warn="true"] {{ color: {p.WARN_TEXT}; }}
     QLabel[role="title"] {{ font-size: {pt * 2.0:.1f}pt; font-weight: 700; }}
-    QLabel[role="heading"] {{ font-size: {pt * 1.15:.1f}pt; font-weight: 600; }}
-    QLabel[role="big"] {{ font-size: {pt * 3.6:.1f}pt; font-weight: 700; color: {p.ACCENT}; }}
+    QLabel[role="heading"] {{ font-size: {pt * 0.92:.1f}pt; font-weight: 700;
+        color: {p.MUTED}; }}
+    QLabel[role="note"] {{ color: {p.MUTED}; font-size: {pt * 0.9:.1f}pt; }}
+    QLabel[role="strip"] {{ color: {p.MUTED}; font-size: {pt * 0.9:.1f}pt; }}
+    QLabel[role="big"] {{ font-size: {pt * 3.4:.1f}pt; font-weight: 700; color: {p.ACCENT}; }}
     QLabel[role="unit"] {{ font-size: {pt * 1.3:.1f}pt; font-weight: 600; color: {p.ACCENT}; }}
-    QLabel[role="value"] {{ font-size: {pt * 1.9:.1f}pt; font-weight: 700; }}
+    QLabel[role="value"] {{ font-size: {pt * 1.85:.1f}pt; font-weight: 700; }}
     QLabel#Placeholder {{ color: {p.MUTED}; font-size: {pt * 1.08:.1f}pt; padding: 0 12px; }}
     QLabel#HelpBadge {{ color: {p.MUTED}; background: {p.CARD}; border: 1px solid {p.BORDER2};
         border-radius: 9px; font-size: {pt * 0.85:.1f}pt; font-weight: 700; }}
@@ -392,7 +405,7 @@ def apply(app: QtWidgets.QApplication, name: "str | None" = None,
         _font_scale = min(hi, max(lo, float(scale)))
     _current = PALETTES[name]
     font = app_font()
-    font.setPointSizeF(10 * _font_scale)
+    font.setPointSizeF(BASE_PT * _font_scale)
     app.setFont(font)
     app.setStyleSheet(style_sheet(_current, _font_scale))
     return _current

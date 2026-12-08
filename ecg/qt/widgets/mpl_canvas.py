@@ -138,7 +138,7 @@ class MplCanvas(QtWidgets.QWidget):
               "Zoom": "zoom_to_rect", "Save": "filesave"}
 
     def _tint_toolbar(self) -> None:
-        """The toolbar's icons in the theme's text colour. Matplotlib picks
+        """The toolbar's icons in the theme's muted grey. Matplotlib picks
         black or white from the toolbar's background role, which the app's
         style sheet leaves black: white icons on the light theme."""
         if self.toolbar is None:
@@ -149,7 +149,7 @@ class MplCanvas(QtWidgets.QWidget):
         for act in self.toolbar.actions():
             name = self._ICONS.get(act.text())
             if name:
-                act.setIcon(nav_icon(name, p.is_dark, p.TEXT))
+                act.setIcon(nav_icon(name, p.is_dark, p.MUTED))
 
     def enable_wheel_yzoom(self) -> None:
         """Ctrl + wheel over a panel zooms its vertical axis around the

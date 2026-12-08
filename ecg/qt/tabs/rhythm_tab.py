@@ -48,12 +48,14 @@ class _Cards(dict):
         lay.setSpacing(2)
         name = QtWidgets.QLabel(CARD_NAMES.get(key, key.split(".")[-1]))
         name.setProperty("muted", not hero)
+        if not hero:
+            name.setProperty("role", "note")
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(6)
         value = StatusLabel("—")
         value.setProperty("role", "value")
         if hero:
-            value.setStyleSheet("font-size: 26pt; font-weight: 700; color: white;")
+            value.setStyleSheet("font-size: 23pt; font-weight: 700; color: white;")
         unit = StatusLabel("")
         unit.setProperty("muted", not hero)
         row.addWidget(value, 0, QtCore.Qt.AlignmentFlag.AlignBottom)
@@ -61,6 +63,8 @@ class _Cards(dict):
         row.addStretch(1)
         note = StatusLabel("")
         note.setProperty("muted", not hero)
+        if not hero:
+            note.setProperty("role", "note")
         note.setWordWrap(True)
         lay.addWidget(name)
         lay.addLayout(row)

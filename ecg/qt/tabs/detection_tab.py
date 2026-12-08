@@ -168,7 +168,8 @@ class DetectionTab(QtWidgets.QWidget):
         tools = QtWidgets.QHBoxLayout()          # tools: what a click does
         tools.setSpacing(8)
         head = QtWidgets.QLabel("ECG signal")
-        head.setProperty("role", "heading")
+        from ecg.qt.widgets.shell import style_heading
+        style_heading(head)
         nav.addWidget(head)
         self.lbl_view = QtWidgets.QLabel("")
         self.lbl_view.setProperty("muted", True)
@@ -356,13 +357,14 @@ class DetectionTab(QtWidgets.QWidget):
         figs = QtWidgets.QVBoxLayout()
         figs.setSpacing(2)
         head = QtWidgets.QLabel("Heart rate")
-        head.setProperty("role", "heading")
+        from ecg.qt.widgets.shell import style_heading
+        style_heading(head)
         figs.addWidget(head)
         big = QtWidgets.QHBoxLayout()
         big.setSpacing(6)
         self.lbl_hr = QtWidgets.QLabel("—")
         self.lbl_hr.setProperty("role", "big")
-        self.lbl_hr.setStyleSheet("font-size: 26pt;")
+        self.lbl_hr.setStyleSheet("font-size: 23pt;")
         big.addWidget(self.lbl_hr, 0, QtCore.Qt.AlignmentFlag.AlignBottom)
         unit = QtWidgets.QLabel("bpm")
         unit.setProperty("role", "unit")
@@ -807,7 +809,8 @@ class DetectionTab(QtWidgets.QWidget):
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(8)
         title = QtWidgets.QLabel("Signal quality")
-        title.setProperty("role", "heading")
+        from ecg.qt.widgets.shell import style_heading
+        style_heading(title)
         lay.addWidget(title)
         self.lbl_quality_score = QtWidgets.QLabel("—")
         self.lbl_quality_score.setProperty("role", "big")

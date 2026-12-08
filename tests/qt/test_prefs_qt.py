@@ -24,7 +24,7 @@ def test_prefs_round_trip_and_the_tk_theme_file(qtbot):
     app = QtWidgets.QApplication.instance()
     theme.apply(app, "Light", 1.0)
     w.set_text_size(1.3)
-    assert theme.font_scale() == 1.3 and "13.0pt" in app.styleSheet()
+    assert theme.font_scale() == 1.3 and f"{theme.BASE_PT * 1.3:.1f}pt" in app.styleSheet()
     w.toggle_theme()
     assert theme.current().is_dark
     assert theme.load_prefs() == {"theme": "Dark", "font_scale": 1.3}   # ours wins now

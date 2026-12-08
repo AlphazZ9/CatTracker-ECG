@@ -97,6 +97,10 @@ class MainWindow(QtWidgets.QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addWidget(self._build_header())
+        # What the results rest on, in one thin line (the Tk context strip).
+        from ecg.qt.widgets.context_strip import ContextStrip
+        self.strip = ContextStrip(self)
+        lay.addWidget(self.strip)
         body = QtWidgets.QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
@@ -839,6 +843,7 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             self.refresh_tab_states()
             self.refresh_saved()
+            self.strip.refresh()
         except Exception as exc:
             log.debug("tab states refresh failed: %s", exc, exc_info=True)
         w = self.tabs.currentWidget()
@@ -1166,14 +1171,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_theme.setText("Light mode" if p.is_dark else "Dark mode")
         sync_figure_theme(p.is_dark)
         self.apply_shell_palette(p)
+        self._restyle_charts(p)
+        self.redraw_figures()
+        self._tab_state_shown.clear()          # the dots in the new colours
+        theme.save_prefs()
+
+    def _restyle_charts(self, p: "theme.Palette") -> None:
+        """The charts' colours and text (their tick labels and titles follow
+        the text size too), and the context line's."""
         self.detection.apply_palette(p)
         self.rhythm.apply_palette(p)
         self.morphology.beat_chart.apply_palette(p)
         self.morphology.dist_charts.apply_palette(p)
         self.breathing.apply_palette(p)
-        self.redraw_figures()
-        self._tab_state_shown.clear()          # the dots in the new colours
-        theme.save_prefs()
+        try:
+            self.strip.refresh()
+        except Exception as exc:          # a context line never breaks a restyle
+            log.debug("context strip refresh failed: %s", exc, exc_info=True)
 
     def choose_text_size(self) -> None:
         """View > Text size: the interface's text, kept for the next runs."""
@@ -1184,7 +1198,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.set_text_size(scale)
 
     def set_text_size(self, scale: float) -> None:
-        theme.apply(QtWidgets.QApplication.instance(), theme.current().name, scale)
+        p = theme.apply(QtWidgets.QApplication.instance(), theme.current().name, scale)
+        self._restyle_charts(p)
         QtCore.QTimer.singleShot(0, self._fit_tab_legend)
         theme.save_prefs()
 

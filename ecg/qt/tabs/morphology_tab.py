@@ -68,7 +68,8 @@ class MorphologyTab(QtWidgets.QScrollArea):
             fl.setContentsMargins(16, 12, 16, 12)
             head = QtWidgets.QHBoxLayout()
             t = QtWidgets.QLabel(title)
-            t.setProperty("role", "heading")
+            from ecg.qt.widgets.shell import style_heading
+            style_heading(t)
             head.addWidget(t)
             head.addStretch(1)
             if extra is not None:

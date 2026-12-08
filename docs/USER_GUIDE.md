@@ -82,6 +82,12 @@ the page:
   Trends), clear session cache, keyboard shortcuts (F1), the log folder,
   About.
 
+Under the header, one thin line says what the results on screen rest on, as
+in the former interface: **Analysed** (or not), the analysis window, the
+peaks, the RR bounds, the RR intervals excluded, the artifact correction and
+the QTc formula, and on the right when they were computed. It only reads
+them out: the analysis window is set on the Signal page.
+
 Then the page tabs, each with its state (up to date, out of date, not
 computed). There is no menu bar: everything is in the header. Running
 computations show in the status bar at the bottom, with **Cancel**; a
@@ -334,8 +340,11 @@ distribution (valid intervals)**. The line under the title gives the beats
 analysed and the mean heart rate; the key values follow, heart rate first.
 
 **Tachogram and Poincaré** fills the window under the key values. On the left,
-the RR intervals (above) and the instantaneous heart rate (below) on one time
-axis, drawn for the view they are at. The thick line is the trend: a running
+the RR intervals (above, in blue) and the instantaneous heart rate (below, in
+red) on one time axis, drawn for the view they are at. Each chart's title
+carries its figures, as the former interface's: the mean and SD of the RR
+intervals and the beats flagged, the mean heart rate, SD1 / SD2 on Poincaré,
+Σ on the multiscale entropy, LF/HF on the spectrum. The thick line is the trend: a running
 median over the beats of a few pixels (at least 9 beats), so it stays
 readable from the whole hour down to a few seconds. Behind it, the beats
 themselves: once zoomed in, every beat as a thin line; in a wide view, where
@@ -344,7 +353,8 @@ a line of thousands of beats was a solid block, their spread as a pale band
 minutes in view the time reads in minutes. The flagged beats (sudden
 acceleration / deceleration) are orange rings and the excluded ones grey
 rings, both turning into short ticks along the bottom when more than 30 are
-in view; the annotations are shaded. The scale leaves out the rare extreme
+in view; the annotations are a pale band between two thin edges, their label
+at the top of the RR chart. The scale leaves out the rare extreme
 beats (0.5th–99.5th percentile; the ones beyond are marked at the edge,
 smaller when many). Click a point and the
 Signal page shows that beat; a right click goes to the next flagged beat.

@@ -223,3 +223,24 @@ def test_save_image_writes_the_view(qtbot, tmp_path):
     plot = _plot(qtbot)
     out = plot.save_image(str(tmp_path / "view.png"))
     assert out and (tmp_path / "view.png").stat().st_size > 1000
+
+
+def test_trace_is_smoothed_once_zoomed_in_and_has_a_grid(qtbot):
+    """Smoothed edges (antialias) on the trace up to ~2 samples per pixel
+    only; the light grid on the trace, its time lines kept when the RR / HR
+    lanes carry the time axis."""
+    sig = np.sin(np.arange(int(120 * FS)) / 30.0)
+    plot = EcgPlot()
+    qtbot.addWidget(plot)
+    plot.resize(1200, 500)
+    plot.show()
+    plot.set_signal(sig, FS)
+    plot.set_window(10.0, 10.5)
+    qtbot.wait(20)
+    assert plot.trace.opts["antialias"] is True
+    plot.set_window(10.0, 70.0)
+    qtbot.wait(20)
+    assert plot.trace.opts["antialias"] is False
+    assert plot.detail.getAxis("left").grid == 255
+    assert plot.detail.getAxis("bottom").grid == 255
+    assert plot.detail.getAxis("bottom").isVisible()

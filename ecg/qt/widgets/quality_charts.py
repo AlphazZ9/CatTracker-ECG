@@ -18,7 +18,7 @@ from typing import Optional
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore
 
 from ecg.qt import theme
 from ecg.qt.widgets.rhythm_charts import _alpha, _Chart
@@ -40,7 +40,7 @@ class QualityCharts(QtCore.QObject):
         self.t_points = pg.ScatterPlotItem(size=3, pen=None)
         # Beats below the scale: a small triangle at its bottom edge.
         self.t_below = pg.ScatterPlotItem(size=6, symbol="t", pen=None)
-        self.t_roll = pg.PlotDataItem()
+        self.t_roll = pg.PlotDataItem(antialias=True)
         self.t_thr = pg.InfiniteLine(pos=THRESHOLD, angle=0, movable=False)
         for item in (self.t_points, self.t_below, self.t_roll, self.t_thr):
             self.time.addItem(item)
@@ -57,9 +57,6 @@ class QualityCharts(QtCore.QObject):
         self.hist.addItem(self.h_below)
         self.hist.addItem(self.h_thr)
 
-        for chart in (self.time, self.hist):
-            for ax in ("left", "bottom"):
-                chart.getAxis(ax).setStyle(tickFont=_small_font())
         self._series: "Optional[dict]" = None
         self.apply_palette(theme.current())
         self.clear()
@@ -157,9 +154,3 @@ def scale_start(values: np.ndarray) -> float:
         return 0.85
     low = float(np.percentile(v, 1)) - 0.02
     return float(min(0.85, max(FLOOR, np.floor(low * 50) / 50)))
-
-
-def _small_font():
-    f = QtWidgets.QApplication.font()
-    f.setPointSizeF(max(7.0, f.pointSizeF() - 2))
-    return f
