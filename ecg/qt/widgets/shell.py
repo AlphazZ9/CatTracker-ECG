@@ -410,6 +410,8 @@ class ElidedLabel(QtWidgets.QLabel):
                  mode: QtCore.Qt.TextElideMode = QtCore.Qt.TextElideMode.ElideMiddle) -> None:
         super().__init__(text, parent)
         self._mode = mode
+        self._tip = ""                 # the tooltip set by the caller
+        self._cut = False
         self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred,
                            QtWidgets.QSizePolicy.Policy.Preferred)
 
@@ -426,13 +428,26 @@ class ElidedLabel(QtWidgets.QLabel):
                                   self.isEnabled(), shown, self.foregroundRole())
         painter.end()
         cut = shown != full
-        if cut != bool(getattr(self, "_cut", False)):
+        if cut != self._cut:
             self._cut = cut
-            if cut:
-                self._tip = self.toolTip()
-                self.setToolTip(full + (f"\n{self._tip}" if self._tip else ""))
-            else:
-                self.setToolTip(getattr(self, "_tip", ""))
+            self._show_tip()
+
+    def setToolTip(self, tip: str) -> None:  # noqa: N802 (Qt name)
+        """The caller's tooltip: kept apart from the whole text added while
+        the text is cut, so a new text or tooltip never shows an old one."""
+        self._tip = tip or ""
+        self._show_tip()
+
+    def setText(self, text: str) -> None:  # noqa: N802 (Qt name)
+        super().setText(text)
+        self._show_tip()
+
+    def _show_tip(self) -> None:
+        full = self.text()
+        tip = self._tip
+        if self._cut and full:
+            tip = full + (f"\n{tip}" if tip else "")
+        super().setToolTip(tip)
 
 
 def help_badge(text: str) -> QtWidgets.QLabel:

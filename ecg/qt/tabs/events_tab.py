@@ -37,6 +37,17 @@ COLUMN_TIPS = {"Start": "Start of the episode (s)", "End": "End of the episode (
                "Event": "The episode's kind (the whole name in the tooltip of its cell)"}
 
 
+def set_window(spin: QtWidgets.QDoubleSpinBox, value: float) -> None:
+    """*value* in the window spin box without its signal; its maximum
+    widens to take it (a wheel zoom or an event can go past 120 s on a long
+    recording: clamped, the redraw would read 120 s back)."""
+    if value > spin.maximum():
+        spin.setMaximum(float(value))
+    spin.blockSignals(True)
+    spin.setValue(float(value))
+    spin.blockSignals(False)
+
+
 class _WindowEntry:
     """The trace's window (s) as the controllers read and write it (Tk's
     entry: get, delete(0, "end") / insert(0, v)): the spin box, set without
@@ -52,9 +63,7 @@ class _WindowEntry:
         pass
 
     def insert(self, _index, value) -> None:
-        self._spin.blockSignals(True)
-        self._spin.setValue(float(value))
-        self._spin.blockSignals(False)
+        set_window(self._spin, float(value))
 
 
 class EventsTab(QtWidgets.QWidget):
@@ -305,9 +314,7 @@ class EventsTab(QtWidgets.QWidget):
             return
         self.win.figures._select_arrhythmia_event(rows[0].row())
         a = self.win.recording.analysis
-        self.sp_win.blockSignals(True)
-        self.sp_win.setValue(a.arr_win)        # the event may have widened it
-        self.sp_win.blockSignals(False)
+        set_window(self.sp_win, a.arr_win)     # the event may have widened it
 
     def _window_changed(self, value: float) -> None:
         a = self.win.recording.analysis

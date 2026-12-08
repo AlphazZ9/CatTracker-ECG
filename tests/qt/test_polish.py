@@ -25,6 +25,23 @@ def test_elided_label_keeps_its_whole_text(qtbot):
     assert lbl.toolTip() == ""                         # whole again: no tooltip
 
 
+def test_elided_label_tooltip_follows_a_new_text(qtbot):
+    """A cut file name, then a shorter one with its own tooltip: the
+    tooltip names the new file, not the old one (Codex, PR 29)."""
+    lbl = ElidedLabel("a_very_long_recording_name_that_will_not_fit.smr")
+    qtbot.addWidget(lbl)
+    lbl.setToolTip("/data/old/a_very_long_recording_name_that_will_not_fit.smr")
+    lbl.resize(90, 20)
+    lbl.show()
+    lbl.grab()
+    assert "old" in lbl.toolTip()
+    lbl.resize(600, 20)
+    lbl.setText("short.smr")
+    lbl.setToolTip("/data/new/short.smr")
+    lbl.grab()
+    assert lbl.toolTip() == "/data/new/short.smr"
+
+
 def test_help_badge_holds_its_text():
     badge = help_badge("Click: that beat")
     assert badge.text() == "?" and badge.toolTip() == "Click: that beat"

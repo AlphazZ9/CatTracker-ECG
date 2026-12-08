@@ -87,3 +87,16 @@ def test_classification_list_and_event_view(qtbot):
     assert abs((y1 - y0) - (x1 - x0) * 0.64) < 0.02 * (x1 - x0)
     assert abs(ev.sp_win.value() - a.arr_win) < 0.01
     w.jobs.wait(5000)
+
+
+def test_the_event_window_spin_box_takes_a_window_past_120_s(qtbot):
+    """A wheel zoom (or an event) wider than 120 s on a long recording: the
+    spin box keeps it, so the redraw does not read 120 s back (Codex, PR 28)."""
+    from PySide6 import QtWidgets
+    from ecg.qt.tabs.events_tab import _WindowEntry
+    spin = QtWidgets.QDoubleSpinBox()
+    spin.setRange(0.1, 120.0)
+    entry = _WindowEntry(spin)
+    entry.delete(0, "end")
+    entry.insert(0, "300.00")
+    assert entry.get() == 300.0
