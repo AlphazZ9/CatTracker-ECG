@@ -71,8 +71,11 @@ def analyse(path: "str | Path", channel: str = "ECG") -> dict:
         "noise_regions": [], "analysis_t_start": 0.0, "analysis_t_end": 0.0})
     results, rp = core["results"], core["rpeaks_analysed"]
     freq = analyse_hrv_freq(rp, fs, rr_min_ms=RR_BOUNDS_MS[0], rr_max_ms=RR_BOUNDS_MS[1])
+    # DFA included (the app computes it on demand, Compute DFA): a script
+    # runs unattended, and its cost is seconds for an hour of recording.
     nonlin = analyse_hrv_nonlinear(rp, fs, max_beats=MouseECG.ENTROPY_MAX_BEATS,
-                                   rr_min_ms=RR_BOUNDS_MS[0], rr_max_ms=RR_BOUNDS_MS[1])
+                                   rr_min_ms=RR_BOUNDS_MS[0], rr_max_ms=RR_BOUNDS_MS[1],
+                                   dfa=True)
 
     # Epochs.
     _, starts, _ = epoch_grid(rp, fs, EPOCH_S, 0.0)

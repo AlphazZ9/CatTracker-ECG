@@ -71,6 +71,11 @@ class _Relay:
             raise AttributeError(name)
         return getattr(self.backend, name)
 
+    def __delattr__(self, name: str) -> None:
+        """A name already gone is no error: a test's monkeypatch undoes its
+        patch after the window's teardown has reset the relay (_reset)."""
+        self.__dict__.pop(name, None)
+
 
 messagebox = _Relay()
 filedialog = _Relay()

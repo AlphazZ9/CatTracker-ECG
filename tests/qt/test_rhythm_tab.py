@@ -341,11 +341,11 @@ def test_tachogram_overview_follows_the_zoom(qtbot):
 def test_figures_are_exported_in_the_publication_style(analysed, monkeypatch, tmp_path):
     """Export figures: each figure as PNG (300 dpi), PDF and SVG (text kept
     as text), on white whatever the theme on screen."""
-    from ecg.app import export_controller as ec
     from PySide6 import QtGui, QtWidgets
     from ecg.qt import theme
     theme.apply(QtWidgets.QApplication.instance(), theme.DARK.name, 1.0)
-    monkeypatch.setattr(ec.filedialog, "askdirectory", lambda **_k: str(tmp_path))
+    from ecg.qt.figure_host import QtFileDialog
+    monkeypatch.setattr(QtFileDialog, "askdirectory", staticmethod(lambda **_k: str(tmp_path)))
     analysed.figures.export_ctrl.export_figures()
     out = next(tmp_path.glob("*_ECG_figures_*"))
     pngs = sorted(p.stem for p in out.glob("*.png"))
