@@ -336,3 +336,22 @@ def test_tachogram_overview_follows_the_zoom(qtbot):
     x, _y = charts.t_trend.getData()
     assert len(x) > 0 and TREND_MIN_BEATS == 9
     assert charts.t_flag.opts["symbol"] == "o"              # few: rings at the beat
+
+
+def test_figures_are_exported_in_the_publication_style(analysed, monkeypatch, tmp_path):
+    """Export figures: each figure as PNG (300 dpi), PDF and SVG (text kept
+    as text), on white whatever the theme on screen."""
+    from ecg.app import export_controller as ec
+    from PySide6 import QtGui, QtWidgets
+    from ecg.qt import theme
+    theme.apply(QtWidgets.QApplication.instance(), theme.DARK.name, 1.0)
+    monkeypatch.setattr(ec.filedialog, "askdirectory", lambda **_k: str(tmp_path))
+    analysed.figures.export_ctrl.export_figures()
+    out = next(tmp_path.iterdir())
+    pngs = sorted(p.stem for p in out.glob("*.png"))
+    assert pngs and pngs == sorted(p.stem for p in out.glob("*.pdf")) \
+        == sorted(p.stem for p in out.glob("*.svg"))
+    img = QtGui.QImage(str(out / (pngs[0] + ".png")))
+    assert img.pixelColor(2, 2).name() == "#ffffff"            # white, not the dark theme
+    svg = (out / (pngs[0] + ".svg")).read_text(encoding="utf-8")
+    assert "<text" in svg                                      # text kept as text

@@ -383,6 +383,7 @@ class CompareMoreMixin:
         import matplotlib.pyplot as plt
         from matplotlib.figure import Figure
         from ecg.app.compare_helpers import draw_rr_tachograms, segment_color, tachogram_groups
+        from ecg.app.theme import publication_style
         from ecg.app.poincare_figure import draw_poincare_set
         from ecg.qt.tabs.compare_tab import segment_names
         res = self._result()
@@ -421,10 +422,13 @@ class CompareMoreMixin:
                                                jitter=self.jitter, ncols=p_cols))):
             out = base + suffix + ext
             try:
-                fig = Figure(figsize=figsize, dpi=300, facecolor="white", layout="constrained")
-                if draw(fig) is not False:
-                    fig.savefig(out, dpi=300, facecolor="white", bbox_inches="tight")
-                    written.append(os.path.basename(out))
+                # On white with the publication style, whatever the theme.
+                with publication_style():
+                    fig = Figure(figsize=figsize, dpi=300, facecolor="white",
+                                 layout="constrained")
+                    if draw(fig) is not False:
+                        fig.savefig(out, dpi=300, facecolor="white", bbox_inches="tight")
+                        written.append(os.path.basename(out))
                 plt.close(fig)
             except Exception as exc:
                 log.warning("comparison figure %s: %s", out, exc)
@@ -682,7 +686,7 @@ class CompareMoreMixin:
         import matplotlib.pyplot as plt
         from matplotlib.figure import Figure
         from ecg.app.group_figure import draw_group_figure
-        from ecg.app.theme import light_plot_theme
+        from ecg.app.theme import publication_style
         if self.group_shown is None:
             return
         rows, a, b, names, table, colors = self.group_shown
@@ -695,7 +699,7 @@ class CompareMoreMixin:
             return
         fig = Figure(figsize=GROUP_FIG_SIZE, dpi=300, facecolor="white", layout="constrained")
         try:
-            with light_plot_theme():
+            with publication_style():
                 draw_group_figure(fig, rows, a, b, names, colors)
                 fig.savefig(out, dpi=300, facecolor="white", bbox_inches="tight")
         except Exception as exc:
