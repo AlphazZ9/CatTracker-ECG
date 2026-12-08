@@ -201,7 +201,8 @@ class ReportTab(QtWidgets.QWidget):
             m = breath_metrics(res, review=exclusions(an))
             n_kept = m.get("br_n", float("nan"))           # without the breaths in noise
             n_txt = f"{n_kept:.0f}" if n_kept == n_kept else str(res.n)
-            text = f"{n_txt} breaths · {m['br_rate']:.0f} /min"
+            rate = m.get("br_rate", float("nan"))
+            text = f"{n_txt} breaths" + (f" · {rate:.0f} /min" if rate == rate else "")
         text += "  ·  experimental: not in the exports yet"
         i = self.lines.rowCount()
         self.lines.setRowCount(i + 1)

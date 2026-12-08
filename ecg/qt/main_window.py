@@ -197,8 +197,7 @@ class MainWindow(QtWidgets.QMainWindow):
                         ("Left", lambda: self._shortcut_pan(-1)),
                         ("Right", lambda: self._shortcut_pan(+1)),
                         ("PgUp", lambda: self._shortcut_page(-1)),
-                        ("PgDown", lambda: self._shortcut_page(+1)),
-                        ("A", self._shortcut_breath)):
+                        ("PgDown", lambda: self._shortcut_page(+1))):
             QtGui.QShortcut(QtGui.QKeySequence(key), self, activated=fn)
         self.apply_shell_palette(theme.current())
         self.refresh_primary()
@@ -1142,7 +1141,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.detection.go_to(t0 + direction * 0.7 * (t1 - t0))
 
     def _shortcut_breath(self) -> None:
-        """A on Breathing: add the possible breath of the long interval shown."""
+        """A on Breathing: add the possible breath of the long interval shown
+        (the shortcut lives on the Breathing tab: A elsewhere is left alone)."""
         if self.tabs.currentWidget() is self.breathing and not self._typing():
             self.breathing.key("A")
 
@@ -1170,6 +1170,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.rhythm.apply_palette(p)
         self.morphology.beat_chart.apply_palette(p)
         self.morphology.dist_charts.apply_palette(p)
+        self.breathing.apply_palette(p)
         self.redraw_figures()
         self._tab_state_shown.clear()          # the dots in the new colours
         theme.save_prefs()

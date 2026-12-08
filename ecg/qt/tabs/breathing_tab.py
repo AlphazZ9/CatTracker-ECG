@@ -25,7 +25,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from ecg.app import breathing_view as bv
 from ecg.app.freshness import NOT_COMPUTED, OUT_OF_DATE, UP_TO_DATE
@@ -112,7 +112,13 @@ class BreathingTab(QtWidgets.QWidget):
         self._rate_span: "Optional[float]" = None
         self._rate_lo = 0.0
         self._cp_cache: "Optional[tuple]" = None
-        self._removed: "list[tuple]" = []       # noise stretches a click removed, for Undo
+        self._removed: "list[tuple]" = []       # annotations a click removed, for Undo
+        self._token = 0                  # bumped by a restore / a new file: older runs dropped
+        # A: the possible breath, on this tab only (a window-wide shortcut
+        # took the key from every other tab's tables and lists).
+        QtGui.QShortcut(QtGui.QKeySequence("A"), self, activated=window._shortcut_breath,
+                        context=QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._status_warn = False
         self._opened = False             # shown once: the breaths are found on open
 
         lay = QtWidgets.QVBoxLayout(self)
@@ -387,6 +393,7 @@ class BreathingTab(QtWidgets.QWidget):
         self._noise_used = []
         self._cp_cache = None
         self._removed = []
+        self._token += 1
         self.set_annotate("Off")
         for e, v in zip(self.ent.values(), (resp.EMG_BAND_HZ[0], resp.EMG_BAND_HZ[1],
                                              resp.QRS_BLANK_MS[0], resp.QRS_BLANK_MS[1], 0.5)):
@@ -403,6 +410,7 @@ class BreathingTab(QtWidgets.QWidget):
         """A session was restored: its settings and edits are in the
         analysis; the breaths are found again when the tab is (or is) shown."""
         self._removed = []
+        self._token += 1
         self.refresh()
         if self.win.tabs.currentWidget() is self:
             self.shown()
@@ -503,6 +511,7 @@ class BreathingTab(QtWidgets.QWidget):
 
     def _set_status(self, text: str, warn: bool = False) -> None:
         self.lbl_status.setText(text)
+        self._status_warn = warn
         self.lbl_status.setStyleSheet(_warn_css() if warn else "")
 
     def tuning_text(self) -> str:
@@ -825,16 +834,24 @@ class BreathingTab(QtWidgets.QWidget):
         res = self.current()
         if res is None:
             return
-        if resp.toggle_edit(self.edits(), res, t) == "exists":
+        edits = self.edits()
+        before = list(edits)
+        if resp.toggle_edit(edits, res, t) == "exists":
             self.lbl_edits.setText("a breath is already at the top of the activity there: "
                                    "click its dot to remove it")
             self.lbl_edits.setStyleSheet(_warn_css())
             return
+        if len(edits) < len(before):
+            # A breath the user had added, clicked away: its addition left
+            # the list; Undo puts it back where it was (not the last edit).
+            i = next((j for j, (a, b) in enumerate(zip(before, edits)) if a is not b),
+                     len(edits))
+            self._removed.append((i, before[i], len(edits)))
         self.after_edit()
 
     def undo_edit(self) -> None:
-        """Undo the last annotation: a noise stretch removed by a click comes
-        back; otherwise the last edit added goes."""
+        """Undo the last annotation: a noise stretch, or a breath added by the
+        user, removed by a click comes back; otherwise the last edit goes."""
         edits = self.edits()
         if self._removed and self._removed[-1][2] == len(edits):
             i, e, _n = self._removed.pop()
@@ -870,8 +887,10 @@ class BreathingTab(QtWidgets.QWidget):
             self._refind_timer.start()
             return
         if self.current() is not None and self.noise() != self._noise_used:
+            # Same settings as the breaths shown, not what the boxes hold now
+            # (typed without Find breaths).
             st = self.analysis.breathing_settings or {}
-            self.run(tune=False, restored=bool(st.get("tuned")))
+            self.run(tune=False, restored=bool(st.get("tuned")), settings=st or None)
 
     def _notify_compare(self) -> None:
         refresh = getattr(self.win.compare, "breathing_changed", None)
@@ -1015,13 +1034,20 @@ class BreathingTab(QtWidgets.QWidget):
                          ("post", blank[1]), ("k", k)):
             self.ent[key].setText(f"{float(val):g}")
 
-    def run(self, tune: bool = False, restored: bool = False) -> None:
+    def run(self, tune: bool = False, restored: bool = False,
+            settings: "Optional[dict]" = None) -> None:
         """Find the breaths with the settings typed, or (*tune*) with the ones
-        auto_tune picks for this recording (then written in the boxes)."""
+        auto_tune picks for this recording (then written in the boxes), or
+        with *settings* (breathing_settings: band, blank_ms, k, subtract)."""
         if self._busy:
             return
         try:
-            band, blank, k = self.params()
+            if settings:
+                band = tuple(float(v) for v in settings["band"])
+                blank = tuple(float(v) for v in settings["blank_ms"])
+                k = float(settings["k"])
+            else:
+                band, blank, k = self.params()
             x, fs, rp, _t0 = bv.recording_inputs(self.win.recording)
         except ValueError as exc:
             self._set_status(str(exc), warn=True)
@@ -1032,8 +1058,10 @@ class BreathingTab(QtWidgets.QWidget):
         self._set_status("Choosing the settings for this recording…" if tune
                          else "Looking for the breathing bursts…")
         basis = resp.peaks_basis(rp)
-        sub = self.chk_subtract.isChecked()
+        sub = (bool(settings.get("subtract", False)) if settings
+               else self.chk_subtract.isChecked())
         noise = self.noise()
+        token = self._token
 
         def work() -> dict:
             out: dict = {}
@@ -1048,6 +1076,8 @@ class BreathingTab(QtWidgets.QWidget):
             return out
 
         def done(box: dict) -> None:
+            if token != self._token:          # a session was restored meanwhile
+                return
             an = self.analysis
             if "tune" in box:
                 tu = box["tune"]
@@ -1071,6 +1101,11 @@ class BreathingTab(QtWidgets.QWidget):
             self._busy = False
             for b in (self.btn_run, self.btn_tune):
                 b.setEnabled(True)
+            if token != self._token:
+                # Dropped: found again with the restored settings if shown.
+                if self.win.tabs.currentWidget() is self:
+                    QtCore.QTimer.singleShot(0, self.shown)
+                return
             if self.lbl_status.text().startswith(("Looking", "Choosing")):   # failed
                 self._set_status("Could not find the breaths (see the message).", warn=True)
 
@@ -1115,6 +1150,10 @@ class BreathingTab(QtWidgets.QWidget):
         return len(rows)
 
     def apply_palette(self, _p: Any = None) -> None:
-        """A theme change: the figure in the new colours."""
-        if self.current() is not None:
-            self.draw()
+        """A theme change: the warning colours (set inline) and the figure
+        in the new colours. A message shown without breaths (a setting
+        that is not a number…) stays, recoloured."""
+        text, warn = self.lbl_status.text(), self._status_warn
+        self.refresh()
+        if self.current() is None and text:
+            self._set_status(text, warn)

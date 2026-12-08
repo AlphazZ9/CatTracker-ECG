@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from ecg.app import breathing_view as bv
 from ecg.app.freshness import NOT_COMPUTED, OUT_OF_DATE, UP_TO_DATE
@@ -443,3 +444,100 @@ def test_only_the_annotations_are_drawn():
     ax = Figure().add_subplot()
     assert bv._draw_events(ax, ev, 0.0, 10.0) == 1
     assert [t.get_text().strip() for t in ax.texts] == ["CNO"]
+
+
+# ── review fixes ─────────────────────────────────────────────────────────
+def test_undo_brings_back_a_breath_added_then_clicked_away(make, qtbot):
+    """A breath you added, then removed by a click: Undo puts it back, and
+    does not take away another annotation."""
+    x, pk, _t_b = _trace(dur=40.0)
+    w = make(x, pk)
+    br = w.breathing
+    br.run()
+    res = _found(qtbot, w)
+    an = w.recording.analysis
+    gap = float((res.t_peak[3] + res.t_peak[4]) / 2)   # between two breaths
+    br.edit_at(gap)
+    assert [e["op"] for e in an.breathing_edits] == ["add"]
+    added_t = an.breathing_edits[0]["t"]
+    assert br.noise_at(20.0, 22.0)
+    br.after_edit(redraw=False)
+    on = an.breathing.t_peak[an.breathing.manual.astype(bool)]
+    br.edit_at(float(on[0]))                          # click the added breath: removed
+    assert [e["op"] for e in an.breathing_edits] == ["noise"]
+    br.undo_edit()
+    assert sorted(e["op"] for e in an.breathing_edits) == ["add", "noise"]
+    assert any(e.get("t") == added_t for e in an.breathing_edits)
+
+
+def test_a_noise_stretch_keeps_the_settings_the_breaths_were_found_with(make, qtbot):
+    """Values typed without Find breaths are not used when a noise stretch
+    makes the tab find the breaths again."""
+    x, pk, _t_b = _trace(dur=40.0)
+    w = make(x, pk)
+    br = w.breathing
+    br.run()
+    _found(qtbot, w)
+    an = w.recording.analysis
+    k0, first = an.breathing_settings["k"], an.breathing_detected
+    br.ent["k"].setText(f"{k0 * 4:g}")                # typed, not applied
+    br.chk_subtract.setChecked(False)
+    assert br.noise_at(10.0, 14.0)
+    br.after_edit()
+    qtbot.waitUntil(lambda: an.breathing_detected is not first and not br._busy, timeout=30000)
+    assert an.breathing_settings["k"] == k0
+    assert an.breathing_settings["subtract"] is True
+
+
+def test_a_search_running_when_a_session_is_restored_is_dropped(make, qtbot):
+    """The restored settings win over a search started before the restore."""
+    x, pk, _t_b = _trace(dur=40.0)
+    w = make(x, pk)
+    br = w.breathing
+    br.run()                                          # still running...
+    assert br._busy
+    an = w.recording.analysis
+    restored = {"band": [100.0, 600.0], "blank_ms": [15.0, 35.0], "k": 0.7,
+                "subtract": False, "tuned": False}
+    an.breathing_settings = dict(restored)            # ...when a session comes back
+    br.restored()
+    qtbot.waitUntil(lambda: not br._busy, timeout=30000)
+    assert an.breathing is None                       # the old search's breaths: dropped
+    assert an.breathing_settings == restored
+
+
+def test_the_report_line_has_no_nan_rate(make, qtbot):
+    x, pk, _t_b = _trace(dur=40.0)
+    w = make(x, pk)
+    br = w.breathing
+    br.run()
+    _found(qtbot, w)
+    br.noise_at(0.0, 40.0)                            # every breath in noise
+    br.after_edit(redraw=False)
+    br._refind_timer.stop()
+    w.report.refresh()
+    last = w.report.lines.rowCount() - 1
+    assert "nan" not in w.report.lines.item(last, 3).text()
+
+
+def test_a_is_left_to_the_other_tabs(make, qtbot):
+    """The A shortcut belongs to the Breathing tab, not to the whole window."""
+    w = make(None, None)
+    keys = [s for s in w.findChildren(QtGui.QShortcut) if s.key().toString() == "A"]
+    mine = [s for s in keys if s.parent() is w.breathing]
+    assert mine and all(s.parent() is not w for s in keys)
+    assert mine[0].context() == QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut
+
+
+def test_the_warning_colours_follow_the_theme(make, qtbot):
+    from ecg.qt import theme
+    w = make(None, None)
+    br = w.breathing
+    br._set_status("something is wrong", warn=True)
+    app = QtWidgets.QApplication.instance()
+    try:
+        p = theme.apply(app, theme.DARK.name, 1.0)
+        br.apply_palette(p)
+        assert p.ORANGE.lower() in br.lbl_status.styleSheet().lower()
+    finally:
+        theme.apply(app, theme.LIGHT.name, 1.0)
