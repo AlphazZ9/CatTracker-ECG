@@ -132,6 +132,24 @@ class MplCanvas(QtWidgets.QWidget):
                 tb.removeAction(act)
         self._page_lay.insertWidget(0, tb)
         self.toolbar = tb
+        self._tint_toolbar()
+
+    _ICONS = {"Home": "home", "Back": "back", "Forward": "forward", "Pan": "move",
+              "Zoom": "zoom_to_rect", "Save": "filesave"}
+
+    def _tint_toolbar(self) -> None:
+        """The toolbar's icons in the theme's text colour. Matplotlib picks
+        black or white from the toolbar's background role, which the app's
+        style sheet leaves black: white icons on the light theme."""
+        if self.toolbar is None:
+            return
+        from ecg.qt import theme
+        from ecg.qt.widgets.ecg_plot import nav_icon
+        p = theme.current()
+        for act in self.toolbar.actions():
+            name = self._ICONS.get(act.text())
+            if name:
+                act.setIcon(nav_icon(name, p.is_dark, p.TEXT))
 
     def enable_wheel_yzoom(self) -> None:
         """Ctrl + wheel over a panel zooms its vertical axis around the
@@ -201,6 +219,7 @@ class MplCanvas(QtWidgets.QWidget):
         self._figure.clear()
         self._figure.set_facecolor(matplotlib.rcParams["figure.facecolor"])
         self._sync_placeholder()
+        self._tint_toolbar()
         if self._draw_fn is not None:
             try:
                 self._draw_fn(self._figure)
@@ -213,4 +232,5 @@ class MplCanvas(QtWidgets.QWidget):
         self._figure.clear()
         self._figure.set_facecolor(matplotlib.rcParams["figure.facecolor"])
         self._sync_placeholder()
+        self._tint_toolbar()
         self.canvas.draw_idle()

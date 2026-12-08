@@ -379,7 +379,9 @@ class CompareMoreMixin:
 
     def export_figures(self, path: "Optional[str]" = None) -> None:
         """The tachograms and the Poincaré plots: '<name>_tachograms',
-        '<name>_hr_tachograms' (heart rate) and '<name>_poincare', 300 dpi."""
+        '<name>_hr_tachograms' (heart rate), '<name>_breathing' (the breathing
+        rate, once the Breathing tab found the breaths) and '<name>_poincare',
+        300 dpi."""
         import matplotlib.pyplot as plt
         from matplotlib.figure import Figure
         from ecg.app.compare_helpers import draw_rr_tachograms, segment_color, tachogram_groups
@@ -399,7 +401,11 @@ class CompareMoreMixin:
             return
         base, ext = os.path.splitext(path)
         ext = ext.lower() if ext.lower() in (".png", ".pdf", ".svg") else ".png"
-        targets = [base + sfx + ext for sfx in ("_tachograms", "_hr_tachograms", "_poincare")]
+        # The breathing rate too once the segments carry the breaths.
+        has_br = any(len(s.get("t_br", ())) for s in res.segs)
+        suffixes = ("_tachograms", "_hr_tachograms") + (("_breathing",) if has_br else ()) \
+            + ("_poincare",)
+        targets = [base + sfx + ext for sfx in suffixes]
         existing = [os.path.basename(t) for t in targets if os.path.exists(t)]
         if existing and Q.question(self, "Figures", "Replace " + " and ".join(existing)
                                    + "?") != Q.StandardButton.Yes:
@@ -417,9 +423,13 @@ class CompareMoreMixin:
                  lambda fig: draw_rr_tachograms(fig, segs, colors, comps, names)),
                 ("_hr_tachograms", (10, 4 if n_tacho == 1 else 3 * n_tacho),
                  lambda fig: draw_rr_tachograms(fig, segs, colors, comps, names, "hr")),
+                ("_breathing", (10, 4 if n_tacho == 1 else 3 * n_tacho),
+                 lambda fig: draw_rr_tachograms(fig, segs, colors, comps, names, "br")),
                 ("_poincare", (4 * p_cols, 4.6 * n_rows),
                  lambda fig: draw_poincare_set(fig, segs, colors, title=subject,
                                                jitter=self.jitter, ncols=p_cols))):
+            if suffix not in suffixes:
+                continue
             out = base + suffix + ext
             try:
                 # On white with the publication style, whatever the theme.

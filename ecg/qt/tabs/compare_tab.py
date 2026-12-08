@@ -19,6 +19,7 @@ group Poincaré and the setup kept in sessions: ecg.qt.tabs.compare_more.
 """
 from __future__ import annotations
 
+import logging
 from html import escape
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -38,6 +39,8 @@ from ecg.qt.tabs.compare_more import CompareMoreMixin, fmt_s
 
 if TYPE_CHECKING:
     from ecg.qt.main_window import MainWindow
+
+log = logging.getLogger("ecg")
 
 # ecg/ui/compare_segments.py CompareSegmentsMixin._SEGMENT_TABLE_METRICS
 METRICS: "list[tuple[str, str, str]]" = [
@@ -173,7 +176,7 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         ref_row.addWidget(self.lbl_ref, 1)
         self.cb_view = QtWidgets.QComboBox()
         for text, key in (("RR tachograms", "rr"), ("HR tachograms", "hr"),
-                          ("Poincaré", "poincare")):
+                          ("Breathing", "br"), ("Poincaré", "poincare")):
             self.cb_view.addItem(text, key)
         self.cb_view.currentIndexChanged.connect(lambda *_a: self.redraw_plot())
         ref_row.addWidget(self.cb_view)
@@ -390,6 +393,7 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
 
     def _done(self, segs: "list[dict]", windows, block_s: float, lf, hf) -> None:
         """_on_done of the Tk tab."""
+        self.add_breathing(segs)
         self.segs = segs
         self._fill_ref_choices()
         self._compare()
@@ -397,7 +401,7 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         errs = [s["error"] for s in segs if s.get("error")]
         n_flag = sum(1 for f in self.flags if f)
         a.last_comparison = ComparisonResult(
-            segs=segs, metrics=list(METRICS), cmps=self.cmps, flags=self.flags, template="",
+            segs=segs, metrics=self.metrics_now(), cmps=self.cmps, flags=self.flags, template="",
             subject=self.win.subject(), filepath=self.win.recording.signal.filepath or "",
             event=None, artefact_margin_s=None, block_s=block_s, lf_band=tuple(lf),
             hf_band=tuple(hf), comparators=list(self.comps))
@@ -417,6 +421,63 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         self.render()
         self.redraw_plot()
         self.group_refresh()
+
+    # ── the breaths of the Breathing tab ────────────────────
+    def metrics_now(self) -> "list[tuple[str, str, str]]":
+        """The table's metrics: the Breathing rows too once the segments
+        carry them (breaths found on the Breathing tab)."""
+        from ecg.experimental.breath_hr import COUPLING_METRICS
+        from ecg.experimental.respiration import BREATH_METRICS
+        if any("br_n" in s for s in self.segs):
+            return list(METRICS) + list(BREATH_METRICS) + list(COUPLING_METRICS)
+        return list(METRICS)
+
+    def add_breathing(self, segs: "list[dict]") -> bool:
+        """Each segment's breathing metrics and breathing rate, from the
+        breaths of the Breathing tab when they were found on the current
+        peaks; True when added (former ones are removed otherwise)."""
+        from ecg.app.breathing_view import rate_trend
+        from ecg.app.compare_helpers import BR_TRACE_KEYS
+        from ecg.experimental import breath_hr as bh
+        from ecg.experimental import respiration as resp
+        an = self.win.recording.analysis
+        br = an.breathing
+        rp = self.win.recording.detection.rpeaks_ok
+        ok = br is not None and self.win.breathing.is_current()
+        if ok:
+            review = resp.exclusions(an)
+            t_all, each_all = resp.rate_series(br, review)
+            _t2, trend_all = rate_trend(br, review=review)
+            fs = self.win.recording.signal.fs
+        keys = [k for k, _n, _u in [*resp.BREATH_METRICS, *bh.COUPLING_METRICS]]
+        for s in segs:
+            for key in [*keys, *BR_TRACE_KEYS]:
+                s.pop(key, None)
+            if not ok:
+                continue
+            lo, hi = float(s.get("t_lo", 0.0)), float(s.get("t_hi", 0.0))
+            m = (t_all >= lo) & (t_all < hi)
+            s["t_br"], s["br_each"], s["br_trend"] = t_all[m], each_all[m], trend_all[m]
+            s.update(resp.breath_metrics(br, lo, hi, review=review))
+            if fs:
+                try:
+                    s.update(bh.coupling_metrics(bh.coupling(br, rp, float(fs), review, lo, hi)))
+                except Exception as exc:     # the other rows stay
+                    log.debug("compare: breathing coupling: %s", exc)
+        return ok
+
+    def breathing_changed(self) -> None:
+        """New or edited breaths (Breathing tab): the last comparison's table
+        gains or updates its Breathing rows."""
+        if not self.segs:
+            return
+        self.add_breathing(self.segs)
+        res = self.win.recording.analysis.last_comparison
+        if res is not None:
+            res.metrics = self.metrics_now()
+        self.render()
+        if self.cb_view.currentData() == "br":
+            self.redraw_plot()
 
     def _compare(self) -> None:
         self.comps = reference_comparators(len(self.segs), self.ref)
@@ -486,7 +547,7 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         self.table.setRowCount(0)
         bold = QtGui.QFont()
         bold.setBold(True)
-        for fam, items in by_family(METRICS, lambda m: family_of(m[1])):
+        for fam, items in by_family(self.metrics_now(), lambda m: family_of(m[1])):
             r = self.table.rowCount()
             self.table.insertRow(r)
             item = QtWidgets.QTableWidgetItem(fam.upper())

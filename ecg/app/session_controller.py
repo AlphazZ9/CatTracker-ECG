@@ -32,7 +32,7 @@ from ecg.core.ml_detector import (
 )
 from ecg.core.wave_template import WaveTemplate
 from ecg.services.session_service import (  # noqa: F401  (re-exported)
-    PACING_COLOR, model_session_fields, pacing_as_annotations, restore_bundle,
+    PACING_COLOR, breathing_from_session, breathing_to_session, model_session_fields, pacing_as_annotations, restore_bundle,
     wave_template_from_session,
 )
 from ecg.app.jobs import recording_changed
@@ -705,6 +705,9 @@ class SessionController:
         for key in ("annotations", "noise_regions", "wave_template"):
             if key in m:
                 state[key] = m[key]
+        br = breathing_to_session(self.app.analysis)
+        if br:
+            state["breathing"] = br
         # Autonomic parameters (window, method, ks, kp, LF/HF) as
         # entered; the result itself is cheap to recompute and not saved.
         state["autonomic_params"] = self.app.analysis_ctrl.autonomic_widget_params()

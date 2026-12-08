@@ -247,6 +247,26 @@ class AnalysisState:
     # decision) -- fixed render color, no per-item color choice.
     noise_regions: list[dict] = field(default_factory=list)
     wave_template: Optional[WaveTemplate] = None
+    # Breathing tab (ecg.experimental.respiration): the breaths found (with
+    # the user's edits applied), the settings auto-tuned for the recording,
+    # and the R peaks they were found between (respiration.peaks_basis: count
+    # and checksum; different = found on earlier peaks). The breaths are
+    # found again on restore, with breathing_settings.
+    breathing: Any = None
+    breathing_tuning: Any = None
+    breathing_basis: Optional[tuple] = None
+    # Sessions of the Tk version before 6.2.4: the decisions on the flagged
+    # events ([{kind, t, ok}]); the Breathing tab turns the excluded ones into
+    # noise stretches among the edits (respiration.legacy_noise).
+    breathing_review: list = field(default_factory=list)
+    # The breaths as found (before the edits) and the annotations, by time
+    # ({"op": "add" | "remove", "t"}; a noise stretch {"op": "noise",
+    # "t_start", "t_end"}).
+    breathing_detected: Any = None
+    breathing_edits: list = field(default_factory=list)
+    # The settings the breaths were last found with ({"band", "blank_ms",
+    # "k", "subtract", "tuned"}), saved in the session with the edits.
+    breathing_settings: Optional[dict] = None
     # QTc formula key (QTC_FORMULA_LABELS) the stored intervals' QTc_ms
     # column is computed with -- the Intervals-tab selector's value, kept
     # here rather than only on the widget so it survives a UI rebuild

@@ -33,9 +33,10 @@ from ecg.qt.tabs.time_course_tab import TimeCourseTab
 from ecg.qt.tabs.rhythm_tab import RhythmTab
 from ecg.qt.tabs.compare_tab import CompareTab
 from ecg.qt.tabs.group_tab import GroupTab
+from ecg.qt.tabs.breathing_tab import STALE as BREATHING_STALE, BreathingTab
 from ecg.qt.workers import Job, JobRunner
 from ecg.services.analysis_service import run_core_analysis
-from ecg.app.tab_keys import (TAB_COMPARE, TAB_DETECTION, TAB_GROUP, TAB_EVENTS, TAB_HRV, TAB_MORPHOLOGY, TAB_ORDER,
+from ecg.app.tab_keys import (TAB_BREATHING, TAB_COMPARE, TAB_DETECTION, TAB_GROUP, TAB_EVENTS, TAB_HRV, TAB_MORPHOLOGY, TAB_ORDER,
                              TAB_REPORT,
                              TAB_TIME_COURSE, TIME_COURSE_MODES)
 
@@ -50,7 +51,9 @@ SHORTCUTS_TEXT = (
     "Ctrl+Shift+E   Export RR intervals CSV\n"
     "Ctrl+M         Compare segments\n"
     "Ctrl+Z / Y     Undo / Redo peak edits\n"
-    "←  / →         Move the ECG view (Signal & Detection tab)\n"
+    "←  / →         Move the ECG view (Signal & Detection tab);\n"
+    "               the previous / next doubt (Breathing tab)\n"
+    "A              Add the possible breath (Breathing tab)\n"
     "F1             This help\n")
 
 
@@ -117,6 +120,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 w = TimeCourseTab(self)
             elif name == TAB_EVENTS:
                 w = EventsTab(self)
+            elif name == TAB_BREATHING:
+                w = BreathingTab(self)
             elif name == TAB_GROUP:
                 w = GroupTab(self)
             elif name == TAB_COMPARE:
@@ -132,6 +137,7 @@ class MainWindow(QtWidgets.QMainWindow):
         body.addWidget(self.tabs, 1)
         self._legend = self._build_tab_legend()
         self.tabs.setCornerWidget(self._legend, QtCore.Qt.Corner.TopRightCorner)
+        self._legend.hide()                         # shown once it fits (_fit_tab_legend)
         self.setCentralWidget(central)
         self.setStatusBar(QtWidgets.QStatusBar())
         self.statusBar().setSizeGripEnabled(False)
@@ -147,6 +153,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.report: ReportTab = self.tab_widgets[TAB_REPORT]  # type: ignore[assignment]
         self.compare: CompareTab = self.tab_widgets[TAB_COMPARE]  # type: ignore[assignment]
         self.group: GroupTab = self.tab_widgets[TAB_GROUP]  # type: ignore[assignment]
+        self.breathing: BreathingTab = self.tab_widgets[TAB_BREATHING]  # type: ignore[assignment]
         from ecg.qt.dialogs.settings_dialog import SettingsDialog
         from ecg.qt.session import QtSession
         self.settings = SettingsDialog(self)
@@ -190,7 +197,8 @@ class MainWindow(QtWidgets.QMainWindow):
                         ("Left", lambda: self._shortcut_pan(-1)),
                         ("Right", lambda: self._shortcut_pan(+1)),
                         ("PgUp", lambda: self._shortcut_page(-1)),
-                        ("PgDown", lambda: self._shortcut_page(+1))):
+                        ("PgDown", lambda: self._shortcut_page(+1)),
+                        ("A", self._shortcut_breath)):
             QtGui.QShortcut(QtGui.QKeySequence(key), self, activated=fn)
         self.apply_shell_palette(theme.current())
         self.refresh_primary()
@@ -362,7 +370,8 @@ class MainWindow(QtWidgets.QMainWindow):
         side = Sidebar([
             ("Analysis", [(TAB_DETECTION, "Signal", "signal"), (TAB_HRV, "Rhythm & HRV", "heart"),
                           (TAB_TIME_COURSE, "Time course", "trend"),
-                          (TAB_MORPHOLOGY, "Morphology", "beat"), (TAB_EVENTS, "Events", "alert")]),
+                          (TAB_MORPHOLOGY, "Morphology", "beat"), (TAB_EVENTS, "Events", "alert"),
+                          (TAB_BREATHING, "Breathing", "breath")]),
             ("Compare", [(TAB_COMPARE, "Segments", "split"), (TAB_GROUP, "Group", "group")]),
             ("Output", [(TAB_REPORT, "Report & exports", "report")]),
         ])
@@ -496,6 +505,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _page_changed(self, index: int) -> None:
         w = self.tabs.widget(index)
+        if w is self.breathing:                  # found when the tab opens
+            QtCore.QTimer.singleShot(0, self.breathing.shown)
         for key, page in self.tab_widgets.items():
             if page is w:
                 self.sidebar.select(key)
@@ -601,6 +612,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_file_label()
         self.detection.file_opened()
         self.compare.file_opened()
+        self.breathing.file_opened()
         self.btn_save.setEnabled(False)
         self.refresh_primary()
         self.recording_changed.emit()
@@ -665,6 +677,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.time_course.results_changed()
         self.events.peaks_changed()
         self.compare.peaks_changed()
+        self.breathing.peaks_changed()
 
     def analysis_params(self) -> dict:
         """AnalysisController.run_analysis's snapshot."""
@@ -787,6 +800,10 @@ class MainWindow(QtWidgets.QMainWindow):
         rp = self.recording.detection.rpeaks_ok
         per_tab = tab_states({m: s.state for m, s in statuses.items()},
                              rp is not None and len(rp) > 0)
+        breathing = getattr(self, "breathing", None)
+        if breathing is not None:              # its own state (found, on which peaks)
+            per_tab = dict(per_tab)
+            per_tab[TAB_BREATHING] = breathing.state()
         p = theme.current()
         colors = {UP_TO_DATE: p.GREEN, OUT_OF_DATE: p.ORANGE, NOT_COMPUTED: p.LIGHT}
         names = [self.tabs.tabText(i).replace("&&", "&") for i in range(self.tabs.count())]
@@ -798,6 +815,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 reasons += [f"{m.replace('_', ' ')}: {why}" for why in statuses[m].reasons]
                 if state == UP_TO_DATE and statuses[m].state == NOT_COMPUTED:
                     reasons.append(f"{m.replace('_', ' ')}: not computed")
+            if tab == TAB_BREATHING and state == OUT_OF_DATE:
+                reasons.append(f"breaths {BREATHING_STALE}")
             i = names.index(tab)
             key = (state, tuple(reasons))
             if self._tab_state_shown.get(tab) == key:
@@ -1046,14 +1065,20 @@ class MainWindow(QtWidgets.QMainWindow):
         (both in the tooltip of the file chip then) rather than cutting its
         buttons."""
         super().resizeEvent(ev)
+        QtCore.QTimer.singleShot(0, self._fit_tab_legend)   # once the tabs have their width
         narrow = ev.size().width() < 1300
         if hasattr(self, "lbl_version"):
             self.lbl_version.setVisible(not narrow)
             self.lbl_saved.setVisible(not narrow)
-        if hasattr(self, "_legend"):
-            # The tab legend ran into the last tabs: it gives way (the dots'
-            # meaning is in each tab's tooltip).
-            self._legend.setVisible(ev.size().width() >= 1250)
+
+    def _fit_tab_legend(self) -> None:
+        """The tab legend shows only where it leaves room for every tab: it
+        gives way rather than hide the last ones (the dots' meaning is in
+        each tab's tooltip)."""
+        if not hasattr(self, "_legend"):
+            return
+        need = self.tabs.tabBar().sizeHint().width() + self._legend.sizeHint().width()
+        self._legend.setVisible(need <= self.tabs.width())
 
     def set_status(self, text: str, warn: bool = False,
                    notice: "Optional[bool]" = None) -> None:
@@ -1104,11 +1129,22 @@ class MainWindow(QtWidgets.QMainWindow):
             self.detection.page(direction)
 
     def _shortcut_pan(self, direction: int) -> None:
-        """← / →: move the Signal & Detection view by 70 % of its width."""
-        if self.tabs.currentWidget() is not self.detection or self._typing():
+        """← / →: move the Signal & Detection view by 70 % of its width; on
+        Breathing, the previous / next doubt (none: the trace)."""
+        if self._typing():
+            return
+        if self.tabs.currentWidget() is self.breathing:
+            self.breathing.key("Left" if direction < 0 else "Right")
+            return
+        if self.tabs.currentWidget() is not self.detection:
             return
         t0, t1 = self.detection.plot.window()
         self.detection.go_to(t0 + direction * 0.7 * (t1 - t0))
+
+    def _shortcut_breath(self) -> None:
+        """A on Breathing: add the possible breath of the long interval shown."""
+        if self.tabs.currentWidget() is self.breathing and not self._typing():
+            self.breathing.key("A")
 
     def _typing(self) -> bool:
         """A text box has the focus: Space and the arrows are typed there."""
@@ -1148,6 +1184,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def set_text_size(self, scale: float) -> None:
         theme.apply(QtWidgets.QApplication.instance(), theme.current().name, scale)
+        QtCore.QTimer.singleShot(0, self._fit_tab_legend)
         theme.save_prefs()
 
     def show_shortcuts(self) -> None:

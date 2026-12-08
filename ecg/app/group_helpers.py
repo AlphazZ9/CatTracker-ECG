@@ -185,6 +185,30 @@ def _bin_size(entry: "Any", default: float = 60.0) -> float:
     return v
 
 
+def breathing_rows(app: Any) -> "list[Any]":
+    """The whole-recording Breathing metrics of the recording open (the
+    breaths of the Breathing tab, found on the current peaks, without the
+    breaths in noise) and the heart with the breathing (RSA, lag), as
+    metric-table rows (key, label, unit, value); none without breaths."""
+    from types import SimpleNamespace
+    from ecg.experimental import breath_hr as bh
+    from ecg.experimental import respiration as resp
+    an = getattr(app, "analysis", None)
+    res = getattr(an, "breathing", None)
+    rp = getattr(getattr(app, "detection", None), "rpeaks_ok", None)
+    if res is None or rp is None or getattr(an, "breathing_basis", None) != resp.peaks_basis(rp):
+        return []
+    review = resp.exclusions(an)
+    vals = resp.breath_metrics(res, review=review)
+    try:
+        vals.update(bh.coupling_metrics(bh.coupling(res, rp, float(app.signal.fs), review)))
+    except Exception as exc:                 # a coupling failure keeps the rest
+        log.debug("group table: breathing coupling: %s", exc)
+    return [SimpleNamespace(key=k, label=n, unit=u, value=vals.get(k))
+            for k, n, u in [*resp.BREATH_METRICS, *bh.COUPLING_METRICS]
+            if k != "br_excluded"]
+
+
 def group_lines_of_open_recording(app: Any, comparison: "Any" = None
                                    ) -> "tuple[str, str, str, dict]":
     """(subject, sex, file, {sheet: lines}) of the recording open."""
@@ -203,6 +227,7 @@ def group_lines_of_open_recording(app: Any, comparison: "Any" = None
             rows = list(app.export_ctrl.metric_table().rows)
         except Exception as exc:          # a stale module must not block the rest
             log.warning("group table: metric table: %s", exc)
+    rows += breathing_rows(app)
     events = db.list_event_rows(filepath=filepath, valid_only=False) if filepath else []
     if comparison is None:
         cur = getattr(app, "_current_comparison", None)
