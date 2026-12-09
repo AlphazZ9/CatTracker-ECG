@@ -3,7 +3,7 @@ Audit 2026-11-13, bugs 20 and 21, driven through stub apps (no Tk window):
 
 * 20 -- the 'SG window (ms)' entry reaches the SG + Derivative detector
   (it used to always run with its 20 ms default);
-* 21 -- Detect Peaks / a raw load clear the undo/redo stacks along with the
+* 21 -- Detect peaks / a raw load clear the undo/redo stacks along with the
   manual edits they snapshot, so Ctrl+Z cannot put the previous run's
   exclusions/additions back onto the new detection.
 """

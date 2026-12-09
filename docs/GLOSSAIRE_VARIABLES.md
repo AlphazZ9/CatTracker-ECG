@@ -214,8 +214,8 @@ utilisés sont indiqués à l'écran et dans les exports.
 | Élément | Définition |
 |---|---|
 | **Tachogramme RR / HR instantanée** | RRᵢ et 60 000 / RRᵢ de chaque intervalle valide, à l'instant de son battement de fin. Un RR exclu interrompt la ligne. L'axe Y est **centré sur la moyenne** (ligne pointillée). |
-| **Spike markers** ▲/▼ | Battement dont le RR s'écarte de la médiane glissante (15 battements) de plus de **2,5 écarts-types** des NN, ou dont la différence avec le RR précédent (adjacent et valide) dépasse 2,5 × 1,2 écarts-types. ▲ = accélération brusque, ▼ = décélération. **Ambre** > 2,5 SD, **rouge** > 3,5 SD. Ce sont des repères de relecture, pas un diagnostic. |
-| **Excluded (hollow red markers)** | RR exclus (hors bornes ou chevauchant un battement retiré). |
+| **Flagged beats** ▲/▼ | Battement dont le RR s'écarte de la médiane glissante (15 battements) de plus de **2,5 écarts-types** des NN, ou dont la différence avec le RR précédent (adjacent et valide) dépasse 2,5 × 1,2 écarts-types. ▲ = accélération brusque, ▼ = décélération. **Ambre** > 2,5 SD, **rouge** > 3,5 SD. Ce sont des repères de relecture, pas un diagnostic. |
+| **Excluded (grey crosses)** | RR exclus (hors bornes ou chevauchant un battement retiré). |
 
 ---
 

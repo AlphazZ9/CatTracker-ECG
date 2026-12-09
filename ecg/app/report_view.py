@@ -182,7 +182,7 @@ def report_text(
     value carries its unit; VLF / LF / HF are absolute powers (ms²), n.u. only
     for LFn / HFn. The PROVENANCE block (analysis_provenance_rows -- same rows
     as the Excel Cover sheet and the Prism notes) states what is needed to
-    reproduce the numbers: analysis window and analysed duration (window end −
+    reproduce the numbers: analysis window and analyzed duration (window end −
     start, not the absolute time of the last beat), filters, RR bounds and
     exclusions, artifact correction, QTc formula, interval definitions and wave
     template, plus the load-time *signal_crop* (analysis.signal_crop_info) when

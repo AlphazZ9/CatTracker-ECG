@@ -213,7 +213,7 @@ def train_result_text(result: dict) -> str:
 
 HOW_TO = (
     "1.  Detect the peaks with another method (SG + Derivative, Wavelet…) "
-    "and correct them (Edit Peaks, Review artifacts).",
+    "and correct them (Edit peaks, Review artifacts).",
     "2.  Click “Add open recording to training examples” below.",
     f"3.  Repeat for at least {MIN_EXAMPLES_RECOMMENDED} recordings, from "
     "different animals / sessions.",

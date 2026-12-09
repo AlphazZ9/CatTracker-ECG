@@ -2,7 +2,7 @@
 """
 ecg.qt.tabs.detection_tab
 -------------------------
-Signal & Detection: choose the detector and the filtering, Detect Peaks,
+Signal & Detection: choose the detector and the filtering, Detect peaks,
 adjust the threshold, see the trace and its peaks.
 
 The computations are the app's own: ecg.services.detection_service.
@@ -129,7 +129,7 @@ class DetectionTab(QtWidgets.QWidget):
         self.btn_detect.setToolTip("Find the R peaks with the method and filtering above (Ctrl+D)")
         self.btn_detect.setEnabled(False)
         self.btn_detect.clicked.connect(self.detect)
-        self.btn_detect.hide()               # the header's Detect Peaks (as Tk)
+        self.btn_detect.hide()               # the header's Detect peaks (as Tk)
         row.addSpacing(6)
         self.sp_minrr_bar, self.sp_maxrr_bar = QtWidgets.QDoubleSpinBox(), QtWidgets.QDoubleSpinBox()
         for sp, label, tip in ((self.sp_minrr_bar, "Min RR (ms)", "Shortest RR interval kept"),
@@ -524,7 +524,7 @@ class DetectionTab(QtWidgets.QWidget):
         return float(self.sp_thr.value())
 
     def params(self) -> dict:
-        """The Detect Peaks snapshot -- SessionController.snapshot_params:
+        """The Detect peaks snapshot -- SessionController.snapshot_params:
         FilterParams.from_widgets on the Tk widget names the window's
         FigureHost publishes (this tab and the Settings dialog)."""
         host = self.win.figures
@@ -545,7 +545,7 @@ class DetectionTab(QtWidgets.QWidget):
             self.sl_thr.blockSignals(False)
         self._thr_timer.start()
 
-    # ── Detect Peaks ────────────────────────────────────────
+    # ── Detect peaks ────────────────────────────────────────
     def file_opened(self) -> None:
         self.btn_detect.setEnabled(True)
         self.btn_edit.setChecked(False)
@@ -588,12 +588,12 @@ class DetectionTab(QtWidgets.QWidget):
         def _end() -> None:
             self.btn_detect.setEnabled(True)
             self.win.refresh_primary()
-        self.win.run_job("Detect Peaks", load_and_detect, path, self.params(),
+        self.win.run_job("Detect peaks", load_and_detect, path, self.params(),
                          on_done=self._detected, on_end=_end)
 
     def load_raw(self) -> None:
         """When a file is opened: its signal on the trace, as read from the
-        file (SignalController.load_raw_only; Detect Peaks filters and
+        file (SignalController.load_raw_only; Detect peaks filters and
         detects). Nothing is replaced if a signal arrived meanwhile (a
         restored session, a detection)."""
         path = self.win.recording.signal.filepath
@@ -625,7 +625,7 @@ class DetectionTab(QtWidgets.QWidget):
         self.plot.set_annotations(rec.analysis.annotations)
         self.win.update_file_label()
         self.win.set_status(f"{Path(s.filepath).name}: {bundle['dur_s']:,.0f} s at {fs:g} Hz "
-                            "(raw signal) — click Detect Peaks")
+                            "(raw signal) — click Detect peaks")
 
     def confirm_redetect(self) -> bool:
         """A new detection starts from the detector's peaks: the peaks
@@ -814,7 +814,16 @@ class DetectionTab(QtWidgets.QWidget):
         lay.addWidget(title)
         self.lbl_quality_score = QtWidgets.QLabel("—")
         self.lbl_quality_score.setProperty("role", "big")
-        lay.addWidget(self.lbl_quality_score)
+        # The score's scale and its word beside it ("/ 100 · good"): a bare
+        # "100" said nothing of what it is out of.
+        score_row = QtWidgets.QHBoxLayout()
+        score_row.setSpacing(8)
+        score_row.addWidget(self.lbl_quality_score, 0, QtCore.Qt.AlignmentFlag.AlignBaseline)
+        self.lbl_quality_grade = QtWidgets.QLabel("")
+        self.lbl_quality_grade.setProperty("muted", True)
+        score_row.addWidget(self.lbl_quality_grade, 0, QtCore.Qt.AlignmentFlag.AlignBaseline)
+        score_row.addStretch(1)
+        lay.addLayout(score_row)
         grid = QtWidgets.QGridLayout()
         host._quality_vals = {}
         for i, (key, name) in enumerate((("sq_corr", "Template correlation"),
@@ -889,7 +898,7 @@ class DetectionTab(QtWidgets.QWidget):
         raw = self.seg_trace.buttons[1].isChecked()
         self.seg_trace.buttons[0].setChecked(not raw)
         sig = s.raw_norm if raw and s.raw_norm is not None else s.filtered
-        if sig is None:                       # before Detect Peaks: only the raw one
+        if sig is None:                       # before Detect peaks: only the raw one
             sig = s.raw_norm
         if sig is None or s.fs is None:
             return
@@ -996,7 +1005,7 @@ class DetectionTab(QtWidgets.QWidget):
             act.setText(btn.text())
             act.setEnabled(btn.isEnabled())
 
-    # ── Mark Noise (DetectionController.toggle_noise_mode / _noise_press /
+    # ── Mark noise (DetectionController.toggle_noise_mode / _noise_press /
     #    on_detail_release) ──────────────────────────────────
     NOISE_MIN_S = 0.05          # a shorter drag is a click, not a region
 
@@ -1049,17 +1058,35 @@ class DetectionTab(QtWidgets.QWidget):
             return
         if not self.btn_edit.isChecked():
             return
+        self._edit_at(t, button)
+
+    def key_edit(self, button: str) -> None:
+        """The peak edits from the keyboard (WCAG 2.1.1), on the beat at the
+        centre of the view -- where ‹ › and [ ] put a flagged beat: Delete
+        as a left click (exclude / restore that peak), Insert as a right
+        click (add a peak there). Undone with Ctrl+Z as any edit."""
+        rec = self.win.recording
+        if rec.signal.filtered is None or rec.detection.rpeaks_ok is None:
+            self.win.set_status("Detect peaks first: the keys edit the detected peaks.")
+            return
+        t0, t1 = self.plot.window()
+        if not self._edit_at((t0 + t1) / 2, button):
+            self.win.set_status("No peak near the centre of the view: centre one with "
+                                "[ ] or ‹ › first.", warn=True, notice=False)
+
+    def _edit_at(self, t: float, button: str) -> bool:
+        """The edit a *button* click at *t* makes (False: none)."""
         rec = self.win.recording
         s, d = rec.signal, rec.detection
         if s.filtered is None:
-            return
+            return False
         t0, t1 = self.plot.window()
         edit = edit_at_click(s.filtered, s.fs, t, button, t1 - t0, d.rpeaks_ok,
                              d.rpeaks_manual_excl, d.rpeaks_manual_added,
                              d.manual_excluded, d.manual_added,
                              free_placement=self.chk_free.isChecked())
         if not edit.changes_peaks:
-            return                      # not near a peak: nothing changes, results kept
+            return False                # not near a peak: nothing changes, results kept
         self._drop_results()
         self.mark_peaks_edited()
         push_undo(d.edit_undo, d.edit_redo, d.manual_excluded, d.manual_added)
@@ -1077,6 +1104,7 @@ class DetectionTab(QtWidgets.QWidget):
         }.get(edit.action, f"Manual exclusions: {len(d.manual_excluded)}")
         self.win.set_status(f"{text}  |  Accepted: {n_ok}  — click Analyze to refresh HRV.",
                             warn=True, notice=False)        # a routine note: no notice
+        return True
 
     def mark_peaks_edited(self) -> None:
         """DetectionController.mark_peaks_edited: the time of a hand change."""
@@ -1301,7 +1329,7 @@ class DetectionTab(QtWidgets.QWidget):
         rec = self.win.recording
         s, d = rec.signal, rec.detection
         if s.filtered is None or d.rpeaks_ok is None or len(d.rpeaks_ok) == 0:
-            QtWidgets.QMessageBox.warning(self, "Not ready", "Click Detect Peaks first.")
+            QtWidgets.QMessageBox.warning(self, "Not ready", "Click Detect peaks first.")
             return
         sig, fs, primary = s.filtered, s.fs, d.rpeaks_ok.copy()
         host = self.win.figures
@@ -1439,6 +1467,7 @@ class DetectionTab(QtWidgets.QWidget):
         self.lbl_quality.setText(f"Quality {q}/100{word}" if q is not None else "Quality —")
         self.btn_quality.setText(self.lbl_quality.text() + "  ▾")
         self.lbl_quality_score.setText(f"{q}" if q is not None else "—")
+        self.lbl_quality_grade.setText(f"/ 100{word}" if q is not None else "")
         self.lbl_quality_score.setToolTip(f"{q} / 100{word}" if q is not None else "")
         # Its colour says the grade (red was the alarm colour for 100 / 100).
         grade = "" if q is None else "good" if q >= 85 else "fair" if q >= 60 else "poor"

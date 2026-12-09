@@ -467,7 +467,7 @@ class FigureHost:
             btn.blockSignals(True)
             on = bool(self.analysis.arr_edit_mode)
             btn.setChecked(on)
-            btn.setText("Edit Mode ON" if on else "Edit peaks here")
+            btn.setText("Edit mode on" if on else "Edit peaks here")
             btn.blockSignals(False)
 
     def show_chart_data(self, name: str, data: Any) -> None:

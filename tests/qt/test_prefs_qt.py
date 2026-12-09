@@ -8,7 +8,7 @@ from PySide6 import QtWidgets
 
 from ecg.core.models import FilterParams
 from ecg.qt import theme
-from ecg.qt.main_window import SHORTCUTS_TEXT, MainWindow
+from ecg.qt.main_window import SHORTCUTS_TEXT, MainWindow, shortcuts_html
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "fixtures" / "synthetic_mouse_ecg.mat"
@@ -67,4 +67,5 @@ def test_clear_session_cache_and_shortcuts(qtbot, monkeypatch):
     w.clear_session_cache()
     assert w.statusBar().currentMessage() == "No session cache to delete."
     w.show_shortcuts()
-    assert msgs == [SHORTCUTS_TEXT] and "Ctrl+M" in SHORTCUTS_TEXT
+    assert msgs == [shortcuts_html()] and "Ctrl+M" in SHORTCUTS_TEXT
+    assert "<table" in msgs[0] and "Delete" in msgs[0]

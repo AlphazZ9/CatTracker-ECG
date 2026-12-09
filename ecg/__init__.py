@@ -8,7 +8,7 @@ ecg/
     models.py        — physiology constants, dataclasses, typed dicts
     recording.py     — state of one recording (signal, detection, analysis)
     filtering.py     — bandpass, notch, normalise, downsample helpers
-    pipeline.py      — signal preparation and R-peak candidates (Detect Peaks)
+    pipeline.py      — signal preparation and R-peak candidates (Detect peaks)
     peak_editing.py  — accepted peaks after an edit, signal-quality score
     windowed_hrv.py  — HRV per epoch and in a sliding window
     detection.py     — peak detection, RR artifact handling, rhythm /
@@ -30,7 +30,7 @@ ecg/
     loaders.py       — .mat / HDF5 signal loading
     session.py       — session save/load (JSON)
     export.py        — Excel (openpyxl) and Prism exporters
-  figures/           — figures drawn on a Matplotlib Figure (Cohort Trends)
+  figures/           — figures drawn on a Matplotlib Figure (Cohort trends)
   app/               — the application layer, no toolkit: state, controllers,
                        figures, freshness, theme of the figures; message boxes
                        through dialogs.py (installed by the interface)

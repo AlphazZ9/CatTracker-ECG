@@ -32,7 +32,7 @@ class WaveTemplateEditor(QtWidgets.QDialog):
                  beat_sd: "Optional[np.ndarray]" = None,
                  intervals: Any = None, recording_name: str = "") -> None:
         super().__init__(parent)
-        self.setWindowTitle("Wave Template Editor")
+        self.setWindowTitle("Wave template editor")
         self.resize(900, 560)
         self.template = template
         self.intervals = intervals
@@ -229,7 +229,7 @@ class WaveTemplateEditor(QtWidgets.QDialog):
         if QtWidgets.QMessageBox.question(
                 self, "Save as default template",
                 "Use these search windows as the default template for recordings opened "
-                "from now on?\n\nRecordings already analysed and saved sessions keep their "
+                "from now on?\n\nRecordings already analyzed and saved sessions keep their "
                 "own template.") != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         try:

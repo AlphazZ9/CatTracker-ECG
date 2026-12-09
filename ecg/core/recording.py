@@ -55,7 +55,7 @@ class SignalState:
     fs: int = MouseECG.FS_DEFAULT
     peak_distance_ms: float = MouseECG.PEAK_DISTANCE_MS
     # Raw-only load state -- file just opened, no filtering/detection run yet.
-    # True right after _load_raw_only(); cleared once Preview Detection runs.
+    # True right after _load_raw_only(); cleared once Preview detection runs.
     raw_only_loaded: bool = False
     no_filter_mode: bool = True                 # default: detect on raw signal
     # Filters the current filtered signal / peaks were computed with
@@ -225,7 +225,7 @@ class AnalysisState:
     # that removed a real beat -- the HRV breaks every HRV path passes on
     # (AnalysisController.hrv_breaks). Persisted with the session.
     artifact_report: Optional[dict] = None
-    # Full edited candidate list from the last Artifact Review pass (schema:
+    # Full edited candidate list from the last Artifact review pass (schema:
     # {index, sample, type, rr_prev_ms, rr_next_ms, rr_ref_ms, deviation,
     # decision}) -- kept so draw_detail() can render former peak positions
     # that were removed. Overwritten (not appended) on every review, exactly

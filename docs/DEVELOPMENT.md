@@ -58,7 +58,7 @@ ecg-analysis            # after `pip install -e .`
 │   │   │                     # reference ranges (built-in + user-editable custom),
 │   │   │                     # shared dataclasses
 │   │   ├── filtering.py      # bandpass, notch, normalize, downsample
-│   │   ├── pipeline.py       # Detect Peaks preparation: filters, ecg_clean,
+│   │   ├── pipeline.py       # Detect peaks preparation: filters, ecg_clean,
 │   │   │                     # polarity, the five detectors' candidates
 │   │   ├── peak_editing.py   # accepted peaks after a threshold change or a
 │   │   │                     # manual edit; signal-quality score

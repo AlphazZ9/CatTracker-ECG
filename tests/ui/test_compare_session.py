@@ -1,4 +1,4 @@
-"""Compare segments setup kept by Save Session and a UI rebuild: the rows
+"""Compare segments setup kept by Save session and a UI rebuild: the rows
 (label, from, to), Block (s), the Δ % reference, the view and the jitter
 flag, and the comparison shown -- re-run on restore (no statistics in the
 session file), or re-shown from the kept result after a UI rebuild."""

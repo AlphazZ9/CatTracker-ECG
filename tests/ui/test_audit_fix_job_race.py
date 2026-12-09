@@ -3,11 +3,11 @@ Background jobs landing on a different recording (audit 2026-11-13, bugs
 1, 8, 9, 17, 18), driven through stub apps (no Tk window):
 
 * opening a file while a job runs is refused before anything is reset (1);
-* a load / Detect Peaks / Analyze / session check / restore whose result
+* a load / Detect peaks / Analyze / session check / restore whose result
   lands after another file was opened is dropped (1, 8, 17);
 * an Analyze that lands after a peak edit does not bring the edited peaks
   back nor stamp core as current (9);
-* Save Session writes the registry row and the training sample of the file
+* Save session writes the registry row and the training sample of the file
   it was started on, even when another one is opened mid-save (18).
 """
 from types import SimpleNamespace
@@ -239,7 +239,7 @@ def test_restore_worker_reads_the_file_it_was_started_for(monkeypatch):
     assert read == ["C:/data/A.mat"]
 
 
-# ── 18. Save Session while another file is opened ─────────────────────────
+# ── 18. Save session while another file is opened ─────────────────────────
 
 def test_save_session_uses_the_state_of_the_file_it_saves(monkeypatch):
     upserts: list = []
@@ -253,7 +253,7 @@ def test_save_session_uses_the_state_of_the_file_it_saves(monkeypatch):
                         samples.append((fs, rp)) or 7)
     monkeypatch.setattr(sc_module, "delete_training_sample", lambda fp: deleted.append(fp))
     # A is a training example whose peaks were edited since it was added:
-    # Save Session refreshes it (and only then touches the training cache).
+    # Save session refreshes it (and only then touches the training cache).
     monkeypatch.setattr(sc_module, "training_example_state", lambda fp, rp: "changed")
     import ecg.io.session as io_session
     monkeypatch.setattr(io_session, "_file_fingerprint", lambda p: "fp-" + p)

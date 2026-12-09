@@ -90,7 +90,7 @@ def pdf_provenance_text(
 ) -> str:
     """PDF report footer line stating the load-time signal crop (when
     recorded -- every time is relative to its start), the analysis window,
-    the analysed duration (window end − start, not the time of the last
+    the analyzed duration (window end − start, not the time of the last
     beat), the filters and the artifact correction -- same values as the
     text report's PROVENANCE block and the Excel Cover sheet."""
     rows: "list[tuple[str, str]]" = []

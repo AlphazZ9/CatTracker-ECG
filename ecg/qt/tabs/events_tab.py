@@ -103,7 +103,7 @@ class EventsTab(QtWidgets.QWidget):
             return sp
 
         self.sp_baseline = spin("Baseline: first", 30, 5, 36000,
-                                "Window at the start of the analysed span that sets the "
+                                "Window at the start of the analyzed span that sets the "
                                 "recording's own baseline heart rate")
         row.addWidget(QtWidgets.QLabel("s of the analysis window"))
         self.sp_brady = spin("ΔHR threshold (%)", 20, 5, 60,
@@ -257,7 +257,7 @@ class EventsTab(QtWidgets.QWidget):
         """AnalysisController.toggle_arr_edit_mode, the button holding the state."""
         a = self.win.recording.analysis
         a.arr_edit_mode = bool(on)
-        self.btn_edit.setText("Edit Mode ON" if on else "Edit peaks here")
+        self.btn_edit.setText("Edit mode on" if on else "Edit peaks here")
         if a.arr_selected_idx >= 0:
             self.win.figures._draw_arr_detail()
 

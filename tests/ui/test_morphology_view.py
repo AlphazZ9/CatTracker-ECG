@@ -334,13 +334,13 @@ def test_restore_and_rebuild_rederive_the_measured_status():
     app, ctrl = _status_app(df)
     ctrl.refresh_result_labels()
     assert app.lbl_ivl_status.text == (
-        f"  16/1748 beats measured (1%)  ·  template: {wt.provenance()}"
-        "  — 1732 outside bounds: try Permissive Bounds or adjust Landmarks")
+        f"  Template: {wt.provenance()}"
+        "  ·  1732 outside bounds: try Permissive bounds or adjust Landmarks")
     assert app.lbl_ivl_status.color == RED
     app, ctrl = _status_app(_frame(20, 20), wave_template=wt)     # no record in attrs
     ctrl.refresh_result_labels()
     assert app.lbl_ivl_status.text == (
-        f"  20/20 beats measured (100%)  ·  template: {wt.provenance()}")
+        f"  Template: {wt.provenance()}")
     assert app.lbl_ivl_status.color == GREEN
 
 

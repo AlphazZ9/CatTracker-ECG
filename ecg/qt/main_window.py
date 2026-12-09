@@ -41,20 +41,35 @@ from ecg.app.tab_keys import (TAB_BREATHING, TAB_COMPARE, TAB_DETECTION, TAB_GRO
                              TAB_TIME_COURSE, TIME_COURSE_MODES)
 
 FILE_FILTER = "Recordings (*.mat *.smr);;All files (*)"
-SHORTCUTS_TEXT = (
-    "Ctrl+K         Search commands and pages\n"
-    "Ctrl+D         Detect Peaks\n"
-    "Ctrl+R         Analyze\n"
-    "Ctrl+O         Open a recording\n"
-    "Ctrl+S         Save session\n"
-    "Ctrl+E         Export Excel\n"
-    "Ctrl+Shift+E   Export RR intervals CSV\n"
-    "Ctrl+M         Compare segments\n"
-    "Ctrl+Z / Y     Undo / Redo peak edits\n"
-    "←  / →         Move the ECG view (Signal & Detection tab);\n"
-    "               the previous / next doubt (Breathing tab)\n"
-    "A              Add the possible breath (Breathing tab)\n"
-    "F1             This help\n")
+# The keyboard shortcuts (F1): (keys, what they do).
+SHORTCUTS = (
+    ("Ctrl+K", "Search commands and pages"),
+    ("Ctrl+D", "Detect peaks"),
+    ("Ctrl+R", "Analyze"),
+    ("Ctrl+O", "Open a recording"),
+    ("Ctrl+S", "Save session"),
+    ("Ctrl+E", "Export Excel"),
+    ("Ctrl+Shift+E", "Export RR intervals CSV"),
+    ("Ctrl+M", "Compare segments"),
+    ("Ctrl+Z / Ctrl+Y", "Undo / redo peak edits"),
+    ("← / →", "Move the ECG view (Signal); the previous / next flagged breath (Breathing)"),
+    ("[ / ]", "The previous / next flagged beat, centred (Signal)"),
+    ("Delete", "Exclude or restore the peak at the centre of the view (Signal)"),
+    ("Insert or +", "Add a peak at the centre of the view (Signal)"),
+    ("A", "Add the possible breath (Breathing)"),
+    ("Tab / Shift+Tab", "Move between the controls (a ring shows where)"),
+    ("F1", "This help"),
+)
+SHORTCUTS_TEXT = "".join(f"{k:<16}{v}\n" for k, v in SHORTCUTS)
+
+
+def shortcuts_html() -> str:
+    """The shortcuts as a two-column table (the plain text was aligned with
+    spaces, which only held in a fixed-width font)."""
+    from html import escape
+    rows = "".join(f"<tr><td style='padding:2px 16px 2px 0'><b>{escape(k)}</b></td>"
+                   f"<td style='padding:2px 0'>{escape(v)}</td></tr>" for k, v in SHORTCUTS)
+    return f"<table cellspacing='0'>{rows}</table>"
 
 
 log = logging.getLogger("ecg")
@@ -72,6 +87,21 @@ class _TabSwitcher:
 
     def get(self) -> str:
         return self._tabs.tabText(self._tabs.currentIndex()).replace("&&", "&")
+
+
+def status_short(text: str, limit: int = 90) -> str:
+    """*text* for the status bar: whole when short, else up to its first
+    explanation (" (", ": " or " — " past 12 characters), else cut at a word
+    with an ellipsis."""
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    for sep in (" (", ": ", " — ", "; "):
+        i = text.find(sep, 12)
+        if 0 < i <= limit:
+            return text[:i] + "…"
+    cut = text.rfind(" ", 0, limit)
+    return text[:cut if cut > 12 else limit] + "…"
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -104,6 +134,10 @@ class MainWindow(QtWidgets.QMainWindow):
         # A ring on the widget Tab moved to (not on clicks): WCAG 2.4.7.
         from ecg.qt.widgets.focus_ring import FocusRing
         self.focus_ring = FocusRing(self)
+        # A running computation in sight, over the page: what runs, how far,
+        # for how long, and Cancel (the status bar's corner went unseen).
+        self.busy_band = self._build_busy_band()
+        lay.addWidget(self.busy_band)
         body = QtWidgets.QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
@@ -143,13 +177,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sidebar.hide()
         body.addWidget(self.tabs, 1)
         self._legend = self._build_tab_legend()
-        self.tabs.setCornerWidget(self._legend, QtCore.Qt.Corner.TopRightCorner)
+        # Over the right end of the tab bar, centred on its line by
+        # _fit_tab_legend (as a corner widget Qt set it ~10 px under the names).
+        self._legend.setParent(self.tabs)
         self._legend.hide()                         # shown once it fits (_fit_tab_legend)
         self.setCentralWidget(central)
         self.setStatusBar(QtWidgets.QStatusBar())
         self.statusBar().setSizeGripEnabled(False)
-        for w in (self.lbl_progress, self.progress, self.btn_cancel):
-            self.statusBar().addPermanentWidget(w)
         from ecg.qt.widgets.shell import Toast
         self.toast = Toast(self)
         self.detection: DetectionTab = self.tab_widgets[TAB_DETECTION]   # type: ignore[assignment]
@@ -194,7 +228,7 @@ class MainWindow(QtWidgets.QMainWindow):
         QtGui.QShortcut(QtGui.QKeySequence("Ctrl+Y"), self,
                         activated=lambda: self._shortcut_edit(redo=True))
         # The Tk interface's shortcuts (Help > Keyboard shortcuts).
-        # Detect Peaks is Ctrl+D, not Space: a stray Space press re-detected
+        # Detect peaks is Ctrl+D, not Space: a stray Space press re-detected
         # and replaced the peaks edited by hand.
         for key, fn in (("Ctrl+K", self.open_palette),
                         ("Ctrl+D", self._shortcut_detect), ("Ctrl+R", self._shortcut_analyze),
@@ -204,7 +238,15 @@ class MainWindow(QtWidgets.QMainWindow):
                         ("Left", lambda: self._shortcut_pan(-1)),
                         ("Right", lambda: self._shortcut_pan(+1)),
                         ("PgUp", lambda: self._shortcut_page(-1)),
-                        ("PgDown", lambda: self._shortcut_page(+1))):
+                        ("PgDown", lambda: self._shortcut_page(+1)),
+                        # Peak review and editing without the mouse (Signal).
+                        ("[", lambda: self._shortcut_signal(lambda d: d.step_spike(-1))),
+                        ("]", lambda: self._shortcut_signal(lambda d: d.step_spike(+1))),
+                        ("Delete", lambda: self._shortcut_signal(lambda d: d.key_edit("left"))),
+                        ("Backspace",
+                         lambda: self._shortcut_signal(lambda d: d.key_edit("left"))),
+                        ("Insert", lambda: self._shortcut_signal(lambda d: d.key_edit("right"))),
+                        ("+", lambda: self._shortcut_signal(lambda d: d.key_edit("right")))):
             QtGui.QShortcut(QtGui.QKeySequence(key), self, activated=fn)
         self.apply_shell_palette(theme.current())
         self.refresh_primary()
@@ -212,7 +254,7 @@ class MainWindow(QtWidgets.QMainWindow):
     # ── layout ──────────────────────────────────────────────
     def _build_menu(self) -> None:
         """No menu bar (more room for the charts): its commands are in the
-        header -- Open, ▾ recent, Save Session, Export, ⋯ -- and in the
+        header -- Open, ▾ recent, Save session, Export, More -- and in the
         command search (Ctrl+K); its shortcuts stay."""
         self.menuBar().hide()
         # The recent files, filled when shown (also the header's ▾ menu).
@@ -296,8 +338,8 @@ class MainWindow(QtWidgets.QMainWindow):
         row.addWidget(self.chip_file)
         row.addStretch(1)
         # The actions of the Tk header, in its order: Open (and its recent
-        # files), Detect Peaks, Analyze all, Save Session, Export…, Undo,
-        # Redo and the ⋯ menu.
+        # files), Detect peaks, Analyze all, Save session, Export…, Undo,
+        # Redo and the More menu.
         self.lbl_saved = QtWidgets.QLabel("")
         self.lbl_saved.setProperty("muted", True)
         row.addWidget(self.lbl_saved)
@@ -306,14 +348,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_open.clicked.connect(self.open_dialog)
         row.addWidget(self.btn_open)
         self.btn_recent = QtWidgets.QToolButton()
-        self.btn_recent.setText("▾")
-        # A narrow arrow button (it held the room of a menu indicator).
-        self.btn_recent.setStyleSheet("QToolButton { padding: 5px 9px; } "
-                                      "QToolButton::menu-indicator { image: none; width: 0; }")
+        # Named as the other menus ("Recent ▾"): a lone 18 px "▾" against
+        # Open was a small target, easily missed.
+        self.btn_recent.setText("Recent")
         self.btn_recent.setToolTip("Recent recordings")
         self.btn_recent.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         row.addWidget(self.btn_recent)
-        self.btn_detect_top = QtWidgets.QPushButton("Detect Peaks")
+        self.btn_detect_top = QtWidgets.QPushButton("Detect peaks")
         self.btn_detect_top.setToolTip("Find the R peaks with the method and threshold of the "
                                        "detection bar (Ctrl+D)")
         self.btn_detect_top.clicked.connect(lambda: self.detection.detect())
@@ -322,14 +363,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_analyze.setProperty("primary", True)
         self.btn_analyze.clicked.connect(self.analyze)
         row.addWidget(self.btn_analyze)
-        self.btn_save = QtWidgets.QPushButton("Save Session")
+        self.btn_save = QtWidgets.QPushButton("Save session")
         self.btn_save.setToolTip("Save the peaks, edits, results and settings of this recording; "
                                  "they are offered again when the file is reopened (Ctrl+S)")
         self.btn_save.setEnabled(False)
         self.btn_save.clicked.connect(lambda: self.session.save())
         row.addWidget(self.btn_save)
         self.btn_export = QtWidgets.QToolButton()
-        self.btn_export.setText("Export…")
+        self.btn_export.setText("Export")
         self.btn_export.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         row.addWidget(self.btn_export)
         self.btn_undo_top = QtWidgets.QPushButton("↶ Undo")
@@ -340,11 +381,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_redo_top.setToolTip("Redo (Ctrl+Y)")
         self.btn_redo_top.clicked.connect(lambda: self.detection.redo())
         row.addWidget(self.btn_redo_top)
+        # Settings in sight (channel, filters, RR bounds): it was only in More.
+        self.btn_settings_top = QtWidgets.QPushButton("Settings")
+        self.btn_settings_top.setToolTip("Settings… (channel, rate, filters, RR bounds)")
+        self.btn_settings_top.setAccessibleName("Settings")
+        self.btn_settings_top.clicked.connect(lambda: (self.settings.show(),
+                                                       self.settings.raise_()))
+        row.addWidget(self.btn_settings_top)
         self.btn_more = QtWidgets.QToolButton()
-        self.btn_more.setText("⋯")
+        # Every menu of the app is a button named for its content with a ▾
+        # (Export, More), as on the Signal and Report pages.
+        self.btn_more.setText("More")
         self.btn_more.setToolTip("Recording, settings, ML detector, view, help")
         self.btn_more.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.btn_more.setStyleSheet("padding: 5px 12px;")
         row.addWidget(self.btn_more)
         self.btn_settings = QtWidgets.QPushButton("Settings…", self)
         self.btn_settings.clicked.connect(lambda: (self.settings.show(), self.settings.raise_()))
@@ -360,7 +409,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_ml = QtWidgets.QPushButton("ML detector…", self)
         self.btn_ml.clicked.connect(self.open_ml_dialog)
         self.btn_ml.hide()
-        # The running jobs: in the status bar (MainWindow.__init__ places them).
+        # The running jobs: in the busy band under the context line.
         self.progress = QtWidgets.QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setFixedWidth(120)
@@ -468,7 +517,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return box
 
     def _build_header_menus(self) -> None:
-        """The header's menus: recent files, Export…, and ⋯."""
+        """The header's menus: recent files, Export and More."""
         recent = QtWidgets.QMenu(self.btn_recent)
         recent.aboutToShow.connect(lambda: self._fill_recent_into(recent))
         self.btn_recent.setMenu(recent)
@@ -541,7 +590,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ── the primary action ─────────────────────────────────
     def refresh_primary(self) -> None:
-        """Detect Peaks with a recording, Analyze all with peaks (as Tk);
+        """Detect peaks with a recording, Analyze all with peaks (as Tk);
         Undo / Redo as the edits allow."""
         rec = self.recording
         rp = rec.detection.rpeaks_ok
@@ -623,7 +672,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_save.setEnabled(False)
         self.refresh_primary()
         self.recording_changed.emit()
-        self.set_status(kept_note or f"Opened {Path(path).name} — click Detect Peaks",
+        self.set_status(kept_note or f"Opened {Path(path).name} — click Detect peaks",
                         warn=bool(kept_note))
         self.detection.load_raw()                      # the signal on screen at once
         if check_session:
@@ -665,7 +714,7 @@ class MainWindow(QtWidgets.QMainWindow):
         a = self.recording.analysis
         hr = a.results.get("hr") or {}
         n = len(self.figures._windowed_peaks() if self.figures._windowed_peaks() is not None else [])
-        self.rhythm.lbl_info.setText(f"{n:,} beats analysed · mean HR "
+        self.rhythm.lbl_info.setText(f"{n:,} beats analyzed · mean HR "
                                      f"{hr.get('mean', float('nan')):.1f} bpm (from the session)")
         self.morphology.results_changed()
         self.time_course.results_changed()
@@ -733,7 +782,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.detection.refresh()
         hr = a.results.get("hr") or {}
         self.rhythm.lbl_info.setText(
-            f"{len(bundle['rpeaks_analysed']):,} beats analysed · mean HR "
+            f"{len(bundle['rpeaks_analysed']):,} beats analyzed · mean HR "
             f"{hr.get('mean', float('nan')):.1f} bpm")
         self.morphology.results_changed()
         self.time_course.results_changed()
@@ -834,6 +883,15 @@ class MainWindow(QtWidgets.QMainWindow):
             tip = f"{tab}: {state}" + ("\n" + "\n".join(reasons) if reasons else "")
             self.tabs.setTabToolTip(i, tip)
             self.sidebar.set_state(tab, state_pixmap(state, p), tip)
+        # Group works across recordings: no state for this one, said by a
+        # neutral dash (every tab head carries a mark).
+        if TAB_GROUP in names and self._tab_state_shown.get(TAB_GROUP) != "no state":
+            self._tab_state_shown[TAB_GROUP] = "no state"
+            i = names.index(TAB_GROUP)
+            self.tabs.setTabIcon(i, QtGui.QIcon(state_pixmap("no state", p, 10)))
+            self.tabs.setTabToolTip(i, f"{TAB_GROUP}: works across recordings "
+                                       "(no state for this one)")
+        self._fit_tab_legend()          # the marks widen the tabs: room left?
 
     def refresh_banners(self) -> None:
         try:
@@ -851,14 +909,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 log.debug("banner refresh failed: %s", exc, exc_info=True)
 
     def recompute_freq(self) -> None:
-        """Rhythm & HRV > Recompute Frequency: on the current peaks, window
+        """Rhythm & HRV > Recompute frequency: on the current peaks, window
         and RR bounds (the core results kept)."""
         if not self._can_recompute():
             return
         self._run_freq(then=lambda: self.set_status("Frequency HRV recomputed"))
 
     def recompute_nonlinear(self) -> None:
-        """Rhythm & HRV > Recompute Non-linear (e.g. after an entropy cap change)."""
+        """Rhythm & HRV > Recompute non-linear (e.g. after an entropy cap change)."""
         if not self._can_recompute():
             return
         self._run_nonlinear(then=lambda: self.set_status("Non-linear HRV recomputed"))
@@ -1030,11 +1088,49 @@ class MainWindow(QtWidgets.QMainWindow):
         job.signals.cancelled.connect(_cancelled)
         return self.jobs.start(job)
 
+    def _build_busy_band(self) -> QtWidgets.QFrame:
+        band = QtWidgets.QFrame(objectName="Busy")
+        row = QtWidgets.QHBoxLayout(band)
+        row.setContentsMargins(16, 5, 16, 5)
+        row.setSpacing(12)
+        row.addWidget(self.lbl_progress)
+        self.progress.setFixedWidth(260)
+        self.progress.setTextVisible(True)
+        row.addWidget(self.progress)
+        self.lbl_elapsed = QtWidgets.QLabel("")
+        self.lbl_elapsed.setProperty("muted", True)
+        row.addWidget(self.lbl_elapsed)
+        row.addWidget(self.btn_cancel)
+        row.addStretch(1)
+        band.hide()
+        self._busy_since: "Optional[float]" = None
+        self._elapsed_timer = QtCore.QTimer(self, interval=1000)
+        self._elapsed_timer.timeout.connect(self._show_elapsed)
+        return band
+
+    def _show_elapsed(self) -> None:
+        import time
+        if self._busy_since is None:
+            self.lbl_elapsed.setText("")
+            return
+        s = int(time.monotonic() - self._busy_since)
+        self.lbl_elapsed.setText(f"{s} s" if s < 60 else f"{s // 60} min {s % 60:02d} s")
+
     def _show_progress(self) -> None:
         """The progress row: the newest running job (and how many others)."""
+        import time
         busy = bool(self._active)
         self.progress.setVisible(busy)
         self.btn_cancel.setVisible(busy)
+        if hasattr(self, "busy_band"):
+            self.busy_band.setVisible(busy)
+            if busy and self._busy_since is None:
+                self._busy_since = time.monotonic()
+                self._elapsed_timer.start()
+            elif not busy:
+                self._busy_since = None
+                self._elapsed_timer.stop()
+            self._show_elapsed()
         if not busy:
             self.lbl_progress.setText("")
             return
@@ -1077,8 +1173,17 @@ class MainWindow(QtWidgets.QMainWindow):
         each tab's tooltip)."""
         if not hasattr(self, "_legend"):
             return
-        need = self.tabs.tabBar().sizeHint().width() + self._legend.sizeHint().width()
-        self._legend.setVisible(need <= self.tabs.width())
+        bar = self.tabs.tabBar()
+        hint = self._legend.sizeHint()
+        last = bar.tabRect(bar.count() - 1).right() if bar.count() else 0
+        fits = last + 16 + hint.width() <= self.tabs.width()
+        if fits:
+            g = bar.geometry()
+            self._legend.setGeometry(self.tabs.width() - hint.width(),
+                                     g.top() + (g.height() - hint.height()) // 2,
+                                     hint.width(), hint.height())
+            self._legend.raise_()
+        self._legend.setVisible(fits)
 
     def set_status(self, text: str, warn: bool = False,
                    notice: "Optional[bool]" = None) -> None:
@@ -1090,7 +1195,10 @@ class MainWindow(QtWidgets.QMainWindow):
         p = theme.current()
         bar = self.statusBar()
         self._status_seq = getattr(self, "_status_seq", 0) + 1
-        bar.showMessage(text)
+        # A short message in the bar, the whole of it in its tooltip (a
+        # long one was cut mid-sentence by the window's edge).
+        bar.showMessage(status_short(text))
+        bar.setToolTip(text if status_short(text) != text else "")
         if warn and text and notice is not False:
             # The message is the status bar's, shown there once the notice
             # goes (written in the background colour meanwhile).
@@ -1130,7 +1238,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _shortcut_pan(self, direction: int) -> None:
         """← / →: move the Signal & Detection view by 70 % of its width; on
-        Breathing, the previous / next doubt (none: the trace)."""
+        Breathing, the previous / next flagged breath (none: the trace)."""
         if self._typing():
             return
         if self.tabs.currentWidget() is self.breathing:
@@ -1140,6 +1248,12 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         t0, t1 = self.detection.plot.window()
         self.detection.go_to(t0 + direction * 0.7 * (t1 - t0))
+
+    def _shortcut_signal(self, fn: "Callable[[Any], None]") -> None:
+        """A Signal & Detection key ([ ] Delete Insert): on that tab only,
+        and not while a text box takes the keys."""
+        if self.tabs.currentWidget() is self.detection and not self._typing():
+            fn(self.detection)
 
     def _shortcut_breath(self) -> None:
         """A on Breathing: add the possible breath of the long interval shown
@@ -1200,10 +1314,10 @@ class MainWindow(QtWidgets.QMainWindow):
         theme.save_prefs()
 
     def show_shortcuts(self) -> None:
-        QtWidgets.QMessageBox.information(self, "Keyboard shortcuts", SHORTCUTS_TEXT)
+        QtWidgets.QMessageBox.information(self, "Keyboard shortcuts", shortcuts_html())
 
     def clear_session_cache(self) -> None:
-        """⋯ > Clear session cache (SessionController.delete_session)."""
+        """More > Clear session cache (SessionController.delete_session)."""
         from ecg.io.session import delete_session
         path = self.recording.signal.filepath
         if not path:

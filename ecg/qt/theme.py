@@ -12,6 +12,8 @@ of the exports), only their background follows the theme.
 """
 from __future__ import annotations
 
+import sys
+
 from pathlib import Path
 from dataclasses import dataclass, fields
 
@@ -45,6 +47,7 @@ class Palette:
     GRID: str          # the charts' grid lines (opaque, light)
     ACCENT_FILL: str   # a red background under white text (4.5:1 on both themes)
     ACCENT_FILL_HOVER: str
+    CONTROL: str       # a ticked box / chosen radio: neutral, red keeps its meanings
     STRIP_BG: str
     HAIRLINE: str
     ACCENT_TEXT: str
@@ -71,7 +74,7 @@ LIGHT = Palette(
     RED="#D70015", BLUE="#0A66D6", GREEN="#248A3D", ORANGE="#C26E00",
     plot_signal="#1D1D1F", plot_rpeak="#D70015", plot_filtered="#6A1B9A",
     plot_rr="#0A66D6", plot_entropy="#7B3FB8", GRID="#DEDEE3",
-    ACCENT_FILL="#D70015", ACCENT_FILL_HOVER="#B0000F",
+    ACCENT_FILL="#D70015", ACCENT_FILL_HOVER="#B0000F", CONTROL="#48484A",
     STRIP_BG="#FDECEE", HAIRLINE="#F2F2F7", ACCENT_TEXT="#B0000F", WARN_TEXT="#9A5000",
     SEGMENT_BG="#EFEFF4", WARN_BG="#FFF4E5",
 )
@@ -85,7 +88,7 @@ DARK = Palette(
     RED="#FF453A", BLUE="#409CFF", GREEN="#30D158", ORANGE="#FF9F0A",
     plot_signal="#F2F2F7", plot_rpeak="#FF453A", plot_filtered="#BF5AF2",
     plot_rr="#409CFF", plot_entropy="#BF5AF2", GRID="#3A3A3C",
-    ACCENT_FILL="#D0332A", ACCENT_FILL_HOVER="#B82A22",
+    ACCENT_FILL="#D0332A", ACCENT_FILL_HOVER="#B82A22", CONTROL="#7C7C82",
     STRIP_BG="#3D1F1E", HAIRLINE="#2C2C2E", ACCENT_TEXT="#FF6961", WARN_TEXT="#FFB340",
     SEGMENT_BG="#3A3A3C", WARN_BG="#3A2B12",
 )
@@ -117,8 +120,10 @@ PREFS_PATH = Path.home() / ".ecg_qt_prefs.json"
 LEGACY_THEME_PATH = Path.home() / ".ecg_theme.json"     # the Tk interface's
 FONT_SCALE_RANGE = (0.8, 1.6)
 # The text size at scale 1, as the Tk interface's 9 pt: small grey labels
-# under bold values make the hierarchy, not large text everywhere.
-BASE_PT = 9.0
+# under bold values make the hierarchy, not large text everywhere. macOS
+# counts 72 points per inch where Windows and Linux count 96: 9 pt would be
+# 9 px there, so it gets 12 pt -- the same 12 px everywhere.
+BASE_PT = 12.0 if sys.platform == "darwin" else 9.0
 _font_scale = 1.0
 
 
@@ -193,6 +198,8 @@ def style_sheet(p: Palette, scale: float = 1.0) -> str:
     QFrame#Warning QLabel {{ background: transparent; color: {p.WARN_TEXT}; }}
     QFrame#Strip {{ background: {p.SIDEBAR}; border: none; border-bottom: 1px solid {p.BORDER}; }}
     QFrame#Strip QLabel {{ background: transparent; }}
+    QFrame#Busy {{ background: {p.ACCENT_SOFT}; border: none; border-bottom: 1px solid {p.BORDER}; }}
+    QFrame#Busy QLabel {{ background: transparent; }}
     QFrame#Rule {{ border: none; background: {p.ACCENT}; min-height: 1px; max-height: 1px; }}
     QTabWidget#MainTabs::pane {{ border: none; border-top: 1px solid {p.BORDER}; }}
     QTabWidget#MainTabs > QTabBar::tab {{ background: transparent; color: {p.MUTED};
@@ -218,7 +225,7 @@ def style_sheet(p: Palette, scale: float = 1.0) -> str:
     QLabel[role="value"] {{ font-size: {pt * 1.85:.1f}pt; font-weight: 700; }}
     QLabel#Placeholder {{ color: {p.MUTED}; font-size: {pt * 1.08:.1f}pt; padding: 0 12px; }}
     QLabel#HelpBadge {{ color: {p.MUTED}; background: {p.CARD}; border: 1px solid {p.BORDER2};
-        border-radius: 9px; font-size: {pt * 0.85:.1f}pt; font-weight: 700; }}
+        border-radius: 11px; font-size: {pt * 0.85:.1f}pt; font-weight: 700; }}
     QLabel#HelpBadge:hover {{ color: {p.TEXT}; border-color: {p.MUTED}; }}
     QLabel[grade="good"] {{ color: {readable(p.GREEN, p)}; }}
     QLabel[grade="fair"] {{ color: {readable(p.ORANGE, p)}; }}
@@ -319,12 +326,12 @@ def style_sheet(p: Palette, scale: float = 1.0) -> str:
     QCheckBox, QRadioButton {{ background: transparent; spacing: 7px; }}
     QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid {p.BORDER2};
         border-radius: 4px; background: {p.CARD}; }}
-    QCheckBox::indicator:checked {{ background: {p.ACCENT}; border-color: {p.ACCENT};
+    QCheckBox::indicator:checked {{ background: {p.CONTROL}; border-color: {p.CONTROL};
         image: url("{check}"); }}
     QCheckBox::indicator:disabled {{ background: {p.HAIRLINE}; }}
     QRadioButton::indicator {{ width: 15px; height: 15px; border: 1px solid {p.BORDER2};
         border-radius: 8px; background: {p.CARD}; }}
-    QRadioButton::indicator:checked {{ border: 5px solid {p.ACCENT}; }}
+    QRadioButton::indicator:checked {{ border: 5px solid {p.CONTROL}; }}
 
     QSlider::groove:horizontal {{ height: 4px; background: {p.BORDER}; border-radius: 2px; }}
     QSlider::sub-page:horizontal {{ background: {p.ACCENT}; border-radius: 2px; }}

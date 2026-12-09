@@ -137,7 +137,7 @@ def run_core_analysis(
 
     _prog(10, "Core analysis (RR, HR, time-domain HRV, beat template)…")
     if signal is None:
-        raise RuntimeError("Signal not loaded — click Detect Peaks first.")
+        raise RuntimeError("Signal not loaded — click Detect peaks first.")
     results = analyse_core(signal, rp, fs,
                            progress_cb=lambda p, m: _prog(10 + int(p * 0.9), m),
                            rr_min_ms=rr_lo, rr_max_ms=rr_hi, breaks=breaks)

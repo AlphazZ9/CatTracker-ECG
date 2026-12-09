@@ -1,4 +1,4 @@
-"""The Qt window: the eight tabs in the Tk order, and Detect Peaks / the
+"""The Qt window: the eight tabs in the Tk order, and Detect peaks / the
 threshold giving exactly the app's peaks (the reference outputs)."""
 from pathlib import Path
 
@@ -145,7 +145,7 @@ def test_analysis_window(qtbot, window):
     assert (a.t_start, a.t_end) == (0.0, 0.0) and det.ed_win0.text() == ""
     det.ed_win0.setText("10")
     det.apply_analysis_window()
-    det.detect()                                     # Detect Peaks: the full signal again
+    det.detect()                                     # Detect peaks: the full signal again
     qtbot.waitUntil(lambda: a.t_start == 0.0, timeout=60000)
 
 
@@ -163,3 +163,20 @@ def test_heart_rate_says_median_in_view_and_recording_mean(qtbot, window):
     assert d.lbl_hr_range.text().startswith("median in view")
     assert d.lbl_hr_whole.text().startswith("Recording mean")
     assert d.lbl_to_check.text().startswith("Flagged beats")
+
+
+def test_peaks_are_edited_from_the_keyboard_at_the_view_centre(qtbot, window):
+    """Delete toggles the exclusion of the centred peak, Insert adds one,
+    Ctrl+Z undoes (WCAG 2.1.1); the score says what it is out of."""
+    _detect(qtbot, window)
+    d, det = window.detection, window.recording.detection
+    window.tabs.setCurrentWidget(d)
+    d.center_on(float(det.rpeaks_ok[10]) / window.recording.signal.fs)
+    n_excl = len(det.manual_excluded)
+    d.key_edit("left")
+    assert len(det.manual_excluded) == n_excl + 1
+    d.key_edit("left")                                   # restored
+    assert len(det.manual_excluded) == n_excl
+    d.undo()
+    assert len(det.manual_excluded) == n_excl + 1
+    assert d.lbl_quality_grade.text().startswith("/ 100 · ")

@@ -505,12 +505,12 @@ class PlotController:
 
         Also handles two extra states, both display-only (no detection state
         is touched):
-        • Raw-only (just opened, Preview Detection not yet run): signal_flt
+        • Raw-only (just opened, Preview detection not yet run): signal_flt
           is None, so only the raw trace is drawn, with no peaks/threshold.
         • Filter preview overlay (self.app.ui.filter_preview_on): an on-the-fly
           filtered version of the visible window, computed from the current
           filter widget values, overlaid on the raw trace so the user can
-          judge filter settings before committing to Preview Detection.
+          judge filter settings before committing to Preview detection.
         """
         if self.app.signal.time is None:
             return
@@ -547,7 +547,7 @@ class PlotController:
         # ── Filter preview overlay (before/after) ──────────────────────────
         # Computed for the visible window only — cheap, display-only, never
         # touches signal_flt or detection state. Works both pre- and
-        # post-Preview Detection so the user can audition new filter values.
+        # post-Preview detection so the user can audition new filter values.
         filt_preview = None
         if self.app.ui.filter_preview_on:
             filt_preview = self.app._compute_filter_preview_segment(t_start, t_end)
@@ -636,7 +636,7 @@ class PlotController:
         ghost_sig     = sig_flt   if show_raw else sig_raw
         ghost_color   = PLOT["filtered"] if show_raw else PLOT["raw"]
         if raw_only:
-            label_mode = "Raw (not yet analysed)"
+            label_mode = "Raw (not yet analyzed)"
         elif no_filter_mode:
             label_mode = "Unfiltered" if not show_raw else "Raw (no filter)"
         else:
@@ -698,7 +698,7 @@ class PlotController:
 
             # ── Filter preview overlay (before/after, current widget values) ───
             # Independent of raw/filtered toggle and of raw_only state — shows
-            # what Preview Detection WOULD produce with the current filter
+            # what Preview detection WOULD produce with the current filter
             # settings, computed live on just the visible window.
             if filt_preview is not None:
                 t_fp, raw_fp, filt_fp = filt_preview
@@ -742,7 +742,7 @@ class PlotController:
                            label=f"Added ({n_added_view})")
 
             # ── Artifact-review markers ─────────────────────────────────────
-            # A beat removed via Artifact Review otherwise vanishes with no
+            # A beat removed via Artifact review otherwise vanishes with no
             # trace. zorder=4.5 sits just above "rejected" (never-accepted
             # candidates, z4) and below current-state markers (accepted z5,
             # excluded z6, added z7) -- these are historical/audit markers, so
@@ -821,7 +821,7 @@ class PlotController:
             if raw_only:
                 ax.set_title(
                     f"Detail  {t_start:.1f}–{t_end:.1f} s  ·  {label_mode}"
-                    "  ·  click Detect Peaks to filter & find R-peaks",
+                    "  ·  click Detect peaks to filter & find R-peaks",
                     loc="left", color=title_color)
             else:
                 ax.set_title(
@@ -845,7 +845,7 @@ class PlotController:
         Identity-checked against rpeaks_ok, not recomputed on every redraw:
         rpeaks_ok is always reassigned (never mutated in place) at its one
         recompute point (detection_controller.py's run_detection(), which
-        every Edit Peaks/Undo/Redo/Free Placement/threshold change funnels
+        every Edit peaks/Undo/Redo/Free placement/threshold change funnels
         through), so an `is` check here is a correct, self-invalidating
         cache-validity test.
 
@@ -938,7 +938,7 @@ class PlotController:
 
         RR/HR are computed straight from rpeaks_ok/fs -- no Core Analysis
         dependency, mirrors draw_detail()'s own data source, so they're live
-        the moment Detect Peaks/Preview has run. Quality comes from
+        the moment Detect peaks/Preview has run. Quality comes from
         _ensure_beat_corr_cache() -- same live timing, but cached (see that
         method's docstring) since it's real per-beat linear algebra, not
         free arithmetic like RR/HR.
@@ -2552,7 +2552,7 @@ class PlotController:
         n_excl = t.value("rr.n_excluded", None)
         labels["excluded"].configure(
             text=(f"{MISSING} excluded" if n_excl is None
-                  else f"{n_excl} excluded (hollow red markers)"),
+                  else f"{n_excl} excluded (grey crosses)"),
             text_color=ORANGE if n_excl else PLOT["muted"])
         labels["nonlinear_basis"].configure(text=nonlinear_basis_text(t))
         labels["asymmetry"].configure(

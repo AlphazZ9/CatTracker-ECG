@@ -66,7 +66,7 @@ def main(argv: "Optional[list[str]]" = None) -> int:
 
 def _self_test(app, win, out: str, recording: "Optional[str]" = None) -> int:
     """Draw every tab and a figure, then quit; the result goes to *out*.
-    With *recording*: also Detect Peaks, Analyze and Measure intervals on it
+    With *recording*: also Detect peaks, Analyze and Measure intervals on it
     (the intervals run in the worker processes of a frozen build)."""
     from pathlib import Path
     from PySide6 import QtCore
@@ -117,7 +117,7 @@ def _self_test_recording(app, win, path: str) -> str:
 
     win.open_path(path, check_session=False)
     win.detection.detect()
-    wait(lambda: win.recording.detection.rpeaks_ok is not None, "Detect Peaks")
+    wait(lambda: win.recording.detection.rpeaks_ok is not None, "Detect peaks")
     win.analyze()
     wait(lambda: win.statusBar().currentMessage() == "Analysis done", "Analyze")
     win.morphology.measure()

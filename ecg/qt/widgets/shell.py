@@ -105,6 +105,8 @@ def dot_pixmap(color: "Optional[str]", ring: str, size: int = 8,
             c = size / 2
             painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(c, 0), QtCore.QPointF(size, c),
                                                  QtCore.QPointF(c, size), QtCore.QPointF(0, c)]))
+        elif shape == "dash":                  # no state of its own (Group)
+            painter.drawRoundedRect(QtCore.QRectF(1, size / 2 - 1, size - 2, 2), 1, 1)
         elif shape == "half":                  # computing: a half-filled circle
             rect = QtCore.QRectF(1, 1, size - 2, size - 2)
             painter.drawPie(rect, 90 * 16, 180 * 16)
@@ -125,7 +127,8 @@ def dot_pixmap(color: "Optional[str]", ring: str, size: int = 8,
 # ring. A filled circle, a diamond, a half circle and a ring differ by their
 # shape as well as their colour.
 STATE_MARKS = {"up to date": ("GREEN", "circle"), "out of date": ("ORANGE", "diamond"),
-               "computing": ("BLUE", "half"), "not computed": (None, "circle")}
+               "computing": ("BLUE", "half"), "not computed": (None, "circle"),
+               "no state": ("MUTED", "dash")}
 
 
 def state_pixmap(state: str, p, size: int = 8) -> QtGui.QPixmap:
@@ -494,9 +497,13 @@ def help_badge(text: str) -> QtWidgets.QLabel:
     badge = QtWidgets.QLabel("?")
     badge.setObjectName("HelpBadge")
     badge.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-    badge.setFixedSize(18, 18)
+    badge.setFixedSize(22, 22)               # a target of 24 px with its margin
+    badge.setContentsMargins(0, 0, 0, 0)
     badge.setToolTip(text)
     badge.setCursor(QtCore.Qt.CursorShape.WhatsThisCursor)
+    # A click shows the text too (a tooltip alone waits for the hover).
+    badge.mousePressEvent = lambda e: QtWidgets.QToolTip.showText(
+        badge.mapToGlobal(QtCore.QPoint(0, badge.height())), badge.toolTip(), badge)
     return badge
 
 

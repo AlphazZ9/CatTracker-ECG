@@ -189,7 +189,7 @@ def test_no_controller_call_falls_into_the_void(window, qtbot, caplog):
 
 def test_the_signal_is_on_screen_as_soon_as_the_file_is_opened(window, qtbot):
     """Opening a file shows its raw signal (Tk's load_raw_only) before any
-    Detect Peaks; Detect then shows the filtered one."""
+    Detect peaks; Detect then shows the filtered one."""
     window.open_path(str(FIXTURE), check_session=False)
     qtbot.waitUntil(lambda: window.recording.signal.raw is not None, timeout=30000)
     det = window.detection
@@ -218,7 +218,7 @@ def test_the_trace_draws_what_is_in_view_only(window, qtbot):
 
 def test_no_menu_bar_and_a_thin_context_strip(window):
     """More room for the charts: the commands are in the header (Open, ▾,
-    Save, Export, ⋯) and Ctrl+K; the analysis window is edited on the Signal
+    Save, Export, More) and Ctrl+K; the analysis window is edited on the Signal
     page, the context line under the header only reads it out."""
     from ecg.qt.widgets.context_strip import HEIGHT_PX
     assert not window.menuBar().isVisible()

@@ -8,7 +8,7 @@ list, installation, and project architecture, see the main
 The screenshots in this guide were captured in the Qt interface on the
 synthetic recording `tests/fixtures/synthetic_mouse_ecg.mat` (150 s, 2000 Hz,
 ~520 bpm, 1301 beats), with two synthetic "Stimulus" annotations at 50 s and
-100 s added to show the event-locked views (Detect Peaks with Auto
+100 s added to show the event-locked views (Detect peaks with Auto
 (NeuroKit2), then Analyze, Measure intervals and Classify events).
 `python tools/capture_screenshots.py` retakes them all. Your own recordings
 will look different; the workflow is identical.
@@ -52,7 +52,7 @@ answers a question:
 | **Compare segments** | Is window B different from window A? | Two windows: metric table, RR / HR / breathing tachograms or Poincaré, export, group table |
 | **Morphology & Intervals** | What does a beat look like and how long are its intervals? | Steps: mean beat, landmarks, intervals |
 | **Events** | What happened that should not have? | Event ribbon, event list, ECG zoom |
-| **Breathing** | How did the animal breathe? | Breaths found between the beats, rate, doubts pointed out, breaths and noise annotated by you |
+| **Breathing** | How did the animal breathe? | Breaths found between the beats, rate, flagged breaths pointed out, breaths and noise annotated by you |
 | **Group** | Do the animals of the experiment differ, by group or sex? | Group table, animals, figure, statistics, Prism |
 | **Report & exports** | What goes out? | Module states, Include, formats, provenance |
 
@@ -74,10 +74,10 @@ the page:
 - the recording as a chip (file, channel, rate, subject, project): click it
   for the Recording sheet (Subject ID, sex, project, notes, the file's
   channels);
-- whether the session is saved, **Open** and **▾** (recent recordings),
-  **Detect Peaks**, **Analyze all** (red), **Save Session**, **Export…**,
-  **Undo** / **Redo**;
-- **⋯**: Recording…, Settings… (channel, rate, crop, filters, RR bounds,
+- whether the session is saved, **Open** and **Recent** (recent recordings),
+  **Detect peaks**, **Analyze all** (red), **Save session**, **Export**,
+  **Undo** / **Redo**, **Settings**;
+- **More** (header): Recording…, Settings… (channel, rate, crop, filters, RR bounds,
   artifact correction, reset to mouse defaults), ML detector…, search
   (Ctrl+K, ⌘K on a Mac: every page and command by name), light / dark mode
   and text size (kept for the next runs), recent recordings (with Cohort
@@ -85,15 +85,17 @@ the page:
   About.
 
 Under the header, one thin line says what the results on screen rest on, as
-in the former interface: **Analysed** (or not), the analysis window, the
+in the former interface: **Analyzed** (or not), the analysis window, the
 peaks, the RR bounds, the RR intervals excluded, the artifact correction and
 the QTc formula, and on the right when they were computed. It only reads
 them out: the analysis window is set on the Signal page.
 
 Then the page tabs, each with its state (up to date, out of date, not
-computed). There is no menu bar: everything is in the header. Running
-computations show in the status bar at the bottom, with **Cancel**; a
-warning also rises as a short notice over the page.
+computed). There is no menu bar: everything is in the header. A running
+computation shows in a band under the context line: what runs, how far, for
+how long, with **Cancel**. A warning also rises as a short notice over the
+page; a long status message is shortened in the status bar, whole in its
+tooltip.
 
 ---
 
@@ -102,8 +104,8 @@ warning also rises as a short notice over the page.
 Click **Open** and pick a MATLAB `.mat` file — legacy v5/v6 or v7.3/HDF5
 (Spike2 exports), both are handled automatically, including channel and
 sampling-rate detection. The signal appears at once, as read from the file
-(**Raw** is selected above the trace); **Detect Peaks** then filters it and
-finds the beats. **Settings…** (header **⋯**) holds the channel and the
+(**Raw** is selected above the trace); **Detect peaks** then filters it and
+finds the beats. **Settings…** (header **More**) holds the channel and the
 sampling rate (editable if auto-detection guesses wrong), and the
 **Filtering** box of the detection bar (Signal page) controls whether detection
 runs on the raw signal or a bandpass/notch/cleaned version — see
@@ -178,7 +180,8 @@ narrow the view. **RR · HR · Quality** (ECG card) shows or hides the RR,
 heart-rate and beat-quality lanes under the trace (beat quality: correlation
 with the recording's beat template, 0.90 dashed).
 
-The **Signal quality** panel at the right gives the score out of 100 in the
+The **Signal quality** panel at the right gives the score out of 100 ("100
+/ 100 · good") in the
 colour of its grade (green from 85, orange from 60, red below), the template
 correlation and the beats and time below 0.90, then each beat's correlation
 over time and its histogram. Both charts start a little under the bulk of the
@@ -187,8 +190,8 @@ below show at the edge (a red triangle over time, one red bar at the left of
 the histogram). Beats are green from 0.95, amber between 0.90 and 0.95, red
 below; the dashed line is 0.90. Under it, **Review artifacts…** and **Check
 agreement** (the agreement of the other detectors shows at the foot of the
-page). **Flagged beats** (‹ / ›) centres the flagged beats on the tachogram
-after Analyze.
+page). **Flagged beats** (‹ / ›, or the **[** / **]** keys) centres the
+flagged beats on the tachogram after Analyze.
 
 In a narrow window, the bars give way rather than cut their buttons:
 **Annotations** and **Noisy regions** are then in **More**, and the header
@@ -203,6 +206,11 @@ pointer where a right click would put the peak, with its time: cyan, it adds
 one; orange, it replaces or removes one. **Undo** / **Redo** (Ctrl+Z / Ctrl+Y,
 on the Signal and Events pages); **More › Clear edits** re-includes every
 peak.
+
+Without the mouse: **[** / **]** centre the previous / next flagged beat,
+**Delete** excludes or restores the peak at the centre of the view, **Insert**
+(or **+**) adds a peak there; Ctrl+Z undoes them as any edit. **F1** lists
+every shortcut.
 
 **Noisy stretches.** Where the trace is too noisy to trust (movement,
 electrode contact), choose **Mark noise** and drag over the stretch: it is
@@ -238,7 +246,7 @@ peaks.
 The ML Detector learns what an R-peak looks like from your own recordings:
 the **training examples** are recordings whose peaks you detected with
 another method and corrected. Everything about it is in the **ML
-detector…** dialog (**⋯** menu of the header), whatever the Method — the examples are
+detector…** dialog (**More** menu of the header), whatever the Method — the examples are
 prepared with the other methods, before any model exists. The dialog
 repeats the steps below, gives the status ("No model yet · 2 examples",
 "Model ready · 7 examples", "Retrain suggested") and, once a model exists,
@@ -267,11 +275,11 @@ finds no peaks and the status line says what to do (choose another Method,
 detect and correct the peaks, add the recording, train with 5 or more
 examples), instead of failing silently.
 
-While another operation runs (adding or updating an example, Save Session),
+While another operation runs (adding or updating an example, Save session),
 the example buttons wait and the training dialog's Remove and Train say so:
 that operation could otherwise write back an example you just removed.
 
-**Save Session** does not add or remove training examples. For a recording
+**Save session** does not add or remove training examples. For a recording
 that already is one, it refreshes the example when its peaks were edited
 since it was added, so the example keeps matching the saved peaks. Retrain
 the model after adding, updating or removing examples (the status suggests
@@ -339,7 +347,7 @@ below.
 The page has four sections, as in the former interface: **Tachogram and
 Poincaré**, **Metrics and power spectrum**, **Non-linear details**, **RR
 distribution (valid intervals)**. The line under the title gives the beats
-analysed and the mean heart rate; the key values follow, heart rate first.
+analyzed and the mean heart rate; the key values follow, heart rate first.
 
 **Tachogram and Poincaré** fills the window under the key values. On the left,
 the RR intervals (above, in blue) and the instantaneous heart rate (below, in
@@ -661,7 +669,7 @@ segments). Both write the same table:
 |-------|------|------------|
 | Animals | subject, sex, group, use, file | the Recording sheet (sex from the file name), the Group tab |
 | Group | the segments, one row per recording | Compare segments (the last comparison) |
-| Whole | every metric of the analysed window | Analyze |
+| Whole | every metric of the analyzed window | Analyze |
 | TimeCourse | the valid RR summed in 5 s bins, laid out from the recording start and, over −2 h to +4 h around it, from each named annotation | Analyze |
 | Annotations | label and start of each annotation | the annotations (the stimulation) |
 | Events | pre / post / Δ of each event-locked metric | Time course › Autonomic › Event-locked, saved to the registry |
@@ -739,7 +747,7 @@ The **Results** table gives mean ± SEM (n) per group, the p and the Holm p
 (green: below 0.05). With several metrics it is cut into metric families, each
 under its header (Heart rate, HRV time domain, frequency domain, non-linear,
 RR asymmetry, Autonomic, ECG intervals, Abnormal events, Quality, Data
-analysed), the metrics in their order inside. The **Data analysed** rows (beats,
+analyzed), the metrics in their order inside. The **Data analyzed** rows (beats,
 duration, blocks used) say how much data each value rests on: they are shown
 per group but not tested (no p) and are not counted in the Holm correction,
 here and in the Statistics workbook. The table grows to show every row; with all pairs, each pair keeps its own
@@ -1259,11 +1267,11 @@ landmarks, after a first Measure intervals run), **Load…** a template file,
 then **Apply to this recording** — this writes nothing to disk and the
 template is saved with the recording's session. **Save as default
 template** is the only action that changes the default for recordings opened
-later (recordings already analysed keep their own template); **Save to
+later (recordings already analyzed keep their own template); **Save to
 file…** writes a named template you can load on other recordings. Delineation
 itself never changes or saves a template, so a recording gives the same
-intervals whatever was analysed before it. Another channel of the same file
-counts as another recording (often another animal): Detect Peaks on a
+intervals whatever was analyzed before it. Another channel of the same file
+counts as another recording (often another animal): Detect peaks on a
 different channel drops the template made on the previous channel (the status
 line says so) and the new channel starts from the saved default. The
 template's provenance (built-in
@@ -1342,7 +1350,7 @@ returns on — so a run must be shorter than the rhythm on both sides of
 it. The group must end (rhythm back above that bound) within **30
 beats**: a longer stretch of short intervals is a rate change, left to
 the tachycardia rule, and a group still under way at the end of the
-analysed window is not counted. Earlier versions compared each interval
+analyzed window is not counted. Earlier versions compared each interval
 with the median of its 10 neighbours, which a run of 6 or more beats
 pulled down itself: such runs were never reported (they appeared as
 irregular runs or tachycardia). They are now counted. A stretch of
@@ -1358,7 +1366,7 @@ Consecutive premature beats are grouped and each group is one event:
 **isolated premature beat** (1, INFO), **premature couplet** (2,
 WARNING) and **premature run ≥3** (ALERT). The header of the event list
 and the action-bar status give the counts and **per-hour rates** — per
-hour of the analysed span (first to last analysed beat), so a rate from a
+hour of the analyzed span (first to last analyzed beat), so a rate from a
 short window is an extrapolation; the span is shown next to it. The same
 counts, rates, span and definition go to "Copy for Excel", the Excel
 export (`Premature_Beats` and `Abnormal_Events` sheets, Cover rows), the
@@ -1388,7 +1396,7 @@ re-detected, the artifact correction changes, or the analysis window
 moves afterwards, the Excel / PDF / Prism exports leave the abnormal-event
 results out and say so (Cover row, PDF panel, status bar), and the
 abnormal-event strips PDF asks you to re-run the classification. The
-`Premature_Beats` sheet gives the analysed window's start and end with
+`Premature_Beats` sheet gives the analyzed window's start and end with
 the span. The long interval left spanning a
 removed beat is not reported as a pause, and an irregular-RR run that
 overlaps a premature beat is not reported on top of it (both used to
@@ -1451,7 +1459,7 @@ What a line left out takes with it:
 
 The Excel **Metrics** sheet lists one row per value: value, unit, basis n, state.
 
-**▸ Text report** opens the plain-text version for a lab notebook or a quick
+**Text report** (open by default, fold it with **▾**) is the plain-text version for a lab notebook or a quick
 message to a colleague, without needing the full PDF/Excel export. It opens with
 a **PROVENANCE** block — the rows needed to
 reproduce the numbers, identical to those of the Excel Cover sheet, the
@@ -1462,8 +1470,8 @@ Prism project notes and the PDF footer:
   peaks, events — is relative to the crop start. (Absent for sessions
   saved before it was recorded.)
 - **Analysis window** (or "full recording") and **Analysed duration**:
-  window end − start, plus the first → last analysed R-peak span. The
-  duration tile shows this analysed duration. (Earlier
+  window end − start, plus the first → last analyzed R-peak span. The
+  duration tile shows this analyzed duration. (Earlier
   versions showed the absolute time of the last beat, which also counted
   the time before a windowed analysis start.) A window end entered past
   the end of the signal is clamped to the signal end, and the row says
@@ -1553,7 +1561,7 @@ channel, sampling rate (used when the file has none), crop, filter cutoffs
 and NeuroKit2 cleaning, RR bounds, signal inversion, automatic artifact
 correction on Analyze, epochs after Analyze and the SG + Derivative options
 (window, resampling rate); **Reset to mouse ECG defaults** puts the numbers
-back. The settings apply at the next Detect Peaks / Analyze; the subject's details are in
+back. The settings apply at the next Detect peaks / Analyze; the subject's details are in
 the Recording sheet (file chip). Metrics use mouse-calibrated
 algorithms, but protocol-specific reference ranges are not currently
 selectable in the application. Interpret results using validated reference
@@ -1563,7 +1571,7 @@ data for your strain and experimental conditions.
 
 ## Exporting & saving your work
 
-- **Save Session** (header, or `Ctrl+S`) writes a `.ecgsession` file with
+- **Save session** (header, or `Ctrl+S`) writes a `.ecgsession` file with
   every result computed so far, so reopening it later restores the exact
   state — no need to re-run detection or analysis.
 - The **Report** tab holds the exports with their Include ticks and the
@@ -1578,7 +1586,7 @@ data for your strain and experimental conditions.
   each recording's per-event autonomic results in the local registry, for
   the cohort calibration of ks / kp.
 - If you're building a training set for the ML R-peak detector, **Add
-  open recording to training examples** (**⋯ › ML detector…**)
+  open recording to training examples** (**More › ML detector…**)
   caches this recording's corrected peaks without needing a full
   session save (see [ML R-peak detector](#ml-r-peak-detector)).
 - A saved session also restores the Recording sheet (Subject ID, sex,
@@ -1603,7 +1611,7 @@ trace. It is kept apart from the other analyses: only Compare segments and
 the group table use the breaths (below), and the session keeps the settings,
 your decisions and your edits (the breaths are found again from them).
 Opening the tab
-after **Detect Peaks** finds them, with the settings auto-tuned for the
+after **Detect peaks** finds them, with the settings auto-tuned for the
 recording; the mark on the tab head is a green dot when they were found on the
 current peaks, an orange diamond on earlier ones (its tooltip says so: **Find breaths**
 again).
@@ -1612,7 +1620,7 @@ The tab shows, on one line, the settings (band, blanking, k, **Subtract
 beat**), **Auto-tune**,
 **Find breaths**, **Export CSV…** and **?** (how the breaths are found, the
 settings chosen, the rules below); then the summary tiles (breaths, median
-rate, interval CV and RMSSD, burst duration, **HR swing / breath**, doubts)
+rate, interval CV and RMSSD, burst duration, **HR swing / breath**, flagged breaths)
 and one view at a time:
 - **Trace**: the ECG with each breath's burst shaded, over the activity
   envelope (grey: the EMG activity, the beats taken out; blue: smoothed) with
@@ -1683,21 +1691,21 @@ The annotations (shaded, with their label) are drawn on the Trace and the
 Rate; the Spike2 marker channels and the noisy regions are not, so the
 breaths stay readable.
 
-**Doubts: shown, not decided.** The breathing is irregular at places, and two
+**Flagged breaths: shown, not decided.** The breathing is irregular at places, and two
 rules point out what may need a look: a **long interval** (at least 2× the
 median of the ~9 intervals around it: a missed burst, a gap; compared with its
 neighbours, so a breathing that slows down is not flagged all along) and a
 **large burst** (at least 2.5× the median amplitude: a deep breath, or noise
-from a movement or the cable). They are doubts, nothing more: every breath
-stays in the analysis. The **Doubts** bar under the views shows them one at a
-time (◀ ▶ or the arrow keys, or click the *Doubts* tile), in the middle of the
+from a movement or the cable). They are flags, nothing more: every breath
+stays in the analysis. The **Flagged breaths** bar under the views shows them one at a
+time (◀ ▶ or the arrow keys, or click the *Flagged breaths* tile), in the middle of the
 trace; what you see there you settle by annotating — a breath added or
-removed, a noise stretch over it (a doubt in noise is greyed, *in noise*, and
+removed, a noise stretch over it (a flagged breath in noise is greyed, *in noise*, and
 no longer counted). When a long interval has a weak bump of activity in its
 middle (at least a tenth of the usual breath's prominence), it is circled in
 orange as a **possible breath ?** and **Add the possible breath** (or **A**)
 adds it as a Breath annotation: the interval, split in two, is no longer a
-doubt. **Save Session** keeps the settings the breaths were found with and
+flagged breath. **Save session** keeps the settings the breaths were found with and
 your annotations; on restore, the breaths are found again with those settings
 when the tab opens and the annotations apply as before. Sessions saved by
 earlier versions, with events kept or excluded, still open: each excluded
@@ -1736,7 +1744,7 @@ Change any and press **Find breaths** to use them as typed; **Auto-tune**
 chooses them again. Lower k finds weaker bursts. The CSV gives, per breath, its
 onset, peak and end (recording time), duration, interval, rate, whether
 it was added by you, the long interval before it and its burst when flagged
-(*doubt*, or *in noise*), and whether the breath and the interval
+(*flagged breath*, or *in noise*), and whether the breath and the interval
 before it are in the analysis.
 
 **Subtract beat** is ticked for breaths found from now on; a session saved
@@ -1777,7 +1785,7 @@ recording* analysis compares them between the groups.
   as loaded, turn **Filtering** off (the default) rather than on — raw/
   no-filter mode always leaves polarity untouched.
 - **A window/dialog seems to freeze on close** — give background
-  operations (Detect Peaks, Analyze, Classify) a moment to finish; the
+  operations (Detect peaks, Analyze, Classify) a moment to finish; the
   header's progress bar and ETA readout show whether something is still
   running.
 - **A metric needs a protocol-specific reference range** — the application

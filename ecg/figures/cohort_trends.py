@@ -2,7 +2,7 @@
 """
 ecg.figures.cohort_trends
 -------------------------
-Cohort Trends: heart rate, SDNN and RMSSD of every recording saved in the
+Cohort trends: heart rate, SDNN and RMSSD of every recording saved in the
 registry, ordered by save time and coloured by project ("Ungrouped" in
 grey). Moved unchanged from the Tk CohortTrendsDialog._draw, so both
 interfaces draw the same figure.

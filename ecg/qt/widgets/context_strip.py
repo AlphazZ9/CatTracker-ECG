@@ -3,7 +3,7 @@
 ecg.qt.widgets.context_strip
 ----------------------------
 The context line under the header, as the Tk interface's strip: what the
-results on screen rest on (analysed or not, the analysis window, peaks, RR
+results on screen rest on (analyzed or not, the analysis window, peaks, RR
 bounds, RR excluded, artifact correction, QTc) and when they were computed.
 The fields come from ecg.app.context_fields.
 

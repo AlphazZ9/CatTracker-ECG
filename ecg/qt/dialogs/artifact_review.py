@@ -46,7 +46,7 @@ class ArtifactReviewDialog(QtWidgets.QDialog):
     def __init__(self, parent: QtWidgets.QWidget, signal: np.ndarray, rpeaks: np.ndarray,
                  fs: float, candidates: "list[dict]") -> None:
         super().__init__(parent)
-        self.setWindowTitle("Artifact Review")
+        self.setWindowTitle("Artifact review")
         self.resize(1000, 680)
         self.sig, self.rp, self.fs = signal, np.asarray(rpeaks, dtype=int), fs
         self.candidates = [dict(c) for c in candidates]
@@ -173,7 +173,7 @@ def review_artifacts(window: "MainWindow") -> None:
     rec = window.recording
     s, d, a = rec.signal, rec.detection, rec.analysis
     if s.filtered is None or d.rpeaks_ok is None or len(d.rpeaks_ok) < 4:
-        QtWidgets.QMessageBox.warning(window, "Not ready", "Click Detect Peaks first to load peaks.")
+        QtWidgets.QMessageBox.warning(window, "Not ready", "Click Detect peaks first to load peaks.")
         return
     host = window.figures
     rp, fs, sig = d.rpeaks_ok.copy(), s.fs, s.filtered

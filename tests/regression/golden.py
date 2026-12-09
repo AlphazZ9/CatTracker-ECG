@@ -14,7 +14,7 @@ Why
 How
     ``run_pipeline`` drives the app's own code without a window: the
     SignalController / DetectionController / AnalysisController methods the
-    buttons call (Detect Peaks, Analyze, Epochs, Sliding...) run on a stub app
+    buttons call (Detect peaks, Analyze, Epochs, Sliding...) run on a stub app
     that holds the state dataclasses of ecg.app.state and no widget. Where a
     button only assembles parameters and calls one ecg.core function, that
     function is called here with the same parameters (the defaults of
@@ -208,7 +208,7 @@ def _new_app(path: "str | Path") -> _StubApp:
 
 
 def _params(**overrides: Any) -> dict:
-    """The parameter dict Detect Peaks hands its worker (snapshot_params)
+    """The parameter dict Detect peaks hands its worker (snapshot_params)
     with the FilterParams defaults, plus *overrides* (FilterParams fields)."""
     from ecg.core.models import FilterParams
     fp = FilterParams()
@@ -388,7 +388,7 @@ def _peak_edits(app: _StubApp) -> dict:
 
 
 def _bundle_outputs(bundle: dict, raw_norm: bool = False) -> dict:
-    """What Detect Peaks produces. The normalised raw signal does not depend
+    """What Detect peaks produces. The normalised raw signal does not depend
     on the detection settings: it is kept for one scenario only."""
     keep = ("fs", "dur_s", "detected_ch", "detected_fs", "fs_from_file", "thresh",
             *(("signal_raw_norm",) if raw_norm else ()), "signal_flt", "no_filter_mode", "all_cands", "all_proms",

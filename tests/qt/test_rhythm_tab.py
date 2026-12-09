@@ -113,7 +113,7 @@ def test_recompute_entropy_cap_and_spike_markers(qtbot, analysed):
     r = w.recording.analysis.results
     before = r["hrv_freq"].copy()
     tab = w.rhythm
-    # Recompute Frequency alone: the same numbers, non-linear untouched
+    # Recompute frequency alone: the same numbers, non-linear untouched
     nl = r["hrv_nonlin"]
     tab.btn_freq.click()
     qtbot.waitUntil(lambda: w.statusBar().currentMessage() == "Frequency HRV recomputed",
@@ -383,7 +383,7 @@ def test_charts_carry_titles_with_their_figures_and_a_light_grid(analysed):
     assert c.r_trend.opts["pen"].color().name().lower() == p.plot_rr.lower()
     assert c.t_trend.opts["pen"].color().name().lower() == p.ACCENT.lower()
     strip = analysed.strip
-    assert strip.labels["head"].text() == "Analysed"
+    assert strip.labels["head"].text() == "Analyzed"
     assert strip.labels["beats"].text().endswith("peaks")
     assert strip.lbl_times.text().startswith("Computed")
 

@@ -524,7 +524,9 @@ class RhythmCharts(QtCore.QObject):
                                          pen=pg.mkPen(_alpha(color, 150), width=1))
             region.setZValue(-20)
             if unit == "RR" and a.get("label"):
-                pg.InfLineLabel(region.lines[0], str(a["label"]), position=0.93,
+                # Under the top edge, where the ▲ of the beats beyond the
+                # scale are drawn (at 0.93 the two overlapped).
+                pg.InfLineLabel(region.lines[0], str(a["label"]), position=0.80,
                                 anchors=[(0, 0.5), (0, 0.5)], color=color)
             chart.addItem(region)
             regions.append(region)
@@ -906,7 +908,8 @@ class RhythmCharts(QtCore.QObject):
         self.p_points.setPen(pg.mkPen(None))
         self.p_points.setBrush(pg.mkBrush(_alpha(p.plot_rr, 90)))
         self.p_identity.setPen(pg.mkPen(p.BORDER2, width=1, style=QtCore.Qt.PenStyle.DashLine))
-        self.p_ellipse.setPen(pg.mkPen(p.ACCENT, width=1.6))
+        # Neutral: red is the heart rate's colour and the alarm's.
+        self.p_ellipse.setPen(pg.mkPen(p.TEXT, width=1.4))
         self.m_line.setPen(pg.mkPen(p.plot_entropy, width=1.4))
         self.m_line.setSymbolBrush(pg.mkBrush(p.plot_entropy))
         self.m_line.setSymbolPen(pg.mkPen(None))

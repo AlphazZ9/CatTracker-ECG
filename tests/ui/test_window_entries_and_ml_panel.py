@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """The analysis window entries stand where the strip states the window: they
-must say the applied window after it is reset (new file, Detect Peaks), and
+must say the applied window after it is reset (new file, Detect peaks), and
 the strip says when typed entries are not applied. The quality panel's ML
 DETECTOR section is there whatever the Method, collapsed to one row by default
 so the correlation plot keeps a readable height on a 768-px screen."""
@@ -37,7 +37,7 @@ class _Entry:
 
 
 def test_every_reset_of_the_window_also_resets_the_entries():
-    # Detect Peaks, a raw load and a new file set the window back to the full
+    # Detect peaks, a raw load and a new file set the window back to the full
     # signal: each must also empty the entries (the reported stale strip).
     src = (UI_DIR / "signal_controller.py").read_text(encoding="utf-8")
     for fn in ast.walk(ast.parse(src)):

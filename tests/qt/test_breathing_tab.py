@@ -1,5 +1,5 @@
 """The Breathing tab in Qt (the Tk tab's tests): found on opening (auto-tuned)
-once there are beats, its tiles and views, the doubts and the annotations
+once there are beats, its tiles and views, the flagged breaths and the annotations
 (breaths added or removed, noise stretches), the zooms, Around events, the
 CSV, the state on the tab bar, and what it gives Compare segments, the Group
 table, the Report and the session."""
@@ -109,7 +109,7 @@ def test_the_doubts_are_shown_and_a_noise_stretch_settles_them(make, qtbot, tmp_
     br.run()
     res = _found(qtbot, w)
     res.amplitude = np.asarray(res.amplitude, dtype=float).copy()
-    res.amplitude[5] = 10 * float(np.median(res.amplitude))     # a doubt
+    res.amplitude[5] = 10 * float(np.median(res.amplitude))     # a flagged breath
     br.refresh()
     cands = resp.candidates(res)
     n_flag = len(cands)
@@ -272,7 +272,7 @@ def test_the_possible_breath_by_keyboard(make, qtbot):
     x[a:b] = x0[a:b] + 0.12 * (x[a:b] - x0[a:b])       # one burst too weak to be found
     w = make(x, pk)
     br = w.breathing
-    br.chk_subtract.setChecked(False)                  # blanked: the weak burst stays a doubt
+    br.chk_subtract.setChecked(False)                  # blanked: the weak burst stays a flagged breath
     br.run()
     res = _found(qtbot, w)
     n0 = res.n
@@ -290,7 +290,7 @@ def test_the_possible_breath_by_keyboard(make, qtbot):
     br.refresh()
     br.goto_todo()
     i0 = br._cand_i
-    w._shortcut_pan(+1)                                # →: the next doubt
+    w._shortcut_pan(+1)                                # →: the next flagged breath
     assert br._cand_i == (i0 + 1) % len(resp.candidates(an.breathing))
 
 

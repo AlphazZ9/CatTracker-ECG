@@ -192,7 +192,7 @@ class SessionController:
                 f"A saved analysis was found for this file:\n\n"
                 f"  Saved:  {saved_at}\n"
                 f"  Beats:  {n_beats}\n\n"
-                f"Restore it?  (No = load raw signal — click Detect Peaks to re-run)",
+                f"Restore it?  (No = load raw signal — click Detect peaks to re-run)",
                 parent=self.app,
             )
             if _stale():
@@ -594,7 +594,7 @@ class SessionController:
     def restore_beat_quality_times(self, bundle: dict) -> str:
         """Rebuild beat_corr_t_s of restored results from an older version
         (rebuild_beat_corr_times) from the restored peaks inside the
-        analysed window and the filtered signal length. Returns a status
+        analyzed window and the filtered signal length. Returns a status
         note when the beats scored stay unknown, "" otherwise."""
         r = self.app.analysis.results
         if not r or r.get("beat_corr") is None or r.get("beat_corr_t_s") is not None:
@@ -944,7 +944,7 @@ class SessionController:
         if filepath is None:
             return False
         if getattr(self.app, "_async_busy", False):
-            # A running Add / Update / Save Session may be writing this very
+            # A running Add / Update / Save session may be writing this very
             # example: it would write it back (and set the flag) after the
             # removal. The buttons are disabled meanwhile; this is the guard.
             self.app._set_status(BUSY_MESSAGE, ORANGE)
@@ -984,7 +984,7 @@ class SessionController:
             messagebox.showwarning("No file", "Open a file first.")
             return
         if self.app.signal.filtered is None:
-            messagebox.showwarning("Not ready", "Click Detect Peaks first.")
+            messagebox.showwarning("Not ready", "Click Detect peaks first.")
             return
 
         state = self.collect_session_state()   # main-thread widget reads
@@ -1095,7 +1095,7 @@ class SessionController:
             )
 
         # ── ML training-data cache ─────────────────────────────────────
-        # Save Session never adds or removes a training example (that is
+        # Save session never adds or removes a training example (that is
         # the panel's one button). It only keeps an existing example in
         # sync: when the recording is one and its peaks were edited since
         # it was cached (or the cache predates storing the peaks), the
@@ -1122,7 +1122,7 @@ class SessionController:
         is done either way; another file opened meanwhile keeps its own
         dirty flag and session label."""
         if gen is not None and recording_changed(
-                self.app, gen, "Save Session",
+                self.app, gen, "Save session",
                 msg=f"Session saved — {Path(result['out_path']).name} "
                     "(the recording open before this one)"):
             self.app.refresh_ml_status()
@@ -1160,8 +1160,8 @@ class SessionController:
             log.debug("sync_verified_switch failed: %s", exc)
 
     def sync_edit_mode_widgets(self) -> None:
-        """Reflect detection.edit_mode / edit_free_placement on the Edit Peaks
-        and Free Placement buttons and the click hint (same looks as
+        """Reflect detection.edit_mode / edit_free_placement on the Edit peaks
+        and Free placement buttons and the click hint (same looks as
         DetectionController.toggle_edit_mode / toggle_free_placement).
 
         Called after a UI rebuild: the buttons are recreated OFF and the
@@ -1173,9 +1173,9 @@ class SessionController:
         try:
             if btn is not None:
                 if det.edit_mode:
-                    btn.configure(text="Edit Mode ON", **toggle_style(True, warn=True))
+                    btn.configure(text="Edit mode on", **toggle_style(True, warn=True))
                 else:
-                    btn.configure(text="Edit Peaks", **toggle_style(False))
+                    btn.configure(text="Edit peaks", **toggle_style(False))
             if hint is not None:
                 if det.edit_mode:
                     hint.pack(side="left", padx=(4, 0))
@@ -1188,10 +1188,10 @@ class SessionController:
             return
         try:
             if det.edit_free_placement:
-                btn_fp.configure(text="Free Placement ON",
+                btn_fp.configure(text="Free placement ON",
                                  **toggle_style(True, warn=True))
             else:
-                btn_fp.configure(text="Free Placement", **toggle_style(False))
+                btn_fp.configure(text="Free placement", **toggle_style(False))
         except Exception as exc:
             log.debug("sync free-placement button failed: %s", exc, exc_info=True)
 
@@ -1393,7 +1393,7 @@ class SessionController:
         # The rebuilt widgets start in their OFF look while the state they
         # mirror survives the rebuild: redraw them from that state. Comparing
         # the snapshot with the live flag (above) can't do it -- both are the
-        # same value, so the toggle never ran and the button read "Edit Peaks"
+        # same value, so the toggle never ran and the button read "Edit peaks"
         # while clicks still edited peaks.
         self.sync_edit_mode_widgets()
         self.sync_verified_switch()

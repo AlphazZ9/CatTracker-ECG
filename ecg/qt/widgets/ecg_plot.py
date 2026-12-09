@@ -264,7 +264,7 @@ class EcgPlot(QtWidgets.QWidget):
         self._hover_t = float("nan")
         self._hover_timer = QtCore.QTimer(self, singleShot=True, interval=HOVER_DELAY_MS)
         self._hover_timer.timeout.connect(lambda: self.hovered.emit(self._hover_t))
-        # Span mode (Mark Noise): a left drag draws a span instead of panning.
+        # Span mode (Mark noise): a left drag draws a span instead of panning.
         self.span_mode = False
         self._span: "Optional[pg.LinearRegionItem]" = None
         # The zoom tools: "" (a drag moves the time window), "pan", "zoom";

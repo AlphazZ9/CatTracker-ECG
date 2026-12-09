@@ -220,6 +220,7 @@ class RhythmTab(QtWidgets.QScrollArea):
         psd_col = QtWidgets.QVBoxLayout()
         frow = QtWidgets.QHBoxLayout()
         self.btn_freq = QtWidgets.QPushButton("Recompute frequency")
+        self.btn_freq.setProperty("action", True)      # as every compute button
         self.btn_freq.setToolTip("Frequency HRV again on the current peaks, analysis window and "
                                  "RR bounds")
         self.btn_freq.clicked.connect(window.recompute_freq)
@@ -241,11 +242,13 @@ class RhythmTab(QtWidgets.QScrollArea):
         nrow = QtWidgets.QHBoxLayout(nl)
         nrow.setContentsMargins(0, 0, 0, 0)
         self.btn_nonlin = QtWidgets.QPushButton("Recompute non-linear")
+        self.btn_nonlin.setProperty("action", True)      # as every compute button
         self.btn_nonlin.setToolTip("Non-linear HRV again on the current peaks, window and RR "
                                    "bounds")
         self.btn_nonlin.clicked.connect(window.recompute_nonlinear)
         nrow.addWidget(self.btn_nonlin)
         self.btn_dfa = QtWidgets.QPushButton("Compute DFA")
+        self.btn_dfa.setProperty("action", True)      # as every compute button
         self.btn_dfa.setToolTip("DFA α1 / α2 and the multifractal DFA indices (NeuroKit's "
                                 "method) on every valid RR of the analysis window. Not "
                                 "computed by Analyze: its time grows with the square of the "

@@ -2,7 +2,7 @@
 visible keyboard focus (2.4.7), states told apart by their shape and not
 only their colour (1.4.1), one name for the flagged beats."""
 import pytest
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtWidgets
 from PySide6.QtTest import QTest
 
 from ecg.qt import theme
@@ -58,3 +58,45 @@ def test_keyboard_focus_draws_a_ring_and_a_click_does_not(qtbot):
 def test_the_theme_styles_the_keyboard_focus():
     css = theme.style_sheet(theme.LIGHT)
     assert 'QPushButton[kbfocus="true"]' in css and 'QTabBar[kbfocus="true"]' in css
+
+
+def test_long_status_messages_are_shortened_whole_in_the_tooltip():
+    from ecg.qt.main_window import status_short
+    long = ("AV-delay check on (PR is a rolling median of 32 beats: only a run of "
+            "long PR intervals counts as a block, not one beat)")
+    assert status_short(long) == "AV-delay check on…"
+    assert status_short("Peaks detected.") == "Peaks detected."
+    assert len(status_short("word " * 40)) <= 91
+
+
+def test_ticked_boxes_are_neutral_and_readable(qtbot):
+    for p in (theme.LIGHT, theme.DARK):
+        assert p.CONTROL != p.ACCENT
+        assert theme.contrast(p.CONTROL, p.BG) >= 3.0          # a UI component
+        assert theme.contrast("#FFFFFF", p.CONTROL) >= 3.0     # its white tick
+    assert "QCheckBox::indicator:checked { background: " + theme.LIGHT.CONTROL \
+        in theme.style_sheet(theme.LIGHT)
+
+
+def test_header_menus_settings_legend_and_group_mark(qtbot):
+    from ecg.qt.main_window import MainWindow, shortcuts_html
+    w = MainWindow()
+    qtbot.addWidget(w)
+    w.resize(1440, 900)
+    w.show()
+    qtbot.waitExposed(w)
+    assert w.btn_more.text() == "More" and w.btn_export.text() == "Export"
+    assert w.btn_recent.text() == "Recent"
+    assert w.btn_settings_top.isVisible() and w.btn_settings_top.accessibleName() == "Settings"
+    w._fit_tab_legend()
+    bar = w.tabs.tabBar()
+    label = w._legend.findChildren(QtWidgets.QLabel)[1]
+    if w._legend.isVisible():                          # on the tabs' line
+        y_tab = bar.mapTo(w, bar.tabRect(1).center()).y()
+        y_leg = label.mapTo(w, label.rect().center()).y()
+        assert abs(y_tab - y_leg) <= 2
+    names = [w.tabs.tabText(i) for i in range(w.tabs.count())]
+    w.refresh_tab_states()
+    assert not w.tabs.tabIcon(names.index("Group")).isNull()
+    assert "[ / ]" in shortcuts_html() and "Insert" in shortcuts_html()
+    assert w.busy_band.isHidden()
