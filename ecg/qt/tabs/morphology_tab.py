@@ -276,7 +276,7 @@ class MorphologyTab(QtWidgets.QScrollArea):
             text, tier = measured_headline(ivl)
             self.lbl_measured.setText(text)
             self.lbl_measured.setStyleSheet(
-                f"color: {({'good': p.GREEN, 'partial': p.ORANGE, 'low': p.RED}).get(tier, p.MUTED)};")
+                theme.text_css({'good': p.GREEN, 'partial': p.ORANGE, 'low': p.RED}.get(tier, p.MUTED)))
             lines = interval_lines(ivl)
             self.tbl_ivl.setRowCount(len(lines))
             for i, line in enumerate(lines):

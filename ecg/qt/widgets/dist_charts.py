@@ -200,7 +200,7 @@ class BeatDistCharts(_Pair):
             f"Beat morphology: {d['n_bad']} beats < 0.90 · mean {d['mean_corr']:.3f} "
             f"(dashed) · 0.90 threshold (dotted)")
         self.cap_right.setProperty("muted", not many)
-        self.cap_right.setStyleSheet(f"color: {theme.current().ORANGE};" if many else "")
+        self.cap_right.setStyleSheet(f"color: {theme.readable(theme.current().ORANGE)};" if many else "")
 
     def apply_palette(self, p: "theme.Palette") -> None:
         self.left.style(p)

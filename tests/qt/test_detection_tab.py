@@ -155,3 +155,11 @@ def test_quality_score_takes_the_colour_of_its_grade(qtbot, window):
     q = int(lbl.text())
     want = "good" if q >= 85 else "fair" if q >= 60 else "poor"
     assert lbl.property("grade") == want
+
+
+def test_heart_rate_says_median_in_view_and_recording_mean(qtbot, window):
+    _detect(qtbot, window)
+    d = window.detection
+    assert d.lbl_hr_range.text().startswith("median in view")
+    assert d.lbl_hr_whole.text().startswith("Recording mean")
+    assert d.lbl_to_check.text().startswith("Flagged beats")

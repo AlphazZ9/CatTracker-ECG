@@ -47,7 +47,7 @@ STALE = "found on earlier peaks: Find breaths again"
 
 
 def _warn_css() -> str:
-    return f"color: {theme.current().ORANGE};"
+    return f"color: {theme.readable(theme.current().ORANGE)};"
 
 
 def _small_button(text: str, tip: str = "", width: int = 0) -> QtWidgets.QPushButton:
@@ -955,7 +955,7 @@ class BreathingTab(QtWidgets.QWidget):
                               f"{len(cands)} · {self.t0() + c['t']:.2f} s · {what}"
                               + (" · in noise" if noisy else ""))
         self.lbl_cand.setProperty("muted", noisy)
-        self.lbl_cand.setStyleSheet("" if noisy else f"color: {bv.FLAG_COL}; font-weight: 600;")
+        self.lbl_cand.setStyleSheet("" if noisy else f"color: {theme.readable(bv.FLAG_COL)}; font-weight: 600;")
         self.btn_maybe.setVisible(c.get("maybe") is not None and not noisy)
         n_todo = sum(not resp.in_noise(k, spans) for k in cands)
         self.lbl_left.setText(f"{n_todo} doubt{'s' if n_todo != 1 else ''} outside noise · "

@@ -43,6 +43,8 @@ class Palette:
     plot_rr: str       # RR intervals and what is drawn from them (Poincaré, histogram)
     plot_entropy: str  # the multiscale entropy, the spectrum's HF band
     GRID: str          # the charts' grid lines (opaque, light)
+    ACCENT_FILL: str   # a red background under white text (4.5:1 on both themes)
+    ACCENT_FILL_HOVER: str
     STRIP_BG: str
     HAIRLINE: str
     ACCENT_TEXT: str
@@ -56,15 +58,20 @@ class Palette:
 # in neutral greys. Green / orange only mark a state (up to date / out of date).
 # The data drawn from the RR intervals are blue and the entropy purple, as on
 # the Tk figures: each chart reads apart from the heart rate.
+# Contrast (WCAG 2.1 AA): every colour of a mark (state dot, ring) is at
+# least 3:1 on the background; a colour used for text goes through
+# readable() (4.5:1), and white text sits on ACCENT_FILL, not ACCENT (the
+# dark theme's #FF453A gave 3.4:1).
 LIGHT = Palette(
     name="Light", is_dark=False,
     BG="#FFFFFF", PANEL="#FFFFFF", CARD="#FFFFFF", SIDEBAR="#F5F5F7",
     BORDER="#E5E5EA", BORDER2="#D1D1D6",
     TEXT="#1D1D1F", MUTED="#636366", LIGHT="#AEAEB2",
     ACCENT="#D70015", ACCENT_SOFT="#FDECEE",
-    RED="#D70015", BLUE="#0A66D6", GREEN="#248A3D", ORANGE="#E08600",
+    RED="#D70015", BLUE="#0A66D6", GREEN="#248A3D", ORANGE="#C26E00",
     plot_signal="#1D1D1F", plot_rpeak="#D70015", plot_filtered="#6A1B9A",
     plot_rr="#0A66D6", plot_entropy="#7B3FB8", GRID="#DEDEE3",
+    ACCENT_FILL="#D70015", ACCENT_FILL_HOVER="#B0000F",
     STRIP_BG="#FDECEE", HAIRLINE="#F2F2F7", ACCENT_TEXT="#B0000F", WARN_TEXT="#9A5000",
     SEGMENT_BG="#EFEFF4", WARN_BG="#FFF4E5",
 )
@@ -78,6 +85,7 @@ DARK = Palette(
     RED="#FF453A", BLUE="#409CFF", GREEN="#30D158", ORANGE="#FF9F0A",
     plot_signal="#F2F2F7", plot_rpeak="#FF453A", plot_filtered="#BF5AF2",
     plot_rr="#409CFF", plot_entropy="#BF5AF2", GRID="#3A3A3C",
+    ACCENT_FILL="#D0332A", ACCENT_FILL_HOVER="#B82A22",
     STRIP_BG="#3D1F1E", HAIRLINE="#2C2C2E", ACCENT_TEXT="#FF6961", WARN_TEXT="#FFB340",
     SEGMENT_BG="#3A3A3C", WARN_BG="#3A2B12",
 )
@@ -175,7 +183,7 @@ def style_sheet(p: Palette, scale: float = 1.0) -> str:
     QFrame#Sidebar QLabel {{ background: transparent; }}
     QFrame#Card {{ background: {p.CARD}; border: 1px solid {p.BORDER}; border-radius: 12px; }}
     QFrame#Card QLabel, QFrame#Card QCheckBox {{ background: transparent; }}
-    QFrame#Hero {{ background: {p.ACCENT}; border: none; border-radius: 12px; }}
+    QFrame#Hero {{ background: {p.ACCENT_FILL}; border: none; border-radius: 12px; }}
     QFrame#Hero QLabel {{ background: transparent; color: white; }}
     QFrame#Segmented {{ background: {p.SEGMENT_BG}; border: none; border-radius: 8px; }}
     QFrame#Toast {{ background: {p.TEXT}; border: none; border-radius: 10px; }}
@@ -212,9 +220,9 @@ def style_sheet(p: Palette, scale: float = 1.0) -> str:
     QLabel#HelpBadge {{ color: {p.MUTED}; background: {p.CARD}; border: 1px solid {p.BORDER2};
         border-radius: 9px; font-size: {pt * 0.85:.1f}pt; font-weight: 700; }}
     QLabel#HelpBadge:hover {{ color: {p.TEXT}; border-color: {p.MUTED}; }}
-    QLabel[grade="good"] {{ color: {p.GREEN}; }}
-    QLabel[grade="fair"] {{ color: {p.ORANGE}; }}
-    QLabel[grade="poor"] {{ color: {p.RED}; }}
+    QLabel[grade="good"] {{ color: {readable(p.GREEN, p)}; }}
+    QLabel[grade="fair"] {{ color: {readable(p.ORANGE, p)}; }}
+    QLabel[grade="poor"] {{ color: {readable(p.RED, p)}; }}
 
     QPushButton, QToolButton {{ background: {p.CARD}; color: {p.TEXT};
         border: 1px solid {p.BORDER2}; border-radius: 8px; padding: 5px 12px; }}
@@ -229,9 +237,9 @@ def style_sheet(p: Palette, scale: float = 1.0) -> str:
     QToolBar QToolButton:disabled {{ border-color: transparent; }}
     QToolButton:checked {{ background: {p.ACCENT_SOFT}; border-color: {p.ACCENT}; }}
     QPushButton:disabled, QToolButton:disabled {{ color: {p.LIGHT}; border-color: {p.BORDER}; }}
-    QPushButton[primary="true"] {{ background: {p.ACCENT}; color: white; border: none;
+    QPushButton[primary="true"] {{ background: {p.ACCENT_FILL}; color: white; border: none;
         font-weight: 600; padding: 6px 16px; }}
-    QPushButton[primary="true"]:hover {{ background: {p.ACCENT_TEXT}; }}
+    QPushButton[primary="true"]:hover {{ background: {p.ACCENT_FILL_HOVER}; }}
     QPushButton[primary="true"]:disabled {{ background: {p.BORDER2}; color: {p.BG}; }}
     QPushButton[action="true"] {{ background: {p.ACCENT_SOFT}; color: {p.ACCENT_TEXT};
         border: none; font-weight: 600; }}
@@ -268,7 +276,7 @@ def style_sheet(p: Palette, scale: float = 1.0) -> str:
     QFrame#Segmented QPushButton:hover {{ color: {p.TEXT}; }}
     QFrame#Segmented QPushButton:checked {{ background: {p.CARD}; color: {p.TEXT};
         font-weight: 600; border: 1px solid {p.BORDER}; }}
-    QFrame#Segmented QPushButton[tool="true"]:checked {{ background: {p.ACCENT};
+    QFrame#Segmented QPushButton[tool="true"]:checked {{ background: {p.ACCENT_FILL};
         color: white; border: none; }}
 
     QTabWidget::pane {{ border: none; background: {p.PANEL}; }}
@@ -357,7 +365,57 @@ def style_sheet(p: Palette, scale: float = 1.0) -> str:
     QSplitter::handle {{ background: {p.BORDER}; }}
     QStatusBar {{ background: {p.BG}; color: {p.MUTED}; border-top: 1px solid {p.BORDER}; }}
     QStatusBar::item {{ border: none; }}
+
+    /* The keyboard focus (focus_ring.FocusRing: set on a Tab, not on a
+       click), last so it wins over the buttons' own borders. */
+    QPushButton[kbfocus="true"], QToolButton[kbfocus="true"] {{
+        border: 2px solid {p.ACCENT}; }}
+    QPushButton[primary="true"][kbfocus="true"] {{ border: 2px solid {p.TEXT}; }}
+    QFrame#Segmented QPushButton[kbfocus="true"] {{ border: 2px solid {p.ACCENT}; }}
+    QCheckBox[kbfocus="true"]::indicator, QRadioButton[kbfocus="true"]::indicator {{
+        border: 2px solid {p.ACCENT}; }}
+    QTabBar[kbfocus="true"]::tab:selected {{ background: {p.ACCENT_SOFT}; }}
+    QTabWidget#MainTabs > QTabBar[kbfocus="true"]::tab:selected {{
+        background: {p.ACCENT_SOFT}; }}
     """
+
+
+def _luminance(color: str) -> float:
+    c = QtGui.QColor(color)
+
+    def lin(v: float) -> float:
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF())
+
+
+def contrast(a: str, b: str) -> float:
+    """The WCAG contrast ratio of colours *a* and *b* (1 to 21)."""
+    la, lb = _luminance(a), _luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def readable(color: str, p: "Palette | None" = None, ratio: float = 4.5) -> str:
+    """*color* as text on the background of palette *p*: itself when it
+    reads at *ratio* (WCAG AA: 4.5:1), else the same hue made darker (light
+    theme) or lighter (dark theme) until it does. The shared figure code's
+    status colours (green "Done", orange warnings) pass through it."""
+    p = p or current()
+    if not color or not QtGui.QColor(color).isValid() or contrast(color, p.BG) >= ratio:
+        return color
+    c = QtGui.QColor(color)
+    h, s, l, a = c.getHslF()
+    step = -0.02 if not p.is_dark else 0.02
+    for _ in range(50):
+        l = min(1.0, max(0.0, l + step))
+        c.setHslF(max(h, 0.0), s, l, a)
+        if contrast(c.name(), p.BG) >= ratio or l in (0.0, 1.0):
+            break
+    return c.name()
+
+
+def text_css(color: "str | None") -> str:
+    """'color: …;' for a status text in *color*, made readable ('' for None)."""
+    return f"color: {readable(color)};" if color else ""
 
 
 FONT_FILES = ("Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf")

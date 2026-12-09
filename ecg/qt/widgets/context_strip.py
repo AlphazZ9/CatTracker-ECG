@@ -78,7 +78,7 @@ class ContextStrip(QtWidgets.QFrame):
                 continue
             shown.add(f.key)
             color = {TONE_HEAD: p.ACCENT_TEXT, TONE_WARN: p.WARN_TEXT,
-                     TONE_MUTED: p.LIGHT}.get(f.tone, p.MUTED)
+                     TONE_MUTED: p.MUTED}.get(f.tone, p.MUTED)
             weight = "600" if f.tone == TONE_HEAD else "normal"
             style = f"color: {color}; font-weight: {weight};"
             if lbl.text() != f.text:

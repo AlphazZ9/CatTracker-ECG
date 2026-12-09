@@ -183,7 +183,8 @@ class StatusLabel(QtWidgets.QLabel):
         if text is not None:
             self.setText(text)
         if text_color is not None:
-            self.setStyleSheet(f"color: {text_color};")
+            from ecg.qt import theme
+            self.setStyleSheet(theme.text_css(text_color))
 
 
 class Value:

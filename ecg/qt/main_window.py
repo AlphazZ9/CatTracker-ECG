@@ -101,6 +101,9 @@ class MainWindow(QtWidgets.QMainWindow):
         from ecg.qt.widgets.context_strip import ContextStrip
         self.strip = ContextStrip(self)
         lay.addWidget(self.strip)
+        # A ring on the widget Tab moved to (not on clicks): WCAG 2.4.7.
+        from ecg.qt.widgets.focus_ring import FocusRing
+        self.focus_ring = FocusRing(self)
         body = QtWidgets.QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
@@ -526,13 +529,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def apply_shell_palette(self, p) -> None:
         """The header's mark and the navigation icons, in the theme's colours."""
-        from ecg.qt.widgets.shell import dot_pixmap, icon_pixmap, logo_pixmap
+        from ecg.app.freshness import NOT_COMPUTED, OUT_OF_DATE, UP_TO_DATE
+        from ecg.qt.widgets.shell import icon_pixmap, logo_pixmap, state_pixmap
         self.lbl_logo.setPixmap(logo_pixmap(p.ACCENT))
         self.lbl_chip_arrow.setPixmap(icon_pixmap("chevron_down", p.MUTED, 12, 2.4))
         self.sidebar.apply_palette(p)
         for dots in (self._legend_dots, getattr(self, "_legend_dots_top", [])):
-            for dot, color in zip(dots, (p.GREEN, p.ORANGE, None)):
-                dot.setPixmap(dot_pixmap(color, p.LIGHT))
+            for dot, state in zip(dots, (UP_TO_DATE, OUT_OF_DATE, NOT_COMPUTED)):
+                dot.setPixmap(state_pixmap(state, p))
         self._tab_state_shown.clear()
 
     # ── the primary action ─────────────────────────────────
@@ -798,6 +802,7 @@ class MainWindow(QtWidgets.QMainWindow):
         from ecg.app.context_fields import tab_states
         from ecg.app.freshness import NOT_COMPUTED, OUT_OF_DATE, UP_TO_DATE
         from ecg.app.tab_keys import TAB_MODULES
+        from ecg.qt.widgets.shell import state_pixmap
         fresh = self.figures.freshness
         statuses = {m: fresh.status(m) for m in fresh.states()}
         rp = self.recording.detection.rpeaks_ok
@@ -808,7 +813,6 @@ class MainWindow(QtWidgets.QMainWindow):
             per_tab = dict(per_tab)
             per_tab[TAB_BREATHING] = breathing.state()
         p = theme.current()
-        colors = {UP_TO_DATE: p.GREEN, OUT_OF_DATE: p.ORANGE, NOT_COMPUTED: p.LIGHT}
         names = [self.tabs.tabText(i).replace("&&", "&") for i in range(self.tabs.count())]
         for tab, state in per_tab.items():
             if tab not in names:
@@ -825,19 +829,11 @@ class MainWindow(QtWidgets.QMainWindow):
             if self._tab_state_shown.get(tab) == key:
                 continue
             self._tab_state_shown[tab] = key
-            pix = QtGui.QPixmap(10, 10)
-            pix.fill(QtCore.Qt.GlobalColor.transparent)
-            painter = QtGui.QPainter(pix)
-            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            painter.setBrush(QtGui.QColor(colors.get(state, p.LIGHT)))
-            painter.setPen(QtCore.Qt.PenStyle.NoPen)
-            painter.drawEllipse(1, 1, 8, 8)
-            painter.end()
+            pix = state_pixmap(state, p, 10)
             self.tabs.setTabIcon(i, QtGui.QIcon(pix))
             tip = f"{tab}: {state}" + ("\n" + "\n".join(reasons) if reasons else "")
             self.tabs.setTabToolTip(i, tip)
-            self.sidebar.set_state(tab, colors.get(state) if state != NOT_COMPUTED else None,
-                                   p.LIGHT, tip)
+            self.sidebar.set_state(tab, state_pixmap(state, p), tip)
 
     def refresh_banners(self) -> None:
         try:

@@ -134,7 +134,7 @@ class RhythmTab(QtWidgets.QScrollArea):
                                    "again for the following one")
         self.btn_review.clicked.connect(lambda: window.detection.step_spike(+1))
         trow.addWidget(self.btn_review)
-        self.btn_spikes = QtWidgets.QPushButton("▲▼ Spike markers")
+        self.btn_spikes = QtWidgets.QPushButton("▲▼ Flagged beats")
         self.btn_spikes.setCheckable(True)
         self.btn_spikes.setChecked(bool(host.ui.show_spike_markers))
         self.btn_spikes.setToolTip("Show / hide the flagged beats (▲ / ▼) of the tachogram: "
@@ -363,7 +363,7 @@ class RhythmTab(QtWidgets.QScrollArea):
             "its edge (Ctrl + wheel to zoom out)." if n_out else ""))
         self.win.detection.refresh_to_check()
         n = 0 if host.ui.rr_spike_times is None else len(host.ui.rr_spike_times)
-        self.lbl_flagged.setText(f"{n} beats flagged" if r is not None and n else "")
+        self.lbl_flagged.setText(f"{n} flagged beats" if r is not None and n else "")
         nl = (r or {}).get("hrv_nonlin")
         vals = {}
         for key, col in (("sd1", "HRV_SD1"), ("sd2", "HRV_SD2"), ("ratio", "HRV_SD1SD2")):
@@ -388,7 +388,7 @@ class RhythmTab(QtWidgets.QScrollArea):
         """The marks of the tachograms, in their colours."""
         return (f'bold line: trend (running median)  ·  pale band: beat-to-beat spread '
                 f'(every beat once zoomed in)  ·  <span style="color:{p.ORANGE}">○</span> '
-                f'flagged beat (to check)  ·  <span style="color:{p.MUTED}">○</span> excluded '
+                f'flagged beat  ·  <span style="color:{p.MUTED}">✕</span> excluded beat '
                 f'(short ticks at the bottom when many)  ·  ▲ / ▼ beyond the scale')
 
     def apply_palette(self, p) -> None:

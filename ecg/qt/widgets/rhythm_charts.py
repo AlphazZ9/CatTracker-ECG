@@ -321,7 +321,7 @@ class RhythmCharts(QtCore.QObject):
         # Not smoothed (antialias): on the 2 px trend it doubled the time of
         # a zoom step of a 2 h recording (23 -> 46 ms).
         self.t_trend = pg.PlotDataItem(connect="finite")       # its running median (the trend)
-        self.t_excl = pg.ScatterPlotItem(size=6, symbol="o")
+        self.t_excl = pg.ScatterPlotItem(size=7, symbol="x")
         self.t_flag = pg.ScatterPlotItem(size=9, symbol="o")
         self.t_over = pg.ScatterPlotItem(size=8, symbol="t1")     # beyond the top
         self.t_under = pg.ScatterPlotItem(size=8, symbol="t")     # beyond the bottom
@@ -332,7 +332,7 @@ class RhythmCharts(QtCore.QObject):
         self.tacho_rr.getAxis("bottom").setStyle(showValues=False)
         self.r_line = pg.PlotDataItem(connect="finite")
         self.r_trend = pg.PlotDataItem(connect="finite")
-        self.r_excl = pg.ScatterPlotItem(size=6, symbol="o")
+        self.r_excl = pg.ScatterPlotItem(size=7, symbol="x")
         self.r_flag = pg.ScatterPlotItem(size=9, symbol="o")
         self.r_over = pg.ScatterPlotItem(size=8, symbol="t1")
         self.r_under = pg.ScatterPlotItem(size=8, symbol="t")
@@ -537,7 +537,11 @@ class RhythmCharts(QtCore.QObject):
         if not len(v):
             return ""
         if unit == "HR":
-            return f"mean {np.mean(v):.0f} bpm"
+            # 60000 / mean NN, the app's single mean HR (the Heart rate card),
+            # not the mean of the instantaneous rates (biased upwards).
+            from ecg.core.analysis import mean_hr_bpm
+            v = v[v > 0]
+            return f"mean {mean_hr_bpm(60_000.0 / v):.0f} bpm" if len(v) else ""
         text = f"mean {np.mean(v):.1f} ms  ·  SD {np.std(v):.1f} ms"
         n = 0 if self._spikes is None else int(len(self._spikes))
         if n:
@@ -631,7 +635,7 @@ class RhythmCharts(QtCore.QObject):
             excl_i.setData(ex_t, np.full(len(ex_t), y0 + 0.07 * span), symbol="|", size=6)
             flag_i.setData(fl_t, np.full(len(fl_t), y0 + 0.12 * span), symbol="|", size=6)
         else:
-            excl_i.setData(ex_t, np.clip(ex_y, y0, y1), symbol="o", size=6)
+            excl_i.setData(ex_t, np.clip(ex_y, y0, y1), symbol="x", size=7)
             if len(fl_t):
                 idx = np.clip(np.searchsorted(t, fl_t), 0, len(t) - 1)
                 flag_i.setData(fl_t, np.clip(y[idx], y0, y1), symbol="o", size=9)
@@ -878,9 +882,11 @@ class RhythmCharts(QtCore.QObject):
         # beats (2 h) each step of a zoom took ~110 ms.
         # The trend has at most ~2 points per pixel: a wider pen costs nothing.
         self.r_trend.setPen(pg.mkPen(p.plot_rr, width=2))
-        self.r_excl.setPen(pg.mkPen(p.MUTED, width=1.2))
-        self.r_excl.setBrush(pg.mkBrush(None))
-        # The flagged beats (to check): the same orange ring on both lanes.
+        # Excluded beats: a cross; flagged beats: a ring -- told apart by
+        # their shape, not only their colour.
+        self.r_excl.setPen(pg.mkPen(None))
+        self.r_excl.setBrush(pg.mkBrush(p.MUTED))
+        # The flagged beats: the same orange ring on both lanes.
         self.r_flag.setPen(pg.mkPen(p.ORANGE, width=1.6))
         self.r_flag.setBrush(pg.mkBrush(None))
         for item in (self.r_over, self.r_under):
@@ -888,8 +894,8 @@ class RhythmCharts(QtCore.QObject):
             item.setBrush(pg.mkBrush(p.MUTED))
         self.t_line.setPen(pg.mkPen(_alpha(p.ACCENT, 110), width=1))
         self.t_trend.setPen(pg.mkPen(p.ACCENT, width=2))
-        self.t_excl.setPen(pg.mkPen(p.MUTED, width=1.2))
-        self.t_excl.setBrush(pg.mkBrush(None))
+        self.t_excl.setPen(pg.mkPen(None))
+        self.t_excl.setBrush(pg.mkBrush(p.MUTED))
         self.t_flag.setPen(pg.mkPen(p.ORANGE, width=1.6))
         self.t_flag.setBrush(pg.mkBrush(None))
         for item in (self.t_over, self.t_under):

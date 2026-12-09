@@ -56,8 +56,10 @@ answers a question:
 | **Group** | Do the animals of the experiment differ, by group or sex? | Group table, animals, figure, statistics, Prism |
 | **Report & exports** | What goes out? | Module states, Include, formats, provenance |
 
-Each entry of the column carries a dot: green up to date, orange out of
-date, an empty ring not computed; hover it for the reason. A result that is
+Each entry of the column carries a mark: a green dot up to date, an orange
+diamond out of date, a blue half circle computing, an empty ring not computed (the
+shape says the state without the colour); hover it for the reason. Moving
+with **Tab** rings the button or tab it reaches; a click draws no ring. A result that is
 out of date says so in an amber banner above it (Time course, Morphology,
 Events), with **Recompute** where it applies.
 
@@ -185,7 +187,7 @@ below show at the edge (a red triangle over time, one red bar at the left of
 the histogram). Beats are green from 0.95, amber between 0.90 and 0.95, red
 below; the dashed line is 0.90. Under it, **Review artifacts…** and **Check
 agreement** (the agreement of the other detectors shows at the foot of the
-page). **Beats to check** (‹ / ›) centres the beats flagged on the tachogram
+page). **Flagged beats** (‹ / ›) centres the flagged beats on the tachogram
 after Analyze.
 
 In a narrow window, the bars give way rather than cut their buttons:
@@ -352,7 +354,7 @@ a line of thousands of beats was a solid block, their spread as a pale band
 (5th to 95th percentile of the beats of each pair of pixels). Past 10
 minutes in view the time reads in minutes. The flagged beats (sudden
 acceleration / deceleration) are orange rings and the excluded ones grey
-rings, both turning into short ticks along the bottom when more than 30 are
+crosses (told apart by their shape as well as their colour), both turning into short ticks along the bottom when more than 30 are
 in view; the annotations are a pale band between two thin edges, their label
 at the top of the RR chart. The scale leaves out the rare extreme
 beats (0.5th–99.5th percentile; the ones beyond are marked at the edge,
@@ -369,7 +371,7 @@ page. **Reset zoom** brings every chart of the page back to its whole view;
 Poincaré, entropy, spectrum and RR distribution zoom with **Ctrl + wheel**
 (a plain wheel scrolls the page over them). The RR
 distribution carries the triangular-index fit (HTI and TINN, dashed), as the
-export does. **▲▼ Spike markers** shows or hides the flagged
+export does. **▲▼ Flagged beats** shows or hides the flagged
 beats; **Review** centres the next one on the Signal page. On the right, the
 scatter of successive valid RR with its SD1 / SD2 ellipse, the three values,
 and the multiscale entropy curve. The exported figures (PDF, ZIP) keep their
@@ -1033,8 +1035,8 @@ The bar on top holds **Rolling median (beats)**, **Permissive bounds**, **Wave
 template…** and **Measure intervals**; under it, the status line, the three steps
 and the interval table (median, IQR and share of beats measured per interval), then
 the **Mean beat and landmarks**, **Intervals per beat** and **Beat distributions**
-cards. The tab goes in three steps; each carries a dot (green up to date, orange out
-of date) and the step you are on is in bold.
+cards. The tab goes in three steps; each carries a mark (green dot up to date, orange
+diamond out of date) and the step you are on is in bold.
 
 1. **Mean beat**, from Analyze.
 2. **Check landmarks on the template.** Open **Landmarks…**: on the mean beat,
@@ -1602,8 +1604,8 @@ the group table use the breaths (below), and the session keeps the settings,
 your decisions and your edits (the breaths are found again from them).
 Opening the tab
 after **Detect Peaks** finds them, with the settings auto-tuned for the
-recording; the dot on the tab head is green when they were found on the
-current peaks, orange on earlier ones (its tooltip says so: **Find breaths**
+recording; the mark on the tab head is a green dot when they were found on the
+current peaks, an orange diamond on earlier ones (its tooltip says so: **Find breaths**
 again).
 
 The tab shows, on one line, the settings (band, blanking, k, **Subtract

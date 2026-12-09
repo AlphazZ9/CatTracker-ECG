@@ -111,7 +111,7 @@ class CompareMoreMixin:
 
     def cfg_say(self, text: str, color: "Optional[str]" = None) -> None:
         self.lbl_cfg.setText(text)
-        self.lbl_cfg.setStyleSheet(f"color: {color};" if color else "")
+        self.lbl_cfg.setStyleSheet(f"color: {theme.readable(color)};" if color else "")
 
     def cfg_refresh(self, select: "Optional[str]" = None) -> None:
         """The saved configurations in the selector (*select* chosen, else
@@ -298,7 +298,7 @@ class CompareMoreMixin:
     def say_export(self, text: str, ok: bool = True, warn: bool = False) -> None:
         p = theme.current()
         self.lbl_exp.setText(("✓  " if ok and not warn else "⚠  ") + text)
-        self.lbl_exp.setStyleSheet(f"color: {p.RED if not ok else p.ORANGE if warn else p.GREEN};")
+        self.lbl_exp.setStyleSheet(f"color: {theme.readable(p.RED if not ok else p.ORANGE if warn else p.GREEN)};")
 
     def export_prism_new(self, path: "Optional[str]" = None) -> None:
         res = self._result()

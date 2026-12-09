@@ -192,7 +192,7 @@ class DetectionTab(QtWidgets.QWidget):
         self.legend.setSpacing(12)
         self._legend_icons = []
         for kind, text in (("peak", "R peak"), ("rejected", "Rejected"), ("excluded", "Excluded"),
-                           ("added", "Added"), ("check", "To check"), ("noise", "Noisy")):
+                           ("added", "Added"), ("check", "Unconfirmed"), ("noise", "Noisy")):
             item = QtWidgets.QHBoxLayout()
             item.setSpacing(5)
             icon = QtWidgets.QLabel()
@@ -371,7 +371,7 @@ class DetectionTab(QtWidgets.QWidget):
         big.addWidget(unit, 0, QtCore.Qt.AlignmentFlag.AlignBottom)
         big.addStretch(1)
         figs.addLayout(big)
-        self.lbl_hr_range = QtWidgets.QLabel("in view")
+        self.lbl_hr_range = QtWidgets.QLabel("median in view")
         self.lbl_hr_range.setProperty("muted", True)
         figs.addWidget(self.lbl_hr_range)
         self.lbl_hr_whole = QtWidgets.QLabel("")
@@ -399,7 +399,7 @@ class DetectionTab(QtWidgets.QWidget):
         left.addWidget(hr_card)
         body.addWidget(self._build_quality_panel())
 
-        # ── status: beats to check, the analysis window ──
+        # ── status: flagged beats, the analysis window ──
         status = QtWidgets.QHBoxLayout()
         status.setSpacing(8)
         # The quality as a button: its sheet holds the panel of the Tk
@@ -411,7 +411,7 @@ class DetectionTab(QtWidgets.QWidget):
         self.lbl_agreement.setProperty("muted", True)
         status.addWidget(self.lbl_agreement)
         status.addSpacing(14)
-        self.lbl_to_check = QtWidgets.QLabel("Beats to check")
+        self.lbl_to_check = QtWidgets.QLabel("Flagged beats")
         self.lbl_to_check.setProperty("muted", True)
         self._nav_row.insertWidget(self._nav_row.count() - 2, self.lbl_to_check)
         for text, step, tip in (("‹", -1, "The previous beat flagged on the tachogram, centred"),
@@ -513,7 +513,7 @@ class DetectionTab(QtWidgets.QWidget):
         for b in (getattr(self, "btn_annotations", None), getattr(self, "btn_noise", None)):
             if b is not None:
                 b.setVisible(not narrow)
-        # The ECG's navigation row: the span shown and "Beats to check" give
+        # The ECG's navigation row: the span shown and "Flagged beats" give
         # way (in the overview and the ‹ › tooltips) so its buttons stay whole.
         for lbl in (getattr(self, "lbl_view", None), getattr(self, "lbl_to_check", None)):
             if lbl is not None:
@@ -710,7 +710,7 @@ class DetectionTab(QtWidgets.QWidget):
                 log.debug("polarity hint: %s", exc)
         self.btn_polarity.setVisible(show)
         color = theme.current().ORANGE
-        self.btn_polarity.setStyleSheet(f"color: {color}; border: 1px solid {color};")
+        self.btn_polarity.setStyleSheet(f"color: {theme.readable(color)}; border: 1px solid {color};")
 
     def invert_from_hint(self) -> None:
         """Polarity chip: flip Settings > Invert signal polarity and detect again."""
@@ -770,7 +770,7 @@ class DetectionTab(QtWidgets.QWidget):
                 "(the diamond shows where) · Ctrl+Z / Ctrl+Y" if edit else "")
         self.lbl_edit.setText(hint)
         self.lbl_edit.setVisible(bool(hint))
-        self.lbl_edit.setStyleSheet(f"color: {theme.current().ORANGE};" if hint else "")
+        self.lbl_edit.setStyleSheet(f"color: {theme.readable(theme.current().ORANGE)};" if hint else "")
         if not edit:
             self.plot.show_edit_preview(None)
 
@@ -880,7 +880,7 @@ class DetectionTab(QtWidgets.QWidget):
         spikes = self.win.figures.ui.rr_spike_times
         k = (0 if spikes is None or self.win.recording.analysis.results is None
              else len(spikes))
-        self.lbl_to_check.setText(f"Beats to check: {k}" if k else "Beats to check")
+        self.lbl_to_check.setText(f"Flagged beats: {k}" if k else "Flagged beats")
 
     def _show_trace(self) -> None:
         """Filtered or raw on the trace (display only: the peaks stay those
@@ -972,19 +972,19 @@ class DetectionTab(QtWidgets.QWidget):
         stats = self.plot.hr_stats()
         if stats is None:
             self.lbl_hr.setText("—")
-            self.lbl_hr_range.setText("in view")
+            self.lbl_hr_range.setText("median in view")
         else:
             med, lo, hi = stats
             self.lbl_hr.setText(f"{med:.0f}")
-            self.lbl_hr_range.setText(f"in view {lo:.0f}–{hi:.0f}")
+            self.lbl_hr_range.setText(f"median in view · {lo:.0f}–{hi:.0f}")
         hr = (self.win.recording.analysis.results or {}).get("hr") or {}
         mean = hr.get("mean")
         if mean is not None and np.isfinite(mean):
-            self.lbl_hr_whole.setText(f"Recording {mean:.0f}")
+            self.lbl_hr_whole.setText(f"Recording mean {mean:.0f}")
             self.lbl_hr_whole.setToolTip("Mean heart rate of the analysis window (Analyze)")
         else:
             m = self.plot.mean_hr()
-            self.lbl_hr_whole.setText(f"Recording ≈ {m:.0f}" if m else "")
+            self.lbl_hr_whole.setText(f"Recording mean ≈ {m:.0f}" if m else "")
             self.lbl_hr_whole.setToolTip("Mean of the beat-to-beat heart rate; Analyze gives "
                                          "the value on the valid intervals")
 
@@ -1152,7 +1152,7 @@ class DetectionTab(QtWidgets.QWidget):
     # ── analysis window ─────────────────────────────────────
     def _say_window(self, text: str, color: "str | None" = None) -> None:
         self.lbl_window.setText(text or "whole signal")
-        self.lbl_window.setStyleSheet(f"color: {color};" if color else "")
+        self.lbl_window.setStyleSheet(f"color: {theme.readable(color)};" if color else "")
 
     def show_window_in_entries(self) -> None:
         """The entries say the applied window (empty = signal start / end)."""
@@ -1334,7 +1334,7 @@ class DetectionTab(QtWidgets.QWidget):
         d.agreement_pct = pct
         d.agreement_peaks = primary
         lbl.setProperty("warn", False)
-        lbl.setStyleSheet(f"color: {agreement_color(result['n_disagree'], pct)};")
+        lbl.setStyleSheet(f"color: {theme.readable(agreement_color(result['n_disagree'], pct))};")
         lbl.setText(summary)
         skipped = result.get("methods_skipped", [])
         note = ("  ·  skipped: " + ", ".join(skipped)) if skipped else ""

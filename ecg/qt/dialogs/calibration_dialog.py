@@ -171,7 +171,7 @@ class CalibrationDialog(QtWidgets.QDialog):
              + ("   ⚠ “All labels” pools different condition contrasts — the paper "
                 "calibrated on one (rest vs dobutamine)." if pooled else ""))
             if counts else "")
-        self.lbl_labels.setStyleSheet(f"color: {theme.current().ORANGE};" if pooled else "")
+        self.lbl_labels.setStyleSheet(f"color: {theme.readable(theme.current().ORANGE)};" if pooled else "")
         # The chosen configuration from the *old* name map: names embed the
         # event count, which changes with the filters.
         current = self._configs.get(self.cb_config.currentText())
@@ -211,7 +211,7 @@ class CalibrationDialog(QtWidgets.QDialog):
         self.lbl_counts.setText(f"n events = {c['n_events']}  ·  n subjects = "
                                 f"{c['n_subjects']}  ·  n recordings = {c['n_recordings']}")
         self.lbl_counts.setStyleSheet("" if c["n_events"] else
-                                      f"color: {theme.current().ORANGE};")
+                                      f"color: {theme.readable(theme.current().ORANGE)};")
         self.canvas.update_figure(lambda fig: draw_calibration(fig, cal))
         if not self._rows:
             label, project = self.filters()
@@ -247,7 +247,7 @@ class CalibrationDialog(QtWidgets.QDialog):
             "press Compute there to recompute CSI / CPI. The tests below are now at these gains"
             + (" — IN-SAMPLE (chosen on these same events, so their p-values are optimistic): "
                "select another project or label to test them." if any(ins.values()) else "."))
-        self.lbl_apply.setStyleSheet(f"color: {p.ORANGE if any(ins.values()) else p.GREEN};")
+        self.lbl_apply.setStyleSheet(f"color: {theme.readable(p.ORANGE if any(ins.values()) else p.GREEN)};")
 
     def copy(self) -> None:
         if self.cal is None:

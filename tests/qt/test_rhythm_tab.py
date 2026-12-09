@@ -386,3 +386,14 @@ def test_charts_carry_titles_with_their_figures_and_a_light_grid(analysed):
     assert strip.labels["head"].text() == "Analysed"
     assert strip.labels["beats"].text().endswith("peaks")
     assert strip.lbl_times.text().startswith("Computed")
+
+
+def test_tachogram_marks_and_figures_match_the_cards(analysed):
+    """The HR title's mean is the Heart rate card's (60000 / mean NN);
+    excluded beats are crosses, flagged beats rings: told apart by shape."""
+    c = analysed.rhythm.charts
+    mean = analysed.recording.analysis.results["hr"]["mean"]
+    assert f"mean {mean:.0f} bpm" in _title(c.tacho)
+    assert c.t_excl.opts["symbol"] == "x" and c.r_excl.opts["symbol"] == "x"
+    assert c.t_flag.opts["symbol"] == "o"
+    assert analysed.rhythm.btn_spikes.text() == "▲▼ Flagged beats"
