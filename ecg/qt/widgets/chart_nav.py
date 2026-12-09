@@ -31,7 +31,7 @@ class ChartNav(QtWidgets.QToolBar):
         self._hist: "list[list]" = []
         self._i = 0
         self._mode = ""
-        self.setIconSize(QtCore.QSize(18, 18))
+        self.setIconSize(QtCore.QSize(16, 16))
         self.setMovable(False)
         self.setFloatable(False)
         self.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly)
@@ -204,7 +204,7 @@ class ChartNav(QtWidgets.QToolBar):
         for act, name in ((self.act_home, "home"), (self.act_back, "back"),
                           (self.act_forward, "forward"), (self.act_pan, "move"),
                           (self.act_zoom, "zoom_to_rect"), (self.act_save, "filesave")):
-            act.setIcon(nav_icon(name, p.is_dark, p.TEXT))
+            act.setIcon(nav_icon(name, p.is_dark, p.MUTED))
         for chart in self._charts:
             box = chart._box.rbScaleBox
             box.setPen(QtGui.QPen(QtGui.QColor(p.TEXT), 1, QtCore.Qt.PenStyle.DashLine))

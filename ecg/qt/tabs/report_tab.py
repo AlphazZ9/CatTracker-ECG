@@ -102,8 +102,9 @@ class ReportTab(QtWidgets.QWidget):
         more.setMenu(menu)
         bar.addWidget(more)
         bar.addStretch(1)
+        # A framed button as its neighbours (it read as a stray word).
         self.btn_refresh = QtWidgets.QPushButton("Refresh")
-        self.btn_refresh.setProperty("flat", True)
+        self.btn_refresh.setToolTip("Read the results again into this page")
         self.btn_refresh.clicked.connect(self.refresh)
         bar.addWidget(self.btn_refresh)
         rl.addLayout(bar)
@@ -141,6 +142,9 @@ class ReportTab(QtWidgets.QWidget):
                                                       ("▾" if on else "▸") + " Text report")))
         lay.addWidget(self.text, 1)
         lay.addStretch(0)
+        # Open by default: it fills the page's lower half, empty otherwise,
+        # and is what the exports write (a fold under "▸" went unseen).
+        self.btn_text.setChecked(True)
         self._filling = False
 
     def _export(self, method: str) -> None:

@@ -106,7 +106,7 @@ def context_fields(results: "Optional[dict]", table: "Optional[MetricTable]",
     if not has_signal:
         head = "No recording"
     else:
-        head = "Analysed" if results is not None else "Not analysed"
+        head = "Analyzed" if results is not None else "Not analyzed"
     if results is not None and table is not None and table.has("hr.n_beats"):
         n_peaks = int(table.value("hr.n_beats"))
     lo, hi = current_rr

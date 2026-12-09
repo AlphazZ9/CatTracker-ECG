@@ -183,7 +183,8 @@ class StatusLabel(QtWidgets.QLabel):
         if text is not None:
             self.setText(text)
         if text_color is not None:
-            self.setStyleSheet(f"color: {text_color};")
+            from ecg.qt import theme
+            self.setStyleSheet(theme.text_css(text_color))
 
 
 class Value:
@@ -466,7 +467,7 @@ class FigureHost:
             btn.blockSignals(True)
             on = bool(self.analysis.arr_edit_mode)
             btn.setChecked(on)
-            btn.setText("Edit Mode ON" if on else "Edit peaks here")
+            btn.setText("Edit mode on" if on else "Edit peaks here")
             btn.blockSignals(False)
 
     def show_chart_data(self, name: str, data: Any) -> None:

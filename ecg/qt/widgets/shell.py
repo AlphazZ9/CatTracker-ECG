@@ -87,8 +87,11 @@ def logo_pixmap(color: str, size: int = 26) -> QtGui.QPixmap:
     return pix
 
 
-def dot_pixmap(color: "Optional[str]", ring: str, size: int = 8) -> QtGui.QPixmap:
-    """A state dot: filled with *color*, or an empty ring of *ring*."""
+def dot_pixmap(color: "Optional[str]", ring: str, size: int = 8,
+               shape: str = "circle") -> QtGui.QPixmap:
+    """A state dot: filled with *color*, or an empty ring of *ring*. Its
+    *shape* ("circle", "diamond", "half") tells the states apart without
+    their colour (WCAG 1.4.1)."""
     ratio = 2
     pix = QtGui.QPixmap(size * ratio, size * ratio)
     pix.fill(QtCore.Qt.GlobalColor.transparent)
@@ -98,13 +101,40 @@ def dot_pixmap(color: "Optional[str]", ring: str, size: int = 8) -> QtGui.QPixma
     if color:
         painter.setBrush(QtGui.QColor(color))
         painter.setPen(QtCore.Qt.PenStyle.NoPen)
-        painter.drawEllipse(QtCore.QRectF(0.5, 0.5, size - 1, size - 1))
+        if shape == "diamond":
+            c = size / 2
+            painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(c, 0), QtCore.QPointF(size, c),
+                                                 QtCore.QPointF(c, size), QtCore.QPointF(0, c)]))
+        elif shape == "dash":                  # no state of its own (Group)
+            painter.drawRoundedRect(QtCore.QRectF(1, size / 2 - 1, size - 2, 2), 1, 1)
+        elif shape == "half":                  # computing: a half-filled circle
+            rect = QtCore.QRectF(1, 1, size - 2, size - 2)
+            painter.drawPie(rect, 90 * 16, 180 * 16)
+            painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            painter.setPen(QtGui.QPen(QtGui.QColor(color), 1.4))
+            painter.drawEllipse(rect)
+        else:
+            painter.drawEllipse(QtCore.QRectF(0.5, 0.5, size - 1, size - 1))
     else:
         painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
         painter.setPen(QtGui.QPen(QtGui.QColor(ring), 1.4))
         painter.drawEllipse(QtCore.QRectF(1, 1, size - 2, size - 2))
     painter.end()
     return pix
+
+
+# A computation's state as a mark: (palette colour, shape); None = an empty
+# ring. A filled circle, a diamond, a half circle and a ring differ by their
+# shape as well as their colour.
+STATE_MARKS = {"up to date": ("GREEN", "circle"), "out of date": ("ORANGE", "diamond"),
+               "computing": ("BLUE", "half"), "not computed": (None, "circle"),
+               "no state": ("MUTED", "dash")}
+
+
+def state_pixmap(state: str, p, size: int = 8) -> QtGui.QPixmap:
+    """The mark of *state* (ecg.app.freshness) in palette *p*."""
+    attr, shape = STATE_MARKS.get(state, (None, "circle"))
+    return dot_pixmap(getattr(p, attr) if attr else None, p.MUTED, size, shape)
 
 
 class ClickableFrame(QtWidgets.QFrame):
@@ -213,11 +243,11 @@ class Sidebar(QtWidgets.QFrame):
         if item is not None and not item.isChecked():
             item.setChecked(True)
 
-    def set_state(self, key: str, color: "Optional[str]", ring: str, tip: str) -> None:
+    def set_state(self, key: str, pixmap: QtGui.QPixmap, tip: str) -> None:
         item = self.items.get(key)
         if item is None:
             return
-        item.dot.setPixmap(dot_pixmap(color, ring))
+        item.dot.setPixmap(pixmap)
         item.dot.setVisible(True)
         item.setToolTip(tip)
 
@@ -278,6 +308,18 @@ class Toast(QtWidgets.QFrame):
 
 
 
+def style_heading(label: QtWidgets.QLabel) -> QtWidgets.QLabel:
+    """A section heading as the Tk cards': small grey capitals, a little
+    spaced ("TACHOGRAM AND POINCARÉ"). The text stays as written (only the
+    font shows it in capitals)."""
+    label.setProperty("role", "heading")
+    font = QtGui.QFont(label.font())
+    font.setCapitalization(QtGui.QFont.Capitalization.AllUppercase)
+    font.setLetterSpacing(QtGui.QFont.SpacingType.PercentageSpacing, 104)
+    label.setFont(font)
+    return label
+
+
 def page_header(title: str, subtitle: "Optional[QtWidgets.QLabel]" = None
                 ) -> QtWidgets.QHBoxLayout:
     """A page's title (large) and the line under it; widgets added to the
@@ -305,8 +347,7 @@ def card(title: "Optional[str]" = None, widget: "Optional[QtWidgets.QWidget]" = 
     if title or extra is not None:
         head = QtWidgets.QHBoxLayout()
         if title:
-            lbl = QtWidgets.QLabel(title)
-            lbl.setProperty("role", "heading")
+            lbl = style_heading(QtWidgets.QLabel(title))
             head.addWidget(lbl)
         head.addStretch(1)
         if extra is not None:
@@ -456,9 +497,13 @@ def help_badge(text: str) -> QtWidgets.QLabel:
     badge = QtWidgets.QLabel("?")
     badge.setObjectName("HelpBadge")
     badge.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-    badge.setFixedSize(18, 18)
+    badge.setFixedSize(22, 22)               # a target of 24 px with its margin
+    badge.setContentsMargins(0, 0, 0, 0)
     badge.setToolTip(text)
     badge.setCursor(QtCore.Qt.CursorShape.WhatsThisCursor)
+    # A click shows the text too (a tooltip alone waits for the hover).
+    badge.mousePressEvent = lambda e: QtWidgets.QToolTip.showText(
+        badge.mapToGlobal(QtCore.QPoint(0, badge.height())), badge.toolTip(), badge)
     return badge
 
 

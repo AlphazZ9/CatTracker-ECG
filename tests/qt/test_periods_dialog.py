@@ -67,7 +67,7 @@ def test_noisy_region_is_left_out_of_analyze(qtbot, window, monkeypatch):
 
 @pytest.mark.skipif(not analysis.NK_AVAILABLE, reason="neurokit2 not installed")
 def test_mark_noise_drag_and_right_click(qtbot, window):
-    """DetectionController's Mark Noise: a drag adds a region (rounded to
+    """DetectionController's Mark noise: a drag adds a region (rounded to
     1 ms, sorted, shorter than 50 ms ignored); a right click inside removes it."""
     window.open_path(str(FIXTURE), check_session=False)
     window.detection.detect()
@@ -85,7 +85,7 @@ def test_mark_noise_drag_and_right_click(qtbot, window):
     peaks_before = window.recording.detection.rpeaks_ok.copy()
     det._clicked(2.5, "right")
     assert len(window.recording.analysis.noise_regions) == 1
-    det._clicked(20.0, "left")                # no peak edit while Mark Noise is on
+    det._clicked(20.0, "left")                # no peak edit while Mark noise is on
     assert (window.recording.detection.rpeaks_ok == peaks_before).all()
 
 

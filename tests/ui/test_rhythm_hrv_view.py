@@ -156,7 +156,7 @@ def test_hr_note_states_the_percentile_range_the_code_uses(recording):
     _sig, _fs, _rp, r = recording
     t = build_metric_table(r)
     note = next(c for c in rhythm_cards(t) if c.key == "hr").note
-    assert note == f"2–98 %: {r['hr']['min']:.0f}–{r['hr']['max']:.0f}"
+    assert note == f"2nd–98th percentile: {r['hr']['min']:.0f}–{r['hr']['max']:.0f}"
 
 
 # ── curated table / Show all ─────────────────────────────────────────────

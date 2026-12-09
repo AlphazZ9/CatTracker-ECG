@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """The ML detector's training examples: one action adds / removes / updates
-the open recording as an example, right away; Save Session only refreshes an
+the open recording as an example, right away; Save session only refreshes an
 existing example whose peaks changed; the status is in plain words; the
 training dialog lists the examples (each removable) and gates Train; Method =
 ML Detector without a model says what to do."""
@@ -260,7 +260,7 @@ def test_save_session_does_not_add_or_remove_examples(tmp_path, cache, monkeypat
     app = _app(path, sig, rp)
     ctrl = SessionController(app)
     calls: list = []
-    # Not an example: Save Session leaves the training set alone.
+    # Not an example: Save session leaves the training set alone.
     _save(ctrl, app, monkeypatch, calls)
     assert calls == [] and ml_detector.list_training_files() == []
     # An example, peaks unchanged: no rewrite.
@@ -342,7 +342,7 @@ def test_status_line_says_what_to_do_when_ml_is_chosen_without_a_model():
 
 
 def test_remove_waits_while_a_job_may_write_the_example(tmp_path, cache, monkeypatch):
-    """A running Add / Update / Save Session writes the .npz (and the flag)
+    """A running Add / Update / Save session writes the .npz (and the flag)
     at its end: a removal meanwhile would be undone, so it is refused."""
     monkeypatch.setattr(sc_module, "_DB_AVAILABLE", False)
     sig, rp = _ecg()

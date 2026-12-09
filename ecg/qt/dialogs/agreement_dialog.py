@@ -38,7 +38,7 @@ class AgreementDialog(QtWidgets.QDialog):
 
         head = QtWidgets.QLabel(f"{pct:.0f}% of {n_beats} beats confirmed by ≥ 1 other method"
                                 f"  ·  {n_disagree} unconfirmed")
-        head.setStyleSheet(f"color: {agreement_color(n_disagree, pct)}; font-weight: 600;")
+        head.setStyleSheet(f"color: {theme.readable(agreement_color(n_disagree, pct))}; font-weight: 600;")
         lay.addWidget(head)
 
         box = QtWidgets.QGroupBox("Methods compared")
@@ -79,7 +79,7 @@ class AgreementDialog(QtWidgets.QDialog):
         if not self.times:
             ok = QtWidgets.QLabel("✔  Every accepted beat was confirmed by at least one "
                                   "other method.")
-            ok.setStyleSheet(f"color: {p.GREEN};")
+            ok.setStyleSheet(f"color: {theme.readable(p.GREEN)};")
             lay.addWidget(ok)
             lay.addStretch(1)
         else:

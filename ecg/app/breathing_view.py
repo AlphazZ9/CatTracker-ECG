@@ -6,7 +6,7 @@ The Breathing tab's figures and the helpers they read, toolkit-free (the Tk
 version's ecg.ui.tab_breathing, its module-level part): the trace with the
 bursts and the activity envelope, the breathing rate over the recording
 (with the heart rate), the distributions with the two rules that flag a
-doubt, the rates around events, and the edit previews drawn under the mouse.
+flagged breath, the rates around events, and the edit previews drawn under the mouse.
 The Qt tab is ecg.qt.tabs.breathing_tab.
 """
 from __future__ import annotations
@@ -45,12 +45,12 @@ _TILES = (
     ("br_iv_rmssd", "Interval RMSSD", "ms", "{:.0f}"),
     ("br_burst_ms", "Burst duration", "ms", "{:.0f}"),
     ("rsa_bpm", "HR swing / breath", "bpm", "{:.1f}"),
-    ("review", "Doubts", "", "{:.0f}"),
+    ("review", "Flagged breaths", "", "{:.0f}"),
 )
 LONG_RULE = f"interval ≥ {resp.LONG_FACTOR:g}× the median of the ~9 around it"
 LARGE_RULE = f"burst ≥ {resp.LARGE_FACTOR:g}× the median amplitude"
 KIND_NAME = {"interval": "long interval", "burst": "large burst"}
-FLAG_COL = "#B26A00"      # a doubt (amber, dark)
+FLAG_COL = "#B26A00"      # a flagged breath (amber, dark)
 ANNOTATE = ("Off", "Breath", "Noise")    # what a click / a drag on the trace does
 NOISE_MIN_S = 0.05        # a shorter drag in Noise mode is a click
 BR_REFIND_MS = 600        # the breaths found again this long after the noise changed
@@ -65,12 +65,12 @@ HELP = (
     "with the clearest breathing rhythm and the sensitivity k giving one regular "
     "burst per cycle. Find breaths uses the settings as typed (lower k finds weaker "
     "bursts).\n\n"
-    "Doubts: the breathing is irregular at places, and two rules point them out: a "
+    "Flagged breaths: the breathing is irregular at places, and two rules point them out: a "
     "long interval (at least "
     f"{resp.LONG_FACTOR:g}× the median of the ~9 intervals around it: a missed burst, a "
     "gap) and a large burst (at least "
     f"{resp.LARGE_FACTOR:g}× the median amplitude: a deep breath, or noise from a "
-    "movement or the cable). The Doubts bar only shows where they are (◀ ▶); what "
+    "movement or the cable). The Flagged breaths bar only shows where they are (◀ ▶); what "
     "you see there you settle by annotating.\n\n"
     "Annotate (Trace view): Breath — a click where a breath was missed adds one, on "
     "the top of the activity nearby; a click on a breath (its dot) removes it. "
@@ -82,8 +82,8 @@ HELP = (
     "removed breaths, the bar says how much correcting the detection needed: the "
     "share of your breaths it found, and of its own the share you kept.\n\n"
     "Keys: A add the possible breath (circled in orange in a long interval), "
-    "← → the previous / next doubt.\n\n"
-    "Save Session keeps the settings and your annotations; the breaths are found "
+    "← → the previous / next flagged breath.\n\n"
+    "Save session keeps the settings and your annotations; the breaths are found "
     "again with them when the tab opens."
 )
 
@@ -96,7 +96,7 @@ def recording_inputs(app: "Any") -> "tuple[np.ndarray, float, np.ndarray, float]
     if x is None or not len(x):
         raise ValueError("Open a recording first.")
     if rp is None or not len(rp):
-        raise ValueError("Detect the beats first (Detect Peaks): the breaths are looked "
+        raise ValueError("Detect the beats first (Detect peaks): the breaths are looked "
                          "for between them.")
     t = app.signal.time
     t0 = float(t[0]) if t is not None and len(t) else 0.0
@@ -148,7 +148,7 @@ def _style(ax: Any) -> None:
 
 
 def _cand_look(c: dict, noisy: bool) -> "tuple[str, str]":
-    """(colour, text) of a doubt: still one, or in a noise stretch."""
+    """(colour, text) of a flagged breath: still one, or in a noise stretch."""
     if noisy:
         return NOISE_COL, "in noise"
     return FLAG_COL, KIND_NAME[c["kind"]] + " ?"
@@ -167,7 +167,7 @@ def _legend(ax: Any, handles: "Optional[list]" = None) -> None:
 
 def _cand_handles() -> list:
     from matplotlib.patches import Patch
-    return [Patch(fc="none", ec=FLAG_COL, hatch="///", label="doubt"),
+    return [Patch(fc="none", ec=FLAG_COL, hatch="///", label="flagged breath"),
             Patch(fc=NOISE_COL, alpha=0.25, ec=NOISE_COL, hatch="xx", label="noise")]
 
 
@@ -199,7 +199,7 @@ def draw_trace(fig: Any, res: "resp.Breaths", x: np.ndarray, fs: float, t0: floa
                edits: "Sequence[dict]" = (), width: float = VIEW_S) -> None:
     """The ECG with the bursts (shaded) and the activity envelope with one dot
     per breath, *view* .. *view* + *width* s from the trace start; the flagged
-    doubts, the noise stretches and the annotations."""
+    flagged breaths, the noise stretches and the annotations."""
     P = th.PLOT
     gs = fig.add_gridspec(2, 1, height_ratios=(1.15, 1.0))
     ax1 = fig.add_subplot(gs[0])

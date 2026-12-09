@@ -4,7 +4,7 @@ tools/capture_screenshots.py -- retake the User Guide screenshots.
 
 Runs the Qt interface headless (offscreen platform) on the synthetic
 recording tests/fixtures/synthetic_mouse_ecg.mat (150 s) with two
-"Stimulus" annotations (50 s and 100 s): Detect Peaks, Analyze, Measure
+"Stimulus" annotations (50 s and 100 s): Detect peaks, Analyze, Measure
 intervals, Classify events, Epochs, Sliding, Autonomic and Event-locked,
 then grabs each view into docs/screenshots/ at a device pixel ratio of 2.
 
@@ -29,7 +29,7 @@ os.environ.setdefault("QT_SCALE_FACTOR", "2")      # grabs at a device pixel rat
 
 FIXTURE = ROOT / "tests" / "fixtures" / "synthetic_mouse_ecg.mat"
 WIDTH, HEIGHT = 1440, 900                           # main window, logical pixels
-STIMULI = [{"t_start": t, "t_end": t + 10.0, "label": "Stimulus", "color": "#E53935"}
+STIMULI = [{"t_start": t, "t_end": t + 10.0, "label": "Stimulus", "color": "#00838F"}
            for t in (50.0, 100.0)]
 
 
@@ -113,10 +113,10 @@ def main(argv=None) -> int:
     a.annotations[:] = [dict(s) for s in STIMULI]
     w.detection.annotations_changed()
 
-    # ── Detect Peaks, Analyze ──
+    # ── Detect peaks, Analyze ──
     w.detection.cb_method.setCurrentIndex(0)                    # Auto (NeuroKit2)
     w.detection.detect()
-    wait(lambda: rec.detection.rpeaks_ok is not None, "Detect Peaks")
+    wait(lambda: rec.detection.rpeaks_ok is not None, "Detect peaks")
     w.analyze()
     wait(lambda: status() == "Analysis done", "Analyze")
     wait(lambda: not w._active, "Frequency / Non-linear")

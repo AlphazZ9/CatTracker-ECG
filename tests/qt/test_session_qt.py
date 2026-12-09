@@ -1,4 +1,4 @@
-"""Save Session / restore in the Qt interface: the session file is the Tk
+"""Save session / restore in the Qt interface: the session file is the Tk
 one (same writer), and restoring it gives back the peaks, the hand edits,
 the noisy regions, the settings and the results exactly."""
 from pathlib import Path

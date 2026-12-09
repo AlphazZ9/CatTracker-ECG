@@ -1,5 +1,5 @@
 """The Settings dialog: its defaults are the Tk ones, and its fields reach
-the Detect Peaks parameters and the HRV RR bounds through the same reader
+the Detect peaks parameters and the HRV RR bounds through the same reader
 (FilterParams.from_widgets / AnalysisController.hrv_rr_bounds)."""
 import pytest
 

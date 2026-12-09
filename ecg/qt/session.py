@@ -2,7 +2,7 @@
 """
 ecg.qt.session
 --------------
-Save Session / restore a saved session in the Qt interface.
+Save session / restore a saved session in the Qt interface.
 
 The session file is written and read by the Tk interface's own code, so a
 session saved by one interface opens in the other:
@@ -64,7 +64,7 @@ class QtSession:
         self.ctrl = SessionController(host)
         self.saved_at: Optional[str] = None
 
-    # ── Save Session ────────────────────────────────────────
+    # ── Save session ────────────────────────────────────────
     def save(self) -> None:
         win = self.win
         rec = win.recording
@@ -72,7 +72,7 @@ class QtSession:
             QtWidgets.QMessageBox.warning(win, "No file", "Open a file first.")
             return
         if rec.signal.filtered is None:
-            QtWidgets.QMessageBox.warning(win, "Not ready", "Click Detect Peaks first.")
+            QtWidgets.QMessageBox.warning(win, "Not ready", "Click Detect peaks first.")
             return
         host = win.figures
         host.session.verified_for_training = self.ctrl.is_training_example(
@@ -80,12 +80,12 @@ class QtSession:
         state = self.ctrl.collect_session_state()
         snap = self.ctrl.save_snapshot()
         gen = win.generation
-        win.run_job("Save Session", self.ctrl.save_session_worker, state, rec.signal.filepath,
+        win.run_job("Save session", self.ctrl.save_session_worker, state, rec.signal.filepath,
                     rec.signal.filtered, "", snap, progress=False,
                     on_done=lambda result: self._saved(result, gen))
 
     def save_now(self) -> bool:
-        """Save Session on the main thread (the quit / open prompt, which
+        """Save session on the main thread (the quit / open prompt, which
         cannot wait for a job). True when saved."""
         rec = self.win.recording
         if rec.signal.filepath is None or rec.signal.filtered is None:
@@ -97,7 +97,7 @@ class QtSession:
                                                    self.ctrl.save_snapshot())
         except Exception as exc:
             import traceback
-            self.win.errors.report("Save Session failed", str(exc), traceback.format_exc())
+            self.win.errors.report("Save session failed", str(exc), traceback.format_exc())
             return False
         self._saved(result, self.win.generation)
         return True
@@ -128,7 +128,7 @@ class QtSession:
                 "A saved analysis was found for this file:\n\n"
                 f"  Saved:  {state.get('saved_at', 'unknown time')}\n"
                 f"  Beats:  {state.get('n_beats', '?')}\n\n"
-                "Restore it?  (No = load raw signal — click Detect Peaks to re-run)")
+                "Restore it?  (No = load raw signal — click Detect peaks to re-run)")
             if answer != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
         if gen != self.win.generation:

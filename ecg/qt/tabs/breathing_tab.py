@@ -7,9 +7,9 @@ found as the bursts of fast activity between the beats
 (ecg.experimental.respiration), the settings auto-tuned for the recording,
 the summary tiles, and four views -- the trace with the bursts and the
 activity envelope, the breathing rate over time (with the heart rate), the
-distributions with the two rules that flag a doubt, and the rates around
+distributions with the two rules that flag a breath, and the rates around
 the annotated events. Annotate Breath adds or removes a breath with a click,
-Annotate Noise marks a noisy stretch with a drag; the doubts bar steps
+Annotate Noise marks a noisy stretch with a drag; the flagged breaths bar steps
 through what the rules flagged.
 
 The breaths are kept in recording.analysis.breathing for Compare segments
@@ -47,7 +47,7 @@ STALE = "found on earlier peaks: Find breaths again"
 
 
 def _warn_css() -> str:
-    return f"color: {theme.current().ORANGE};"
+    return f"color: {theme.readable(theme.current().ORANGE)};"
 
 
 def _small_button(text: str, tip: str = "", width: int = 0) -> QtWidgets.QPushButton:
@@ -160,7 +160,7 @@ class BreathingTab(QtWidgets.QWidget):
         self.btn_csv.clicked.connect(self.export_csv)
         self.btn_help = QtWidgets.QPushButton("?")
         self.btn_help.setFixedWidth(30)
-        self.btn_help.setToolTip("How the breaths are found, the doubts and the annotations")
+        self.btn_help.setToolTip("How the breaths are found, the flagged breaths and the annotations")
         self.btn_help.clicked.connect(self.show_help)
         for b in (self.btn_tune, self.btn_run, self.btn_csv, self.btn_help):
             bar.addWidget(b)
@@ -180,7 +180,7 @@ class BreathingTab(QtWidgets.QWidget):
             if key == "review":
                 t.clicked = self.goto_todo
                 t.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-                t.setToolTip("Click: the first doubt outside noise")
+                t.setToolTip("Click: the first flagged breath outside noise")
             tiles.addWidget(t, 3 if key == "review" else 2)
             self.tiles[key] = t
         lay.addLayout(tiles)
@@ -281,16 +281,16 @@ class BreathingTab(QtWidgets.QWidget):
         row2.addWidget(self.seg_annotate)
         pl.addLayout(row2)
 
-        # Doubts bar: where the rules see something odd, one at a time
+        # Flagged breaths bar: where the rules see something odd, one at a time
         self.check = QtWidgets.QFrame(objectName="Warning")
         ck = QtWidgets.QHBoxLayout(self.check)
         ck.setContentsMargins(10, 4, 10, 4)
         ck.setSpacing(6)
-        head = _label("DOUBTS")
+        head = _label("FLAGGED BREATHS")
         head.setStyleSheet("font-weight: 700;")
         ck.addWidget(head)
         for text, d in (("◀", -1), ("▶", 1)):
-            b = _small_button(text, "The previous / next doubt (← →)", 32)
+            b = _small_button(text, "The previous / next flagged breath (← →)", 32)
             b.clicked.connect(lambda _c=False, d=d: self.goto(d))
             ck.addWidget(b)
         self.lbl_cand = QtWidgets.QLabel("")
@@ -455,7 +455,7 @@ class BreathingTab(QtWidgets.QWidget):
 
     # ── refresh ───────────────────────────────────────────────────
     def refresh(self, quick: bool = False) -> None:
-        """The tiles, the doubts bar, the status and the figure. *quick*
+        """The tiles, the flagged breaths bar, the status and the figure. *quick*
         (after an edit): the coupling tile follows a moment later."""
         state = self.state()
         if state != OUT_OF_DATE:
@@ -482,7 +482,7 @@ class BreathingTab(QtWidgets.QWidget):
             if key == "review":
                 tile.note.setText(f"of {len(cands)} flagged · {n_noise} in noise" if cands
                                   else "nothing flagged")
-                tile.setToolTip("Click: the first doubt outside noise\n"
+                tile.setToolTip("Click: the first flagged breath outside noise\n"
                                 f"{bv.LONG_RULE}\n{bv.LARGE_RULE}")
                 tile.value.setStyleSheet(_warn_css() if n_todo else "")
         self.btn_csv.setEnabled(res is not None and res.n > 0)
@@ -932,7 +932,7 @@ class BreathingTab(QtWidgets.QWidget):
         return (f"detection found {100 * sc['sensitivity']:.0f} % of your breaths, "
                 f"{100 * sc['ppv']:.0f} % of its own kept")
 
-    # ── the doubts ────────────────────────────────────────────────
+    # ── the flagged breaths ────────────────────────────────────────────────
     def cand(self) -> "Optional[dict]":
         cands = resp.candidates(self.current())
         if not cands:
@@ -955,14 +955,14 @@ class BreathingTab(QtWidgets.QWidget):
                               f"{len(cands)} · {self.t0() + c['t']:.2f} s · {what}"
                               + (" · in noise" if noisy else ""))
         self.lbl_cand.setProperty("muted", noisy)
-        self.lbl_cand.setStyleSheet("" if noisy else f"color: {bv.FLAG_COL}; font-weight: 600;")
+        self.lbl_cand.setStyleSheet("" if noisy else f"color: {theme.readable(bv.FLAG_COL)}; font-weight: 600;")
         self.btn_maybe.setVisible(c.get("maybe") is not None and not noisy)
         n_todo = sum(not resp.in_noise(k, spans) for k in cands)
-        self.lbl_left.setText(f"{n_todo} doubt{'s' if n_todo != 1 else ''} outside noise · "
-                              "keys ← → A" if n_todo else "every doubt is in noise")
+        self.lbl_left.setText(f"{n_todo} flagged breath{'s' if n_todo != 1 else ''} outside noise · "
+                              "keys ← → A" if n_todo else "every flagged breath is in noise")
 
     def goto(self, d: int, idx: "Optional[int]" = None, refresh: bool = False) -> None:
-        """The previous / next doubt (or the one at *idx*), in the middle of
+        """The previous / next flagged breath (or the one at *idx*), in the middle of
         the trace."""
         cands = resp.candidates(self.current())
         if not cands:
@@ -981,7 +981,7 @@ class BreathingTab(QtWidgets.QWidget):
         self.draw()
 
     def goto_todo(self, refresh: bool = False) -> None:
-        """The first doubt outside noise (else the first one)."""
+        """The first flagged breath outside noise (else the first one)."""
         cands = resp.candidates(self.current())
         if not cands:
             if refresh:
@@ -992,7 +992,7 @@ class BreathingTab(QtWidgets.QWidget):
         self.goto(0, (todo or [0])[0], refresh=refresh)
 
     def key(self, key: str) -> bool:
-        """← → the previous / next doubt (none: the trace, one window); A the
+        """← → the previous / next flagged breath (none: the trace, one window); A the
         possible breath of the long interval shown. True: handled."""
         has = bool(resp.candidates(self.current()))
         if key in ("Left", "Right"):
@@ -1009,7 +1009,7 @@ class BreathingTab(QtWidgets.QWidget):
 
     def add_maybe(self) -> None:
         """Add the possible breath of the long interval shown (an edit, undone
-        with Undo), then the next doubt outside noise."""
+        with Undo), then the next flagged breath outside noise."""
         c = self.cand()
         if c is None or c.get("maybe") is None:
             return
@@ -1131,7 +1131,7 @@ class BreathingTab(QtWidgets.QWidget):
         review = self.review()
         spans = resp.noise_spans(review)
         for c in resp.candidates(res):
-            st = "in noise" if resp.in_noise(c, spans) else "doubt"
+            st = "in noise" if resp.in_noise(c, spans) else "flagged breath"
             (iv_s if c["kind"] == "interval" else burst_s)[c["i"]] = st
         b_ok, i_ok, _n = (resp.kept(res, review) if res is not None and res.n
                           else (np.ones(0, bool), np.ones(0, bool), 0))

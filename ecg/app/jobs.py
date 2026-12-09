@@ -20,7 +20,7 @@ def recording_changed(app: Any, gen: int, what: str, msg: "str | None" = None) -
 
     The one shared guard for background jobs: *gen* is ``app._generation``
     captured on the main thread when the job started; reset_for_new_file()
-    (opening another file) and a fresh load / Detect Peaks bump it. A job
+    (opening another file) and a fresh load / Detect peaks bump it. A job
     whose result lands after that must not write it into the new
     recording's state -- it would show (and later save) the old file's
     signal, peaks or results under the new file's name. Logs the drop and

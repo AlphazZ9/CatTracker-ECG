@@ -58,7 +58,7 @@ _TRUSTED_SKOPS_TYPES = {"sklearn.tree._tree.Tree"}
 
 # In-process cache for MLPeakModel.load(), keyed on MODEL_PATH's mtime.
 # Without this, every refresh_ml_status() call -- fired on the ML Detector
-# combobox selection, at startup, and after every Save Session -- pays a
+# combobox selection, at startup, and after every Save session -- pays a
 # full joblib unpickle of the trained estimator just to read two floats off
 # its meta dict. mtime-keyed rather than time-based so a retrain (which
 # rewrites MODEL_PATH via save()) still invalidates it correctly.
@@ -80,7 +80,7 @@ NO_MODEL_MESSAGE = (
     "then click Train model")
 
 
-# Status-bar text of Detect Peaks with the ML Detector and no trained model
+# Status-bar text of Detect peaks with the ML Detector and no trained model
 # (ecg.core.pipeline.detect_candidates). The status bar is too narrow on a
 # laptop screen for the whole how-to: it only points at the ML detector…
 # dialog of the header, which says what to do (ecg.qt.dialogs.ml_training).

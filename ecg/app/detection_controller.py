@@ -161,7 +161,7 @@ class DetectionController:
 
         # ML Detector needs a trained model before it can run. A host with an
         # ML status line (lbl_ml_status: the former Tk section; the Qt
-        # interface has the ML detector… dialog instead, and Detect Peaks
+        # interface has the ML detector… dialog instead, and Detect peaks
         # reports NO_MODEL_STATUS) refreshes it on every change, and choosing
         # the method without a model opens it and says what to do.
         if getattr(self.app, "lbl_ml_status", None) is not None:
@@ -303,10 +303,10 @@ class DetectionController:
         """Toggle the click-to-exclude edit mode on/off."""
         self.app.detection.edit_mode = not self.app.detection.edit_mode
         if self.app.detection.edit_mode:
-            self.app.btn_edit_mode.configure(text="Edit Mode ON", **toggle_style(True, warn=True))
+            self.app.btn_edit_mode.configure(text="Edit mode on", **toggle_style(True, warn=True))
             self.app.lbl_edit_hint.pack(side="left", padx=(4, 0))  # SPACE_S in app.py
         else:
-            self.app.btn_edit_mode.configure(text="Edit Peaks", **toggle_style(False))
+            self.app.btn_edit_mode.configure(text="Edit peaks", **toggle_style(False))
             self.app.lbl_edit_hint.pack_forget()
             if self.app.detection.edit_noise_mode:
                 self.toggle_noise_mode()
@@ -315,17 +315,17 @@ class DetectionController:
                 self.app.detection.edit_free_placement = False
                 try:
                     self.app.btn_free_placement.configure(
-                        text="Free Placement", **toggle_style(False))
+                        text="Free placement", **toggle_style(False))
                 except Exception as e:
                     log.debug("free-placement button not reset: %s", e)
         if self.app.signal.filtered is not None:
             self.app._draw_detail(self.app.ui.nav_pos)
 
-    # ── Mark Noise: drag over a stretch too noisy to trust ───────────────
+    # ── Mark noise: drag over a stretch too noisy to trust ───────────────
     NOISE_MIN_S = 0.05          # a shorter drag is a click, not a region
 
     def toggle_noise_mode(self) -> None:
-        """Mark Noise on/off. On, a left drag on the detail view marks a noisy
+        """Mark noise on/off. On, a left drag on the detail view marks a noisy
         region (its RR intervals left out of HR / HRV) and a right-click on
         one removes it; peak editing waits until it is off. Turns Edit mode
         on when needed."""
@@ -337,14 +337,14 @@ class DetectionController:
             if not det.edit_mode:
                 self.toggle_edit_mode()
             if btn is not None:
-                btn.configure(text="Mark Noise ON", **toggle_style(True, warn=True))
+                btn.configure(text="Mark noise ON", **toggle_style(True, warn=True))
             self.app._set_status(
-                "Mark Noise ON — drag over a noisy stretch to leave its RR intervals out of "
+                "Mark noise ON — drag over a noisy stretch to leave its RR intervals out of "
                 "HR / HRV; right-click a noisy region to remove it.", ORANGE)
         else:
             if btn is not None:
-                btn.configure(text="Mark Noise", **toggle_style(False))
-            self.app._set_status("Mark Noise OFF — clicks edit peaks again.", MUTED)
+                btn.configure(text="Mark noise", **toggle_style(False))
+            self.app._set_status("Mark noise OFF — clicks edit peaks again.", MUTED)
 
     def _noise_press(self, event) -> None:
         t = float(event.xdata)
@@ -418,13 +418,13 @@ class DetectionController:
         self.app.detection.edit_free_placement = not self.app.detection.edit_free_placement
         if self.app.detection.edit_free_placement:
             self.app.btn_free_placement.configure(
-                text="Free Placement ON", **toggle_style(True, warn=True))
+                text="Free placement ON", **toggle_style(True, warn=True))
             self.app._set_status(
-                "Free Placement ON — R-click places a peak at the exact click position, "
+                "Free placement ON — R-click places a peak at the exact click position, "
                 "no snapping, no proximity guard.", ORANGE)
         else:
-            self.app.btn_free_placement.configure(text="Free Placement", **toggle_style(False))
-            self.app._set_status("Free Placement OFF — normal proximity guard restored.", MUTED)
+            self.app.btn_free_placement.configure(text="Free placement", **toggle_style(False))
+            self.app._set_status("Free placement OFF — normal proximity guard restored.", MUTED)
 
     def clear_manual_exclusions(self) -> None:
         """Re-include all manually excluded peaks, remove all manually added peaks."""
@@ -668,7 +668,7 @@ class DetectionController:
         """
         if self.app.signal.filtered is None or self.app.detection.rpeaks_ok is None \
                 or len(self.app.detection.rpeaks_ok) == 0:
-            messagebox.showwarning("Not ready", "Click Detect Peaks first.")
+            messagebox.showwarning("Not ready", "Click Detect peaks first.")
             return
 
         # Snapshot on the main thread -- the worker runs in a background

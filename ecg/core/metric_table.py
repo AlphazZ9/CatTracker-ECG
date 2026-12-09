@@ -495,7 +495,7 @@ def _event_rows(events: "Optional[list]", summary: "Optional[dict]") -> "list[Me
                            tier=TIER_ALL, decimals=0) for k, c in sorted(kinds.items())]
     if summary:
         span = summary.get("span_s")
-        text = f"{float(span):.1f} s analysed" if span is not None else ""
+        text = f"{float(span):.1f} s analyzed" if span is not None else ""
         for k, label, unit, dec in (
                 ("n_premature", "Premature beats", "beats", 0),
                 ("n_isolated", "Isolated premature beats", "beats", 0),
@@ -687,7 +687,7 @@ _RESULT_KEYS = {
 
 def report_module_of(row: MetricRow) -> "Optional[str]":
     """The Report line a row goes out with; None for what every export states
-    (the artifact correction and the analysed duration: provenance)."""
+    (the artifact correction and the analyzed duration: provenance)."""
     if row.key.startswith("artifact.") or row.key == "core.duration_s":
         return None
     if row.key.startswith("quality."):
@@ -875,6 +875,13 @@ def _module_note(t: MetricTable, module: str) -> str:
     return (row.note if row is not None else "") or "not computed"
 
 
+def _ordinal(x: float) -> str:
+    """2 -> "2nd", 98 -> "98th" (the percentiles of the HR card)."""
+    n = int(round(x))
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
 def rhythm_cards(t: MetricTable) -> "list[RhythmCard]":
     """The six KPI cards. Notes say what the code does: the HR range is the
     2nd–98th percentile of the instantaneous HR (HR_RANGE_PCTL), not its extremes."""
@@ -886,7 +893,8 @@ def rhythm_cards(t: MetricTable) -> "list[RhythmCard]":
     pairs = t.row("hrv_time.HRV_RMSSD")
     return [
         card("hr", "Heart rate", "hr.mean",
-             f"{lo:g}–{hi:g} %: {metric_text(t, 'hr.min')}–{metric_text(t, 'hr.max')}"),
+             f"{_ordinal(lo)}–{_ordinal(hi)} percentile: "
+             f"{metric_text(t, 'hr.min')}–{metric_text(t, 'hr.max')}"),
         card("sdnn", "SDNN", "hrv_time.HRV_SDNN",
              f"{n_valid} valid RR" if n_valid is not None else MISSING),
         card("rmssd", "RMSSD", "hrv_time.HRV_RMSSD",

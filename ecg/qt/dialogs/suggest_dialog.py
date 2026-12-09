@@ -100,7 +100,7 @@ class SuggestDialog(QtWidgets.QDialog):
         self.suggestions = []
         if isinstance(result, str):
             self.lbl.setText(result)
-            self.lbl.setStyleSheet(f"color: {theme.current().ORANGE};")
+            self.lbl.setStyleSheet(f"color: {theme.readable(theme.current().ORANGE)};")
             return
         found, read = result[0], result[1]
         keys = result[2] if len(result) > 2 else {}

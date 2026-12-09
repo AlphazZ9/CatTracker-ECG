@@ -87,7 +87,7 @@ class SignalController:
         fields if set, and z-score normalised purely for display scale.
 
         This is what runs automatically when a file is opened.  The user
-        must click '1 ▶ Preview Detection' to run the actual DSP + detection
+        must click '1 ▶ Preview detection' to run the actual DSP + detection
         pipeline (see _preview / _preview_worker).
         """
         if not self.app.signal.filepath:
@@ -170,7 +170,7 @@ class SignalController:
         detection/filtering field at None — signal_flt, all_cands,
         rpeaks_ok, thresh_amp, etc. — so the rest of the app's existing
         "not previewed yet" guards (which already check for None) behave
-        correctly until the user clicks Preview Detection.
+        correctly until the user clicks Preview detection.
 
         *gen* is the recording generation the load started on (None: no
         check): another file opened meanwhile owns the state now.
@@ -247,7 +247,7 @@ class SignalController:
 
         if self.app.lbl_npeaks is not None:
             self.app.lbl_npeaks.configure(  # type: ignore[union-attr]
-                text="Peaks detected: — (click Detect Peaks)", text_color=MUTED)
+                text="Peaks detected: — (click Detect peaks)", text_color=MUTED)
         if self.app.btn_review_art is not None:
             self.app._set_review_artifacts_enabled(False)
         self.app.detection.agreement_disagree_samples = None
@@ -266,7 +266,7 @@ class SignalController:
         kept = f"{kept[5:]}  ·  " if kept else ""
         self.app._set_status(
             f"{kept}Raw signal loaded — {dur:.0f} s  |  {fs} Hz  "
-            "→ click Detect Peaks to filter and find R-peaks.",
+            "→ click Detect peaks to filter and find R-peaks.",
             ORANGE if kept else BLUE)
         self.app.tabs.set(TAB_DETECTION)
         self.app._update_ann_count()
@@ -284,7 +284,7 @@ class SignalController:
         self.app._show_window_in_entries()
         if self.app.lbl_analysis_window is not None:
             self.app.lbl_analysis_window.configure(  # type: ignore[union-attr]
-                text=f"Raw signal loaded  ·  {dur:.1f} s  ·  not yet analysed",
+                text=f"Raw signal loaded  ·  {dur:.1f} s  ·  not yet analyzed",
                 text_color=MUTED)
 
     def preview(self, then_analyze: bool = False) -> None:
@@ -299,7 +299,7 @@ class SignalController:
             # Nothing loaded yet -- open the file picker directly rather
             # than just telling the user to. then_analyze is dropped here:
             # the user still has to trigger detection once a file is
-            # chosen, same as clicking Detect Peaks by hand.
+            # chosen, same as clicking Detect peaks by hand.
             self.app._open_file()
             return
         # Snapshot widget values on the main thread before spawning background work.
@@ -319,7 +319,7 @@ class SignalController:
     def preview_worker(self, params: dict) -> dict:
         """Background worker — MUST NOT write to self.
 
-        Detect Peaks on the current file: ecg.services.detection_service.
+        Detect peaks on the current file: ecg.services.detection_service.
         load_and_detect, which returns a plain data bundle. All
         instance-variable writes happen in ``_on_preview_done`` on the main
         thread, preventing data races with Tk resize/redraw callbacks.
@@ -368,7 +368,7 @@ class SignalController:
         *gen* is the recording generation the detection started on (None: no
         check): another file opened meanwhile owns the state now.
         """
-        if gen is not None and recording_changed(self.app, gen, "Detect Peaks"):
+        if gen is not None and recording_changed(self.app, gen, "Detect peaks"):
             return
         fs        = bundle["fs"]
         sig_raw   = bundle["signal_raw"]
@@ -505,7 +505,7 @@ class SignalController:
         if self.app.btn_review_art is not None:
             self.app._set_review_artifacts_enabled(n > 4)
         # Same rule as after a threshold change (run_detection): the check
-        # needs peaks only. Detect Peaks used to leave it disabled until then.
+        # needs peaks only. Detect peaks used to leave it disabled until then.
         if self.app.btn_check_agreement is not None:
             self.app._set_check_agreement_enabled(n > 4)
         self.app._update_signal_quality(self.app.detection.rpeaks_ok)  # type: ignore[union-attr]
@@ -689,7 +689,7 @@ class SignalController:
         (HP/LP cutoffs, notch, clean method) — never on the full recording.
         This is intentionally cheap: it never touches ``self.app.signal.filtered``
         or any detection state, so it's safe to recompute on every redraw
-        without affecting Preview Detection / Run Full Analysis results.
+        without affecting Preview detection / Run Full Analysis results.
 
         Returns (t_slice, raw_slice_norm, filt_slice_norm), or None if the
         raw signal isn't loaded yet or the window is too short to filter.
@@ -722,11 +722,11 @@ class SignalController:
         Bound to HP/LP entry <Return>/<FocusOut> and notch/clean-method
         changes — the preview segment isn't auto-reactive to keystrokes,
         only re-evaluated on these discrete commit events, matching how
-        the rest of the sidebar (Preview Detection button) already works.
+        the rest of the sidebar (Preview detection button) already works.
 
         Deliberately a no-op when `filter_preview_on` is False -- editing
         lp/hp/notch/clean-method has no visible effect until the user
-        enables "Preview filter effect" or clicks "Preview Detection". This
+        enables "Preview filter effect" or clicks "Preview detection". This
         is the existing convention, not a bug: any new filter widget should
         call this same method on change (see ent_lp/ent_hp/sw_notch/cb_clean
         bindings in app.py's FILTERS section) rather than forcing the

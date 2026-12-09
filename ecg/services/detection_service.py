@@ -2,7 +2,7 @@
 """
 ecg.services.detection_service
 ------------------------------
-Detect Peaks without the UI: load the recording, crop it, read its Spike2
+Detect peaks without the UI: load the recording, crop it, read its Spike2
 markers, prepare the signal (ecg.core.pipeline) and keep the candidates over
 the threshold.
 
@@ -54,7 +54,7 @@ def load_raw(path: str, params: dict,
 
 def load_and_detect(path: str, params: dict,
                     progress_cb: "Optional[Callable[[int, str], None]]" = None) -> dict:
-    """Detect Peaks on the recording at *path* with the parameter snapshot
+    """Detect peaks on the recording at *path* with the parameter snapshot
     *params* (FilterParams.to_dict() keys, plus sg_window_ms): the sampling
     rate read from the file when it has one (else params["fs"]), the time
     crop params["t_start"] / ["t_end"] (s, 0 = none), the prepared signal and

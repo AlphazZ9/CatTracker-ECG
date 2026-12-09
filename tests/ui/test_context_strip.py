@@ -43,7 +43,7 @@ def _fields(r, **kw):
 
 def test_with_results_the_strip_says_what_they_were_computed_on():
     f = _fields(_results())
-    assert f["head"].text == "Analysed"
+    assert f["head"].text == "Analyzed"
     assert f["window"].text == "Window 0–300 s"
     assert f["beats"].text == "1749 peaks"          # the results', not the current count
     assert f["rr"].text == "RR bounds 66.7–333.3 ms"  # recorded, not the edited entries
@@ -54,7 +54,7 @@ def test_with_results_the_strip_says_what_they_were_computed_on():
 
 def test_without_results_it_says_what_the_next_analyze_would_use():
     f = _fields(None, window=(10.0, 70.5))
-    assert f["head"].text == "Not analysed"
+    assert f["head"].text == "Not analyzed"
     assert f["beats"].text == "1700 peaks"
     assert f["rr"].text == "RR bounds 50.0–400.0 ms"
     assert f["window"].text == "Window 10–70.5 s"

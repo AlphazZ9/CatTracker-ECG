@@ -2,7 +2,7 @@
 """
 ecg.core.pipeline
 -----------------
-Signal preparation and R-peak candidate detection -- what Detect Peaks runs
+Signal preparation and R-peak candidate detection -- what Detect peaks runs
 before the threshold: normalisation, band-pass, notch, NeuroKit2 ecg_clean,
 manual / automatic polarity, then one of the five detectors (Auto,
 SG + Derivative, Wavelet, Envelope Max, ML).

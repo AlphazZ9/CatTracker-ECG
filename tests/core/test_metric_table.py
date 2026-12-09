@@ -276,7 +276,7 @@ def test_series_modules_hold_their_state_and_n():
     assert t.value("events.kind.premature_beat") == 2
     assert t.value("events.n_premature") == 2
     assert t.value("events.premature_per_h") == 7.5
-    assert t.row("events.n_premature").basis_text == "960.0 s analysed"
+    assert t.row("events.n_premature").basis_text == "960.0 s analyzed"
 
 
 def test_frame_form_keeps_raw_values_and_int_counts(results):

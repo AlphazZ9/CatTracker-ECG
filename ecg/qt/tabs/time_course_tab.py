@@ -365,7 +365,8 @@ class TimeCourseTab(QtWidgets.QTabWidget):
         lay.addSpacing(10)
         vrow = QtWidgets.QHBoxLayout()
         head = QtWidgets.QLabel("Recording-level values")
-        head.setProperty("role", "heading")
+        from ecg.qt.widgets.shell import style_heading
+        style_heading(head)
         vrow.addWidget(head)
         vrow.addStretch(1)
         copy = QtWidgets.QPushButton("Copy for Excel")

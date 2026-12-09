@@ -972,7 +972,7 @@ class AnalysisController:
     def sync_arr_edit_btn(self) -> None:
         """The button and hint follow the mode, also on a rebuilt tab."""
         if self.app.analysis.arr_edit_mode:
-            self.app.btn_arr_edit.configure(text="Edit Mode ON", **toggle_style(True, warn=True))
+            self.app.btn_arr_edit.configure(text="Edit mode on", **toggle_style(True, warn=True))
             self.app.lbl_arr_edit_hint.pack(side="left", padx=(SPACE_S, 0))
         else:
             self.app.btn_arr_edit.configure(text="Edit peaks here", **toggle_style(False))
@@ -1713,7 +1713,7 @@ class AnalysisController:
             # modal the user has to dismiss and act on by hand -- preview()
             # opens a file picker first if nothing is loaded yet, then chains
             # straight back into Analyze once detection succeeds.
-            self.app._set_status("No peaks yet — running Detect Peaks first…", ORANGE)
+            self.app._set_status("No peaks yet — running Detect peaks first…", ORANGE)
             self.app.signal_ctrl.preview(then_analyze=True)
             return
         if len(self.app.detection.rpeaks_ok) < 5:
@@ -1740,7 +1740,7 @@ class AnalysisController:
         start_peaks = self.app.detection.rpeaks_ok
         self._mark_running("core", "frequency", "nonlinear")
         self.app._start_async(
-            self.app.btn_run, "Analysing\u2026", "Running HRV analysis\u2026",
+            self.app.btn_run, "Analyzing\u2026", "Running HRV analysis\u2026",
             lambda: self.analysis_worker(params, prev_report),
             lambda bundle: self.on_analysis_done(bundle, gen=gen, start_peaks=start_peaks),
             pass_result=True,
@@ -1758,7 +1758,7 @@ class AnalysisController:
         *prev_report*: see run_core_analysis.
         """
         if self.app.detection.rpeaks_ok is None:
-            raise RuntimeError("No peaks available — click Detect Peaks first.")
+            raise RuntimeError("No peaks available — click Detect peaks first.")
 
         def _prog(pct: int, msg: str) -> None:
             self.app.after(0, lambda p=pct, m=msg: self.app._set_progress(p, m))
@@ -1815,7 +1815,7 @@ class AnalysisController:
 
         # Re-score signal quality now that beat_corr exists -- update_signal_
         # quality() falls back to an RR-regularity heuristic when it's None
-        # (i.e. always, at the earlier Detect Peaks-time call), which reads
+        # (i.e. always, at the earlier Detect peaks-time call), which reads
         # a genuine bradycardia/pause as "noisy" even on a clean recording.
         # The gauge otherwise stays pinned to that provisional score forever,
         # visibly disagreeing with the beat-shape-correlation badge below it.
@@ -1851,7 +1851,7 @@ class AnalysisController:
         excl_str = f"  |  {rr_exclusion_text(hr_res)}" if n_excl else ""
         status_color = ORANGE if n_excl else GREEN
         self.app._set_status(
-            f"Core analysis done — {n_used} peaks analysed{win_str} / {n_valid} valid"
+            f"Core analysis done — {n_used} peaks analyzed{win_str} / {n_valid} valid"
             f"{art_str}{excl_str}  |  rendering…", status_color)
         self.app._update_kpis()
         self.app._draw_detail()
@@ -1901,7 +1901,7 @@ class AnalysisController:
         # after a UI rebuild or a session restore), so the disclosure
         # persists however many status messages follow.
         self.refresh_result_labels()
-        # Enable Save Session now that we have results
+        # Enable Save session now that we have results
         if self.app.btn_save_session is not None:
             self.app._set_save_session_enabled(True)
         self.app.session.dirty = True
@@ -2088,7 +2088,7 @@ class AnalysisController:
         the saved default template (``WaveTemplate.load_default``, read
         only). It stays with the recording -- kept in its session, changed
         only from the Landmarks editor -- so the intervals of one recording
-        never depend on the recordings analysed before it.
+        never depend on the recordings analyzed before it.
 
         A saved default that is not used (older-version file, invalid or
         implausible windows -- see ``WaveTemplate.load_default_checked``)
@@ -2122,12 +2122,15 @@ class AnalysisController:
             note_color = ORANGE
         else:
             note_color = RED
-        tmpl_note = f"  ·  template: {provenance}" if provenance else ""
-        note = f"  {n_ok}/{n_total} beats measured ({pct:.0f}%){tmpl_note}"
+        # The count of beats measured is the page's headline (and the
+        # per-beat figure's title): this line says only what it adds -- the
+        # template used and, when beats fail, how many and what to try.
+        parts = [f"Template: {provenance}"] if provenance else []
         if n_ok < n_total:
             remedy = ("check template / filters" if n_ok == 0
-                      else "try Permissive Bounds or adjust Landmarks")
-            note += f"  — {n_total - n_ok} outside bounds: {remedy}"
+                      else "try Permissive bounds or adjust Landmarks")
+            parts.append(f"{n_total - n_ok} outside bounds: {remedy}")
+        note = "  " + "  ·  ".join(parts) if parts else ""
         return note, note_color, n_ok, n_total
 
     def _intervals_status(self, ivl: "pd.DataFrame | None") -> "tuple[str, str]":
@@ -2287,7 +2290,7 @@ class AnalysisController:
         _start_async_result, exactly like _run_freq / _run_nonlinear.
         """
         if self.app.detection.rpeaks_ok is None or len(self.app.detection.rpeaks_ok) < 10:
-            messagebox.showwarning("No data", "Click Detect Peaks first.")
+            messagebox.showwarning("No data", "Click Detect peaks first.")
             return
         if self.app.signal.time is None:
             return

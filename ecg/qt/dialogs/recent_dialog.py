@@ -4,7 +4,7 @@ ecg.qt.dialogs.recent_dialog
 ----------------------------
 File > Recent recordings (the Tk Recent recordings window): the recordings
 of the registry, newest first, with their HR, SDNN, duration and notes;
-double-click (or Open) opens one. Cohort Trends plots HR / SDNN / RMSSD of
+double-click (or Open) opens one. Cohort trends plots HR / SDNN / RMSSD of
 the whole registry (ecg.figures.cohort_trends).
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from ecg.qt.main_window import MainWindow
 
 RECENT_LIMIT = 20         # the Tk window's
-COHORT_LIMIT = 500        # Cohort Trends: the whole registry, not the 20 newest
+COHORT_LIMIT = 500        # Cohort trends: the whole registry, not the 20 newest
 
 
 def _registry_rows(limit: int) -> "list[dict]":
@@ -80,7 +80,7 @@ class RecentDialog(QtWidgets.QDialog):
         b_open.setProperty("primary", True)
         b_open.clicked.connect(lambda: self.open_row(self.table.currentRow()))
         bar.addWidget(b_open)
-        b_trends = QtWidgets.QPushButton("Cohort Trends…")
+        b_trends = QtWidgets.QPushButton("Cohort trends…")
         b_trends.clicked.connect(self.open_trends)
         bar.addWidget(b_trends)
         bar.addStretch(1)
@@ -103,7 +103,7 @@ class RecentDialog(QtWidgets.QDialog):
 class CohortTrendsDialog(QtWidgets.QDialog):
     def __init__(self, parent: QtWidgets.QWidget, rows: "list[dict]") -> None:
         super().__init__(parent)
-        self.setWindowTitle("Cohort Trends")
+        self.setWindowTitle("Cohort trends")
         self.resize(820, 680)
         lay = QtWidgets.QVBoxLayout(self)
         intro = QtWidgets.QLabel("Heart rate, SDNN, and RMSSD across every saved recording in "

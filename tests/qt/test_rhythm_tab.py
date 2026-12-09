@@ -113,7 +113,7 @@ def test_recompute_entropy_cap_and_spike_markers(qtbot, analysed):
     r = w.recording.analysis.results
     before = r["hrv_freq"].copy()
     tab = w.rhythm
-    # Recompute Frequency alone: the same numbers, non-linear untouched
+    # Recompute frequency alone: the same numbers, non-linear untouched
     nl = r["hrv_nonlin"]
     tab.btn_freq.click()
     qtbot.waitUntil(lambda: w.statusBar().currentMessage() == "Frequency HRV recomputed",
@@ -355,3 +355,45 @@ def test_figures_are_exported_in_the_publication_style(analysed, monkeypatch, tm
     assert img.pixelColor(2, 2).name() == "#ffffff"            # white, not the dark theme
     svg = (out / (pngs[0] + ".svg")).read_text(encoding="utf-8")
     assert "<text" in svg                                      # text kept as text
+
+
+def _title(chart) -> str:
+    import re
+    return re.sub(r"<[^>]+>", "", chart.getPlotItem().titleLabel.text).replace("&nbsp;", " ")
+
+
+def test_charts_carry_titles_with_their_figures_and_a_light_grid(analysed):
+    """The Tk figures' titles ("RR Intervals · mean ... ms · SD ...") on the
+    charts, a grid on their major ticks, the RR data in blue apart from the
+    heart rate in red; the context line says what the results rest on."""
+    from ecg.qt import theme
+    p = theme.current()
+    c = analysed.rhythm.charts
+    rr = _title(c.tacho_rr)
+    assert rr.startswith("RR intervals") and "mean " in rr and " ms" in rr and "SD " in rr
+    assert _title(c.tacho).startswith("Instantaneous HR") and "bpm" in _title(c.tacho)
+    assert "SD1" in _title(c.poincare) and "SD2" in _title(c.poincare)
+    assert _title(c.mse).startswith("Multiscale entropy")
+    assert "LF/HF" in _title(c.psd)
+    assert "valid intervals" in _title(c.hist)
+    for chart in (c.tacho, c.tacho_rr, c.poincare, c.psd):
+        axis = chart.getAxis("left")
+        assert axis.grid == 255 and axis.style["maxTickLevel"] == 0
+        assert axis.tickPen().color().name().lower() == p.GRID.lower()
+    assert c.r_trend.opts["pen"].color().name().lower() == p.plot_rr.lower()
+    assert c.t_trend.opts["pen"].color().name().lower() == p.ACCENT.lower()
+    strip = analysed.strip
+    assert strip.labels["head"].text() == "Analyzed"
+    assert strip.labels["beats"].text().endswith("peaks")
+    assert strip.lbl_times.text().startswith("Computed")
+
+
+def test_tachogram_marks_and_figures_match_the_cards(analysed):
+    """The HR title's mean is the Heart rate card's (60000 / mean NN);
+    excluded beats are crosses, flagged beats rings: told apart by shape."""
+    c = analysed.rhythm.charts
+    mean = analysed.recording.analysis.results["hr"]["mean"]
+    assert f"mean {mean:.0f} bpm" in _title(c.tacho)
+    assert c.t_excl.opts["symbol"] == "x" and c.r_excl.opts["symbol"] == "x"
+    assert c.t_flag.opts["symbol"] == "o"
+    assert analysed.rhythm.btn_spikes.text() == "▲▼ Flagged beats"

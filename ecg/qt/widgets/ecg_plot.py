@@ -46,6 +46,7 @@ TRACE_MIN_HEIGHT_PX = 170   # the trace keeps this much; the strip gives way fir
 FIT_DELAY_MS = 40           # vertical fits while panning: at most ~25 per second
 COMPACT_HEIGHT_PX = 460     # below this, the strip drops its Quality lane
 OVERVIEW_HEIGHT_PX = 96
+AA_MAX_SPP = 2.0          # smoothed trace edges up to this many samples per pixel
 STRIP_MIN_PX, STRIP_MAX_PX = 56, 90   # each RR / HR / Quality lane
 HR_SMOOTH_BEATS = 9                   # the overview's heart rate: a running median
 WHEEL_STEP = 0.8            # one wheel notch: a window 0.8 times as long (or 1.25), as Tk
@@ -61,8 +62,10 @@ _ALPHA_LEVELS = 13          # confidence shades of the accepted peaks (0.35 to 0
 
 
 def nav_icon(name: str, dark: bool, color: str = "#F5F5F7") -> QtGui.QIcon:
-    """Matplotlib's toolbar icon *name* (the Tk toolbar's), recoloured to
-    *color* on a dark theme as Matplotlib's own Qt toolbar does."""
+    """Matplotlib's toolbar icon *name* (the Tk toolbar's) in *color*, on
+    either theme (a quiet grey: the bar no longer weighs as much as the
+    chart). Its shape, soft edges included, is kept: the colour is painted
+    through the icon's own opacity. *dark* is kept for callers."""
     from pathlib import Path
     import matplotlib
     base = Path(matplotlib.get_data_path()) / "images"
@@ -70,10 +73,11 @@ def nav_icon(name: str, dark: bool, color: str = "#F5F5F7") -> QtGui.QIcon:
     if not path.exists():
         path = base / f"{name}.png"
     pm = QtGui.QPixmap(str(path))
-    if dark and not pm.isNull():
-        mask = pm.createMaskFromColor(QtGui.QColor("black"), QtCore.Qt.MaskMode.MaskOutColor)
-        pm.fill(QtGui.QColor(color))
-        pm.setMask(mask)
+    if not pm.isNull():
+        painter = QtGui.QPainter(pm)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(pm.rect(), QtGui.QColor(color))
+        painter.end()
     return QtGui.QIcon(pm)
 
 
@@ -174,11 +178,9 @@ class EcgPlot(QtWidgets.QWidget):
         self.q_line = pg.InfiniteLine(pos=0.90, angle=0, movable=False)  # the 0.90 corr. line
         self.strip[2].addItem(self.q_line)
         self._rr = None
-        # Grid: the time lines of the trace only. A grid is drawn across the
-        # whole plot with transparency on every repaint; on all five plots it
+        # Grid: on the trace only (chart_style: opaque, major ticks). The
+        # former translucent grid with its minor lines, on all five plots,
         # took more than half of the time of a move of the view.
-        # No grid: drawing it on every move was a third of the time of a
-        # drag (the time ticks and the window presets carry the scale).
         for p in (self.detail, self.overview):
             p.setMenuEnabled(False)
         self.detail.setLabel("bottom", "Time", units="s")
@@ -262,7 +264,7 @@ class EcgPlot(QtWidgets.QWidget):
         self._hover_t = float("nan")
         self._hover_timer = QtCore.QTimer(self, singleShot=True, interval=HOVER_DELAY_MS)
         self._hover_timer.timeout.connect(lambda: self.hovered.emit(self._hover_t))
-        # Span mode (Mark Noise): a left drag draws a span instead of panning.
+        # Span mode (Mark noise): a left drag draws a span instead of panning.
         self.span_mode = False
         self._span: "Optional[pg.LinearRegionItem]" = None
         # The zoom tools: "" (a drag moves the time window), "pan", "zoom";
@@ -389,12 +391,20 @@ class EcgPlot(QtWidgets.QWidget):
             grid.setRowSpacing(r, 6 if vis else 0)
         grid.setRowSpacing(len(shown), 0)
         lanes = [p for p, vis in zip(self.strip, shown) if vis]
+        axis = self.detail.getAxis("bottom")
+        self.detail.showAxis("bottom")
         if lanes:
-            self.detail.hideAxis("bottom")
+            # The trace's time axis stays for its grid lines, with no numbers
+            # and no height: the lowest lane carries them.
+            axis.setStyle(showValues=False)
+            axis.showLabel(False)
+            axis.setHeight(0)
             lanes[-1].showAxis("bottom")
             lanes[-1].setLabel("bottom", "Time", units="s")
         else:
-            self.detail.showAxis("bottom")
+            axis.setStyle(showValues=True)
+            axis.setHeight(None)
+            axis.showLabel(True)
 
     def resizeEvent(self, ev: QtGui.QResizeEvent) -> None:
         super().resizeEvent(ev)
@@ -529,9 +539,10 @@ class EcgPlot(QtWidgets.QWidget):
             over.setZValue(-20)
             self.overview.addItem(over)
             self._over_regions.append(over)
+            # Pale, between two thin edges: the trace reads through it.
             item = pg.LinearRegionItem(values=(t0, t1), movable=False,
-                                       brush=pg.mkBrush(_alpha(color, 40)),
-                                       pen=pg.mkPen(color))
+                                       brush=pg.mkBrush(_alpha(color, 14)),
+                                       pen=pg.mkPen(_alpha(color, 160), width=1))
             item.setZValue(-20)
             self.detail.addItem(item)
             self._annotations.append(item)
@@ -638,6 +649,7 @@ class EcgPlot(QtWidgets.QWidget):
 
     def _detail_moved(self, *_a) -> None:
         self._clip_peaks()
+        self._smooth_trace()
         t0, t1 = self.window()
         if not self._syncing:
             self._syncing = True
@@ -646,6 +658,20 @@ class EcgPlot(QtWidgets.QWidget):
         if not self._fit_timer.isActive():
             self._fit_timer.start()
         self.window_changed.emit(t0, t1)
+
+    def _smooth_trace(self) -> None:
+        """Smoothed edges on the trace once zoomed in (at most AA_MAX_SPP
+        samples per pixel: ~1 ms more per step of the view); off on wider
+        views, where the samples of a pixel make a dense zigzag that
+        smoothing only greys."""
+        if self._signal is None:
+            return
+        (x0, x1), _y = self.detail.viewRange()
+        px = max(float(self.detail.getViewBox().width()), 1.0)
+        on = bool((x1 - x0) * self._fs <= AA_MAX_SPP * px)
+        if self.trace.opts.get("antialias") != on:
+            self.trace.opts["antialias"] = on
+            self.trace.updateItems(styleUpdate=True)
 
     def _fit_now(self) -> None:
         """The vertical ranges for what is in view: the trace (unless its
@@ -838,7 +864,7 @@ class EcgPlot(QtWidgets.QWidget):
     # ── the zoom tools (Tk's Matplotlib toolbar) ────────────
     def _build_navbar(self) -> None:
         bar = self.navbar = QtWidgets.QToolBar()
-        bar.setIconSize(QtCore.QSize(18, 18))
+        bar.setIconSize(QtCore.QSize(16, 16))
         bar.setMovable(False)
         bar.setFloatable(False)
         bar.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly)
@@ -937,11 +963,13 @@ class EcgPlot(QtWidgets.QWidget):
 
     # ── look ────────────────────────────────────────────────
     def apply_palette(self, p: "theme.Palette") -> None:
+        from ecg.qt.widgets.chart_style import style_plot
         self.view.setBackground(p.PANEL)
-        for plot in (self.detail, self.overview):
-            for ax in ("left", "bottom"):
-                plot.getAxis(ax).setPen(pg.mkPen(p.MUTED))
-                plot.getAxis(ax).setTextPen(pg.mkPen(p.MUTED))
+        # The light grid of the other charts on the trace (a step of the view
+        # costs ~1-2 ms more of ~18), none on the overview and the lanes.
+        style_plot(self.detail, p, grid=True)
+        style_plot(self.overview, p, grid=False)
+        self.overview.getAxis("left").setPen(pg.mkPen(None))
         self.over_view.setBackground(p.PANEL)
         # Pens one pixel wide: a wider pen is drawn segment by segment and
         # made every move of the view three to four times slower.
@@ -979,13 +1007,11 @@ class EcgPlot(QtWidgets.QWidget):
         for act, name in ((self.act_home, "home"), (self.act_back, "back"),
                           (self.act_forward, "forward"), (self.act_pan, "move"),
                           (self.act_zoom, "zoom_to_rect"), (self.act_save, "filesave")):
-            act.setIcon(nav_icon(name, p.is_dark, p.TEXT))
+            act.setIcon(nav_icon(name, p.is_dark, p.MUTED))
         self._clip_peaks(force=True)
         for plot in self.strip:
-            for ax in ("left", "bottom"):
-                plot.getAxis(ax).setPen(pg.mkPen(p.MUTED))
-                plot.getAxis(ax).setTextPen(pg.mkPen(p.MUTED))
-        for c, col in ((self.rr_curve, p.MUTED), (self.hr_curve, p.ACCENT),
+            style_plot(plot, p, grid=False)
+        for c, col in ((self.rr_curve, p.plot_rr), (self.hr_curve, p.ACCENT),
                        (self.q_curve, p.GREEN)):
             c.setPen(pg.mkPen(col, width=1))
             c.setSymbolBrush(pg.mkBrush(col))

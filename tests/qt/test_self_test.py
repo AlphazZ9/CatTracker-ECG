@@ -1,6 +1,6 @@
 """ecg_app.py --self-test: the check every frozen Qt build runs
 (.github/workflows/build-apps.yml): the window, its tabs, a figure, and on
-a recording Detect Peaks, Analyze and Measure intervals."""
+a recording Detect peaks, Analyze and Measure intervals."""
 import os
 import subprocess
 import sys

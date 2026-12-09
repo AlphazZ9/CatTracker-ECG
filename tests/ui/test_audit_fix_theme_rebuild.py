@@ -65,8 +65,8 @@ def _rebuilt_app(*, edit_mode=False, free=False, verified=False, preview=False):
         ui=SimpleNamespace(filter_preview_on=preview, nav_pos=0.0,
                            rrhr_strip_visible=True, show_spike_markers=True),
         # Freshly rebuilt widgets: all in their default OFF look.
-        btn_edit_mode=_Button("Edit Peaks"), lbl_edit_hint=_Label(),
-        btn_free_placement=_Button("Free Placement"),
+        btn_edit_mode=_Button("Edit peaks"), lbl_edit_hint=_Label(),
+        btn_free_placement=_Button("Free placement"),
         sw_filter_preview=_Switch(False),
         sw_permissive=_Switch(False),
         sl_thr=None, cb_clean=None, cb_det_method=None, tabs=None,
@@ -82,18 +82,18 @@ def test_edit_mode_on_is_shown_after_rebuild():
     app, toggles = _rebuilt_app(edit_mode=True, free=True)
     SessionController(app).restore_ui_state({"edit_mode": True})
     assert toggles == []                     # the mode itself is unchanged
-    assert app.btn_edit_mode.text == "Edit Mode ON"
+    assert app.btn_edit_mode.text == "Edit mode on"
     assert app.lbl_edit_hint.packed
-    assert app.btn_free_placement.text == "Free Placement ON"
+    assert app.btn_free_placement.text == "Free placement ON"
 
 
 def test_edit_mode_off_stays_off_after_rebuild():
     app, _ = _rebuilt_app(edit_mode=False)
     app.lbl_edit_hint.packed = True
     SessionController(app).restore_ui_state({"edit_mode": False})
-    assert app.btn_edit_mode.text == "Edit Peaks"
+    assert app.btn_edit_mode.text == "Edit peaks"
     assert not app.lbl_edit_hint.packed
-    assert app.btn_free_placement.text == "Free Placement"
+    assert app.btn_free_placement.text == "Free placement"
 
 
 def test_training_example_button_and_filter_preview_follow_the_state():

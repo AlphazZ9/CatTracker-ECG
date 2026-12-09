@@ -5,13 +5,13 @@ ecg.core.peak_editing
 The accepted R-peaks after a threshold change or a manual edit, and the
 signal-quality score shown beside them.
 
-Every click in edit mode, threshold nudge, undo / redo and Detect Peaks
+Every click in edit mode, threshold nudge, undo / redo and Detect peaks
 rebuilds the peaks from the full candidate set, in this order:
 
 1. candidates kept by the prominence threshold (``apply_threshold``);
 2. peaks excluded by hand are taken out;
 3. peaks added by hand are put in (they bypass every threshold);
-4. beats removed by Artifact Review or Analyze's auto-correction, and still
+4. beats removed by Artifact review or Analyze's auto-correction, and still
    absent from the previous peaks, are dropped again -- a hand-added peak
    never is.
 
@@ -93,11 +93,11 @@ def apply_peak_edits(
         added_arr = np.array([], dtype=int)
 
     # ── Artifact removals still in effect ────────────────────
-    # Artifact Review and auto-correction write the corrected peaks into
+    # Artifact review and auto-correction write the corrected peaks into
     # rpeaks_ok, not into the manual sets, so the rebuild above (full
     # candidate set) brings every removed beat back. Drop again the removals
     # whose beat was still absent from the peaks before this rebuild: a beat
-    # that is already back (a fresh Detect Peaks, or re-added by hand) stays
+    # that is already back (a fresh Detect peaks, or re-added by hand) stays
     # back, and hand-added peaks are never dropped.
     if removed_samples and previous_peaks is not None and len(previous_peaks) and len(accepted):
         still = active_removed_samples(removed_samples, previous_peaks, tol)

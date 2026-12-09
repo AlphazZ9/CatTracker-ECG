@@ -57,7 +57,8 @@ class SettingsDialog(QtWidgets.QDialog):
             """A titled section with a rule under its title, as the Tk
             Parameters dialog: Signal, Filters, Detection, Artifacts…"""
             head = QtWidgets.QLabel(title)
-            head.setProperty("role", "heading")
+            from ecg.qt.widgets.shell import style_heading
+            style_heading(head)
             outer.addSpacing(4)
             outer.addWidget(head)
             rule = QtWidgets.QFrame(objectName="Rule")

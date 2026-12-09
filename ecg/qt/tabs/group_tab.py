@@ -303,7 +303,7 @@ class GroupTab(QtWidgets.QScrollArea):
                 QtWidgets.QMessageBox.information(
                     self, "Group from saved sessions",
                     "No saved session has a project name yet: type it in the Recording sheet "
-                    "(Recording… → Project) and Save Session for each recording.")
+                    "(Recording… → Project) and Save session for each recording.")
                 return
             project, ok = QtWidgets.QInputDialog.getItem(
                 self, "Group from saved sessions",

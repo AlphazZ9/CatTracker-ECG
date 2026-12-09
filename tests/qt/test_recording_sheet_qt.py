@@ -1,4 +1,4 @@
-"""The Recording sheet, the recent recordings and Cohort Trends in Qt:
+"""The Recording sheet, the recent recordings and Cohort trends in Qt:
 Subject ID / sex filled from the file name as in Tk (never over a typed
 value), the project kept across files, notes in the registry, and all of
 them saved in and restored from the session."""

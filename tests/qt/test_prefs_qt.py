@@ -8,7 +8,7 @@ from PySide6 import QtWidgets
 
 from ecg.core.models import FilterParams
 from ecg.qt import theme
-from ecg.qt.main_window import SHORTCUTS_TEXT, MainWindow
+from ecg.qt.main_window import SHORTCUTS_TEXT, MainWindow, shortcuts_html
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "fixtures" / "synthetic_mouse_ecg.mat"
@@ -24,7 +24,7 @@ def test_prefs_round_trip_and_the_tk_theme_file(qtbot):
     app = QtWidgets.QApplication.instance()
     theme.apply(app, "Light", 1.0)
     w.set_text_size(1.3)
-    assert theme.font_scale() == 1.3 and "13.0pt" in app.styleSheet()
+    assert theme.font_scale() == 1.3 and f"{theme.BASE_PT * 1.3:.1f}pt" in app.styleSheet()
     w.toggle_theme()
     assert theme.current().is_dark
     assert theme.load_prefs() == {"theme": "Dark", "font_scale": 1.3}   # ours wins now
@@ -67,4 +67,5 @@ def test_clear_session_cache_and_shortcuts(qtbot, monkeypatch):
     w.clear_session_cache()
     assert w.statusBar().currentMessage() == "No session cache to delete."
     w.show_shortcuts()
-    assert msgs == [SHORTCUTS_TEXT] and "Ctrl+M" in SHORTCUTS_TEXT
+    assert msgs == [shortcuts_html()] and "Ctrl+M" in SHORTCUTS_TEXT
+    assert "<table" in msgs[0] and "Delete" in msgs[0]

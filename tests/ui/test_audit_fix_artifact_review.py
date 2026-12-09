@@ -79,7 +79,7 @@ def test_hand_added_beat_is_not_dropped(monkeypatch):
 
 
 def test_beat_already_back_is_not_dropped(monkeypatch):
-    # e.g. a fresh Detect Peaks brought every candidate back: the old
+    # e.g. a fresh Detect peaks brought every candidate back: the old
     # report's removals are no longer in effect and must not be re-applied
     app, ctrl, cands, removed = _setup(monkeypatch)
     app.detection.rpeaks_ok = cands.copy()
