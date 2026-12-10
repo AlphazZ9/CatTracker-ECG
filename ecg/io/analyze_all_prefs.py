@@ -9,6 +9,8 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from ecg.io.safe_write import write_text_atomic
+
 log = logging.getLogger("ecg")
 
 PREFS_PATH: Path = Path.home() / ".ecg_analyze_all.json"
@@ -37,8 +39,8 @@ def save(prefs: "dict[str, bool]", path: "Optional[Path]" = None) -> bool:
     """Write the switches; False (and a warning in the log) when it cannot."""
     p = Path(path) if path is not None else PREFS_PATH
     try:
-        p.write_text(json.dumps({k: bool(prefs.get(k, DEFAULTS[k])) for k in OPTIONAL_STEPS}),
-                     encoding="utf-8")
+        write_text_atomic(p, json.dumps({k: bool(prefs.get(k, DEFAULTS[k]))
+                                         for k in OPTIONAL_STEPS}))
         return True
     except OSError as exc:
         log.warning("Analyze all preferences not saved (%s)", exc)

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Optional, Sequence
 
 from ecg.io.loaders import is_keyboard_channel
+from ecg.io.safe_write import write_text_atomic
 
 log = logging.getLogger("ecg")
 
@@ -37,7 +38,7 @@ def _write(key: str, values: "Iterable[str]", path: "Optional[Path]") -> None:
     d = _read(path)
     d[key] = sorted({str(v) for v in values if str(v)})
     try:
-        p.write_text(json.dumps(d), encoding="utf-8")
+        write_text_atomic(p, json.dumps(d))
     except Exception as exc:
         log.warning("marker preferences not saved: %s", exc)
 

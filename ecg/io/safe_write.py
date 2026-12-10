@@ -74,3 +74,13 @@ def replacing(path: str, backup: bool = False) -> Iterator[str]:
                 os.remove(tmp)
             except OSError:
                 pass
+
+
+def write_text_atomic(path: "str | os.PathLike[str]", text: str,
+                      encoding: str = "utf-8") -> None:
+    """Write *text* to *path* in one step: a crash or a full disk half-way
+    leaves the previous file whole (a preferences JSON cut in the middle
+    reads as empty, and the next save would then drop what it held)."""
+    with replacing(os.fspath(path)) as tmp:
+        with open(tmp, "w", encoding=encoding) as fh:
+            fh.write(text)

@@ -45,7 +45,6 @@ Enregistrements : `D:\Expériences\Expérience N°13 - Stimulation Optogénétiq
 
 ## Questions ouvertes
 - Relever `PR_ABS_MAX` (80 ms) ? Au-delà, le PR est vide et aucune alerte n'est levée.
-- Corriger la coupure basse du filtre : « 1 Hz » devient 10 Hz à 2 kHz (filtre désactivé par défaut).
 - Le détecteur de pics R a manqué 5 battements prématurés sur 8 dans un signal de test (couplage de 72 ms).
 - Le PDF a annoncé 5 événements pour 4 listés : cause non trouvée.
 - `~/.ecg_wave_template.json` a été modifié le 30/10 à 10 h 08 : origine non identifiée, à contrôler.

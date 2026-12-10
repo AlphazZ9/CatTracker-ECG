@@ -181,8 +181,9 @@ def save_prefs() -> None:
     """Keep the palette in use and the text size for the next run."""
     import json
     try:
-        PREFS_PATH.write_text(json.dumps({"theme": _current.name, "font_scale": _font_scale,
-                                          "chart_theme": _chart_theme}, indent=2), encoding="utf-8")
+        from ecg.io.safe_write import write_text_atomic
+        write_text_atomic(PREFS_PATH, json.dumps({"theme": _current.name, "font_scale": _font_scale,
+                                                  "chart_theme": _chart_theme}, indent=2))
     except OSError as exc:
         import logging
         logging.getLogger("ecg").warning("preferences not saved: %s", exc)

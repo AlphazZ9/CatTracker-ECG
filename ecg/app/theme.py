@@ -154,8 +154,8 @@ class ThemeConfig:
             "is_dark":     self.is_dark,
             "_colors":     self._colors,
         }
-        with open(THEME_PATH, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2, ensure_ascii=False)
+        from ecg.io.safe_write import write_text_atomic
+        write_text_atomic(THEME_PATH, json.dumps(data, indent=2, ensure_ascii=False))
 
     @classmethod
     def load(cls) -> "ThemeConfig":

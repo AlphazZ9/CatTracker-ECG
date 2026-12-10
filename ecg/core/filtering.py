@@ -11,7 +11,7 @@ import logging
 from typing import Optional
 
 import numpy as np
-from scipy.signal import butter, filtfilt, iirnotch
+from scipy.signal import butter, filtfilt, iirnotch, sosfiltfilt
 
 from ecg.core.models import MouseECG
 
@@ -22,13 +22,21 @@ log = logging.getLogger("ecg")
 #  FILTERS
 # ════════════════════════════════════════════════════════════
 
+# Normalised cut-off limits (× Nyquist). The floor was 0.01, which turned
+# the default 1 Hz high-pass into 10 Hz at 2 kHz (50 Hz at 10 kHz) and
+# distorted T waves and QT. With second-order sections (``bandpass``) a
+# cut-off this low stays numerically stable.
+NORM_FLOOR = 1e-4
+NORM_CEIL = 0.99
+
+
 def bandpass_band(lo: float, hi: float, fs: float) -> "Optional[tuple[float, float]]":
     """The (low, high) cut-offs in Hz ``bandpass`` actually applies at *fs*:
-    each normalised cut-off is clipped to [0.01, 0.99] × Nyquist. None when
-    the clipped band is degenerate (the filter is then skipped)."""
+    each normalised cut-off is clipped to [NORM_FLOOR, NORM_CEIL] × Nyquist.
+    None when the clipped band is degenerate (the filter is then skipped)."""
     nyq = fs / 2
-    lo_norm = max(0.01, min(lo / nyq, 0.99))
-    hi_norm = max(0.01, min(hi / nyq, 0.99))
+    lo_norm = max(NORM_FLOOR, min(lo / nyq, NORM_CEIL))
+    hi_norm = max(NORM_FLOOR, min(hi / nyq, NORM_CEIL))
     if lo_norm >= hi_norm:
         return None
     return lo_norm * nyq, hi_norm * nyq
@@ -40,7 +48,8 @@ def bandpass(
     lo: float = MouseECG.BP_LO_HZ,
     hi: float = MouseECG.BP_HI_HZ,
 ) -> np.ndarray:
-    """Zero-phase Butterworth band-pass filter.
+    """Zero-phase Butterworth band-pass filter (order 3, second-order
+    sections, so that a low normalised cut-off stays stable).
 
     Returns the signal unchanged if the passband is degenerate.
     """
@@ -48,10 +57,11 @@ def bandpass(
     band = bandpass_band(lo, hi, fs)
     if band is None:
         log.warning("bandpass: degenerate passband [%.4f, %.4f] — skipped",
-                    max(0.01, min(lo / nyq, 0.99)), max(0.01, min(hi / nyq, 0.99)))
+                    max(NORM_FLOOR, min(lo / nyq, NORM_CEIL)),
+                    max(NORM_FLOOR, min(hi / nyq, NORM_CEIL)))
         return signal
-    b, a = butter(3, [band[0] / nyq, band[1] / nyq], btype="band")  # type: ignore[misc]
-    return filtfilt(b, a, signal)
+    sos = butter(3, [band[0] / nyq, band[1] / nyq], btype="band", output="sos")
+    return sosfiltfilt(sos, signal)
 
 
 def filter_description(params: "Optional[dict]", fs: "Optional[float]" = None) -> str:
@@ -62,7 +72,7 @@ def filter_description(params: "Optional[dict]", fs: "Optional[float]" = None) -
     intervals were measured on, not the current widget values.
 
     With *fs* the band-pass is the one ``bandpass`` really applies: cut-offs
-    clipped to [0.01, 0.99] × Nyquist are stated as clipped, and a
+    clipped to [NORM_FLOOR, NORM_CEIL] × Nyquist are stated as clipped, and a
     degenerate band as skipped."""
     p = params or {}
     if p.get("no_filter", False):
@@ -80,7 +90,7 @@ def filter_description(params: "Optional[dict]", fs: "Optional[float]" = None) -
                     f"(order 3, zero-phase)")
             if abs(elo - lo) > 1e-6 or abs(ehi - hi) > 1e-6:
                 text += (f" — {lo:g}–{hi:g} Hz entered, clipped to "
-                         f"[0.01, 0.99] × Nyquist at fs = {float(fs):g} Hz")  # type: ignore[arg-type]
+                         f"[{NORM_FLOOR:g}, {NORM_CEIL:g}] × Nyquist at fs = {float(fs):g} Hz")  # type: ignore[arg-type]
             parts = [text]
     except (TypeError, ValueError, ZeroDivisionError):
         parts = ["Butterworth band-pass (order 3, zero-phase)"]
