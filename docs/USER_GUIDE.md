@@ -372,27 +372,26 @@ analyzed and the mean heart rate; the key values follow, heart rate first.
 
 **Tachogram and Poincaré** fills the window under the key values. On the left,
 the RR intervals (above, in blue) and the instantaneous heart rate (below, in
-red) on one time axis, drawn for the view they are at. Each chart's title
+the text colour) on one time axis, drawn for the view they are at. Each chart's title
 carries its figures, as the former interface's: the mean and SD of the RR
 intervals and the beats flagged, the mean heart rate, SD1 / SD2 on Poincaré,
-Σ on the multiscale entropy, LF/HF on the spectrum. The thick line is the trend: a running
-median over the beats of a few pixels (at least 9 beats), so it stays
-readable from the whole hour down to a few seconds. Behind it, the beats
-themselves: once zoomed in, every beat as a thin line; in a wide view, where
-a line of thousands of beats was a solid block, their spread as a pale band
-(5th to 95th percentile of the beats of each pair of pixels). Past 10
-minutes in view the time reads in minutes. The flagged beats (sudden
-acceleration / deceleration) are orange rings and the excluded ones grey
-crosses (told apart by their shape as well as their colour), both turning into short ticks along the bottom when more than 30 are
-in view; the annotations are a pale band between two thin edges, their label
-at the top of the RR chart. The scale leaves out the rare extreme
-beats (0.5th–99.5th percentile; the ones beyond are marked at the edge,
-smaller when many). Click a point and the
+Σ on the multiscale entropy, LF/HF on the spectrum. Each chart is one thin
+line: once zoomed in, every beat; in a wide view, where a line of thousands
+of beats was a solid block, their running median over the beats of a few
+pixels (at least 9 beats). Past 10 minutes in view the time reads in
+minutes. The flagged beats (sudden acceleration / deceleration) are orange
+rings and the excluded ones grey crosses (told apart by their shape as well
+as their colour); past 30 marks in view, the flagged beats become short
+ticks along the bottom and the excluded ones are left out. The annotations
+are two thin edges, their label at the top of the RR chart. The scale is
+set on the bulk of the beats (0.5th–99.5th percentile) with a wide margin; a
+rare extreme beat is a thin stroke leaving the chart. Click a point and the
 Signal page shows that beat; a right click goes to the next flagged beat.
 The tachograms zoom as the ECG trace: the **wheel** zooms the time of both
 charts together around the pointer (0.8 or 1.25 times per notch; over the
 left axis: the vertical scale), a drag moves them, and the bar under them
-holds the same tools as the trace's: **Home** (the whole charts), **Back /
+(shown while the pointer is over the charts or the bar) holds the same
+tools as the trace's: **Home** (the whole charts), **Back /
 Forward**, **Pan**, **Zoom** (a box: left button in, right button out; a flat
 box zooms the time only), **Save** (the two charts as a PNG image) and the
 pointer's time and value. Over them the wheel zooms instead of scrolling the
@@ -402,7 +401,8 @@ Poincaré, entropy, spectrum and RR distribution zoom with **Ctrl + wheel**
 distribution carries the triangular-index fit (HTI and TINN, dashed), as the
 export does. **▲▼ Flagged beats** shows or hides the flagged
 beats; **Review** centres the next one on the Signal page. On the right, the
-scatter of successive valid RR with its SD1 / SD2 ellipse, the three values,
+scatter of successive valid RR with its SD1 / SD2 ellipse (grey), the three
+values,
 and the multiscale entropy curve. The exported figures (PDF, ZIP) keep their
 own layout.
 
@@ -415,7 +415,10 @@ with its unit and what it was computed on; **Show all NeuroKit metrics** adds
 the extra metrics (SDANN, TINN, HTI…). No protocol-specific reference-range
 status markers are shown. On the right, **Recompute frequency** (Frequency HRV
 again on the current peaks, analysis window and RR bounds) and its status, above
-a Welch power spectral density plot with mouse-specific VLF/LF/HF band shading (not the human 0.04–0.15/0.15–0.4 Hz convention).
+a Welch power spectral density plot, the area under the curve filled in each
+mouse-specific band's colour (VLF grey, LF blue, HF purple; not the human
+0.04–0.15/0.15–0.4 Hz convention), the bands' powers (ms²) in the corner and
+the scale fitted to the curve.
 
 The plotted spectrum **is** the one the numbers come from: the valid RR
 intervals are resampled at 20 Hz (cubic spline on their true times), Welch's
@@ -1063,8 +1066,10 @@ figure exports need Analyze.
 The bar on top holds **Rolling median (beats)**, **Permissive bounds**, **Wave
 template…** and **Measure intervals**; under it, the status line, the three steps
 and the interval table (median, IQR and share of beats measured per interval), then
-the **Mean beat and landmarks**, **Intervals per beat** and **Beat distributions**
-cards. The tab goes in three steps; each carries a mark (green dot up to date, orange
+the **Mean beat and landmarks** card (on the left; above the beat, each
+landmark's search window as a thin bar in its colour under its name, the view
+fitted to the beat), the **Beat distributions** under the interval table, and
+**Intervals per beat** below. The tab goes in three steps; each carries a mark (green dot up to date, orange
 diamond out of date) and the step you are on is in bold.
 
 1. **Mean beat**, from Analyze.
