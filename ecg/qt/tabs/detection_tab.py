@@ -23,8 +23,9 @@ from PySide6 import QtCore, QtWidgets
 
 from ecg.core.gaps import gap_noise_regions, gaps_status, merge_gap_regions
 from ecg.core.models import FilterParams, MouseECG
+from ecg.core.quality import quality_of, quality_word
 from ecg.core.peak_editing import (apply_click_edit, apply_peak_edits, edit_at_click,
-                                   push_undo, signal_quality_score, undo_redo)
+                                   push_undo, undo_redo)
 from ecg.qt import theme
 from ecg.qt.widgets.ecg_plot import EcgPlot
 from ecg.services.detection_service import load_and_detect
@@ -1425,6 +1426,8 @@ class DetectionTab(QtWidgets.QWidget):
         their RR intervals out from the next Analyze."""
         self.plot.set_noise_regions(self.win.recording.analysis.noise_regions)
         self.update_period_counts()
+        if self.win.recording.detection.rpeaks_ok is not None:
+            self._show_peaks()      # the quality score leaves the regions out
         if self.win.recording.analysis.results is not None:
             self.win.set_status("Noisy regions changed — click Analyze to update the results.",
                                 warn=True)
@@ -1480,20 +1483,24 @@ class DetectionTab(QtWidgets.QWidget):
         self._corr_timer.start()
         n = 0 if d.rpeaks_ok is None else len(d.rpeaks_ok)
         self.lbl_peaks.setText(f"Peaks: {n:,}")
-        beat_corr = (rec.analysis.results or {}).get("beat_corr")
-        q = (signal_quality_score(d.rpeaks_ok, s.fs, float(s.time[-1]), beat_corr)
-             if d.rpeaks_ok is not None and s.time is not None else None)
-        if q is not None:
-            d.sig_quality = q
-        word = ("" if q is None else " · good" if q >= 85 else " · fair" if q >= 60
-                else " · poor")
+        # ecg.core.quality: beat shape x completeness x (1 - 2 x extras),
+        # whatever the heart rate, on <= 300 beats (cheap on every change).
+        parts = quality_of(d.rpeaks_ok, s.filtered, s.fs, rec.analysis.noise_regions,
+                           self.win.figures.analysis_ctrl.hrv_rr_bounds(quiet=True))
+        q = parts.score if parts is not None else None
+        d.sig_quality, d.sig_quality_parts = q, parts
+        grade = quality_word(q)
+        word = f" · {grade}" if grade else ""
+        cov = d.quality_coverage()
+        if cov is not None and cov < 0.9995:
+            # Noisy regions / gaps are outside the score: said beside it.
+            word += f" · {100 * cov:.0f} % analyzable"
         self.lbl_quality.setText(f"Quality {q}/100{word}" if q is not None else "Quality —")
         self.btn_quality.setText(self.lbl_quality.text() + "  ▾")
         self.lbl_quality_score.setText(f"{q}" if q is not None else "—")
         self.lbl_quality_grade.setText(f"/ 100{word}" if q is not None else "")
         self.lbl_quality_score.setToolTip(f"{q} / 100{word}" if q is not None else "")
         # Its colour says the grade (red was the alarm colour for 100 / 100).
-        grade = "" if q is None else "good" if q >= 85 else "fair" if q >= 60 else "poor"
         if self.lbl_quality_score.property("grade") != grade:
             self.lbl_quality_score.setProperty("grade", grade)
             self.lbl_quality_score.style().unpolish(self.lbl_quality_score)

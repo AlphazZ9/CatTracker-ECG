@@ -182,7 +182,7 @@ with the recording's beat template, 0.90 dashed).
 
 The **Signal quality** panel at the right gives the score out of 100 ("100
 / 100 · good") in the
-colour of its grade (green from 85, orange from 60, red below), the template
+colour of its grade (green from 80, orange from 50, red below), the template
 correlation and the beats and time below 0.90, then each beat's correlation
 over time and its histogram. Both charts start a little under the bulk of the
 beats, so the band near 1 where most of them lie is readable: the few beats
