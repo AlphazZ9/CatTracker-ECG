@@ -179,14 +179,18 @@ def delete_template(name: str, path: "Path | str" = TEMPLATES_PATH) -> "list[Seg
 
 def _write_user_templates(user: "list[SegmentTemplate]", path: "Path | str") -> None:
     """Write the user's templates in one step. A file there that cannot be
-    read (cut short by a crash, edited by hand) held templates load_templates
-    could not see: it is first kept as ``<name>.bak`` so that the rewrite,
-    which holds only the templates read, loses none of them for good."""
+    read whole (cut short by a crash, an entry edited by hand that
+    load_templates skips) held templates the rewrite would drop: it is
+    first kept as ``<name>.bak`` so that none of them is lost for good."""
     target = Path(path)
     if target.exists():
+        builtin = {t.name for t in BUILTIN_TEMPLATES}
         try:
             data = json.loads(target.read_text(encoding="utf-8"))
-            readable = isinstance(data, dict)
+            entries = data.get("templates") if isinstance(data, dict) else None
+            readable = isinstance(entries, list) and all(
+                isinstance(d, dict) and (t := _from_json(d)) is not None
+                and t.name not in builtin for d in entries)
         except (OSError, ValueError):
             readable = False
         if not readable:
