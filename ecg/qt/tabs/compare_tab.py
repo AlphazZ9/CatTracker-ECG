@@ -211,6 +211,10 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         self.lbl_flags.setTextFormat(QtCore.Qt.TextFormat.RichText)
         rl.addWidget(autohide(self.lbl_flags))
         self.table = QtWidgets.QTableWidget(0, 0)
+        # Each segment's column named in its colour (the stylesheet's grey
+        # header won over it).
+        from ecg.qt.figure_host import ColorHeader
+        self.table.setHorizontalHeader(ColorHeader(QtCore.Qt.Orientation.Horizontal, self.table))
         self.table.verticalHeader().setVisible(False)
         from ecg.qt.figure_host import compact_rows
         compact_rows(self.table)

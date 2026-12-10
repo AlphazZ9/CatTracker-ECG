@@ -672,6 +672,41 @@ def compact_rows(table: QtWidgets.QTableView) -> None:
     header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Fixed)
 
 
+class ColorHeader(QtWidgets.QHeaderView):
+    """A header whose sections take the colour their item asks for
+    (QTableWidgetItem.setForeground): the stylesheet's colour for
+    QHeaderView::section otherwise wins over it, and every header read grey.
+    The section itself (background, border) is the stylesheet's."""
+
+    def paintSection(self, painter, rect, index):  # noqa: N802 (Qt name)
+        model = self.model()
+        brush = model.headerData(index, self.orientation(),
+                                 QtCore.Qt.ItemDataRole.ForegroundRole) if model else None
+        if brush is None or not rect.isValid():
+            super().paintSection(painter, rect, index)
+            return
+        color = brush.color() if isinstance(brush, QtGui.QBrush) else QtGui.QColor(brush)
+        text = str(model.headerData(index, self.orientation(),
+                                    QtCore.Qt.ItemDataRole.DisplayRole) or "")
+        opt = QtWidgets.QStyleOptionHeader()
+        self.initStyleOptionForIndex(opt, index)
+        opt.rect = rect
+        opt.text = ""                            # the section only: the text is drawn below
+        painter.save()
+        self.style().drawControl(QtWidgets.QStyle.ControlElement.CE_Header, opt, painter, self)
+        font = QtGui.QFont(self.font())
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(color)
+        align = (QtCore.Qt.AlignmentFlag.AlignCenter
+                 if self.defaultAlignment() & QtCore.Qt.AlignmentFlag.AlignHCenter
+                 else self.defaultAlignment() | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        painter.drawText(rect.adjusted(8, 0, -8, 0), align,
+                         QtGui.QFontMetrics(font).elidedText(
+                             text, QtCore.Qt.TextElideMode.ElideRight, rect.width() - 16))
+        painter.restore()
+
+
 def data_table(box: "TextBox") -> QtWidgets.QTableWidget:
     """A table twin of the text box *box*: shown instead of it when what
     fills it comes with a table (FigureHost._set_textbox)."""

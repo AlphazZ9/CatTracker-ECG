@@ -170,3 +170,31 @@ def test_the_grid_is_drawn_under_the_data(qtbot):
         plot = chart.getPlotItem()
         for name in ("left", "bottom"):
             assert plot.getAxis(name).zValue() < plot.getViewBox().zValue()
+
+
+def test_a_header_section_keeps_the_colour_of_its_item(qtbot):
+    """The app's stylesheet greys every header; ColorHeader draws a section
+    whose item has a colour (a segment's name) in that colour."""
+    from PySide6 import QtCore, QtGui, QtWidgets
+    from ecg.qt.figure_host import ColorHeader
+    app = QtWidgets.QApplication.instance()
+    before = app.styleSheet()
+    app.setStyleSheet("QHeaderView::section { color: #888888; background: white; }")
+    try:
+        t = QtWidgets.QTableWidget(1, 2)
+        qtbot.addWidget(t)
+        t.setHorizontalHeader(ColorHeader(QtCore.Qt.Orientation.Horizontal, t))
+        t.setHorizontalHeaderLabels(["Metric", "████████"])
+        t.horizontalHeaderItem(1).setForeground(QtGui.QColor("#0000ff"))
+        t.resize(400, 120)
+        t.show()
+        qtbot.wait(20)
+        img = t.horizontalHeader().grab().toImage()
+        x0 = t.horizontalHeader().sectionViewportPosition(1)
+        w = t.horizontalHeader().sectionSize(1)
+        colors = {img.pixelColor(int(x * img.width() / t.horizontalHeader().width()),
+                                 img.height() // 2).name()
+                  for x in range(x0, x0 + w)}
+        assert "#0000ff" in colors
+    finally:
+        app.setStyleSheet(before)
