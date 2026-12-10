@@ -154,8 +154,9 @@ class RhythmTab(QtWidgets.QScrollArea):
         left.addWidget(self.charts.tacho_rr, 1)
         left.addWidget(self.charts.tacho, 1)
         # Under the tachograms, the toolbar of the ECG trace (Home, Back,
-        # Forward, Pan, Zoom, Save), then the legend of the marks (the
-        # interactions are behind the "?").
+        # Forward, Pan, Zoom, Save; shown while the pointer is over the
+        # charts or the bar), then the legend of the marks (the interactions
+        # are behind the "?").
         hint = self.lbl_tacho_legend = QtWidgets.QLabel()
         hint.setProperty("muted", True)
         hint.setWordWrap(True)
@@ -214,6 +215,8 @@ class RhythmTab(QtWidgets.QScrollArea):
         self.table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
+        from ecg.qt.figure_host import compact_rows
+        compact_rows(self.table)
         tl.addWidget(self.table)
         tl.addStretch(1)
         s2.addLayout(tl, 1)
@@ -389,10 +392,9 @@ class RhythmTab(QtWidgets.QScrollArea):
     @staticmethod
     def _tacho_legend(p) -> str:
         """The marks of the tachograms, in their colours."""
-        return (f'bold line: trend (running median)  ·  pale band: beat-to-beat spread '
-                f'(every beat once zoomed in)  ·  <span style="color:{p.ORANGE}">○</span> '
-                f'flagged beat  ·  <span style="color:{p.MUTED}">✕</span> excluded beat '
-                f'(short ticks at the bottom when many)  ·  ▲ / ▼ beyond the scale')
+        return (f'every beat once zoomed in, their running median otherwise  ·  '
+                f'<span style="color:{p.ORANGE}">○</span> flagged beat (a tick at the '
+                f'bottom when many)  ·  <span style="color:{p.MUTED}">✕</span> excluded beat')
 
     def apply_palette(self, p) -> None:
         self.asym_charts.apply_palette(p)

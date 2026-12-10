@@ -160,6 +160,8 @@ class MorphologyTab(QtWidgets.QScrollArea):
         self.tbl_ivl.horizontalHeader().setStretchLastSection(True)
         self.tbl_ivl.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tbl_ivl.setShowGrid(False)
+        from ecg.qt.figure_host import compact_rows
+        compact_rows(self.tbl_ivl)
         rl.addWidget(self.tbl_ivl)
         self._ivl_shown: object = False
         # The QTc-RR figure and its numbers in words (PlotController._plot_qtc_rr),
@@ -173,19 +175,25 @@ class MorphologyTab(QtWidgets.QScrollArea):
             host.lbl_qtc_rr.setWordWrap(True)
             host.lbl_qtc_rr.setProperty("muted", True)
             rl.addWidget(host.lbl_qtc_rr)
-        rl.addStretch(1)
-        body.addWidget(right, 1)
-
-        # ── below: every beat, and the distributions ──
-        lay.addWidget(card("Intervals per beat", host.slot("intervals", page, 12.0, 5.4),
-                           460)[0])
+        # The beat distributions under the table: the column was empty there.
         from ecg.qt.widgets.dist_charts import BeatDistCharts
         self.dist_charts = BeatDistCharts()
         slot = host.slot("beat_dist", page, 12.0, 3.8)
         slot.hide()
         slot.on_clear = self.dist_charts.clear
         host._screen_charts["beat_dist"] = self.dist_charts.set_data
-        lay.addWidget(card("Beat distributions", self.dist_charts, 260)[0])
+        dist_title = QtWidgets.QLabel("Beat distributions")
+        from ecg.qt.widgets.shell import style_heading
+        style_heading(dist_title)
+        rl.addSpacing(8)
+        rl.addWidget(dist_title)
+        self.dist_charts.setMinimumHeight(220)
+        rl.addWidget(self.dist_charts, 1)
+        body.addWidget(right, 1)
+
+        # ── below: every beat ──
+        lay.addWidget(card("Intervals per beat", host.slot("intervals", page, 12.0, 5.4),
+                           420)[0])
 
     # ── parameters ──────────────────────────────────────────
     def _ensemble_changed(self, value: int) -> None:

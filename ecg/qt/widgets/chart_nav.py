@@ -10,6 +10,9 @@ the time around the pointer.
 Home brings every chart back to the view it was drawn with; Back / Forward
 go through the views the tools made (a box zoom, a pan); Save writes the
 charts, one under the other, to a PNG image.
+
+The bar keeps its room but is drawn only while the pointer is over the
+charts or the bar, or a tool (Pan, Zoom) is on: the page stays quiet.
 """
 from __future__ import annotations
 
@@ -79,6 +82,33 @@ class ChartNav(QtWidgets.QToolBar):
             chart.scene().sigMouseMoved.connect(lambda pos, c=chart: self._moved(c, pos))
         self.apply_palette(theme.current())
         self.reset()
+        # Drawn only while wanted (its room kept: nothing moves on hover).
+        self._fx = QtWidgets.QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self._fx)
+        self._hide_timer = QtCore.QTimer(self, singleShot=True, interval=400)
+        self._hide_timer.timeout.connect(self._update_shown)
+        for w in (*self._charts, self):
+            w.installEventFilter(self)
+        self._update_shown()
+
+    # ── shown on hover ──────────────────────────────────────
+    def wanted(self) -> bool:
+        """The pointer over the charts or the bar, or a tool on."""
+        if self._mode:
+            return True
+        return any(w.underMouse() for w in (*self._charts, self))
+
+    def _update_shown(self) -> None:
+        self._fx.setOpacity(1.0 if self.wanted() else 0.0)
+
+    def eventFilter(self, obj, ev):  # noqa: N802 (Qt name)
+        kind = ev.type()
+        if kind == QtCore.QEvent.Type.Enter:
+            self._hide_timer.stop()
+            self._fx.setOpacity(1.0)
+        elif kind == QtCore.QEvent.Type.Leave:
+            self._hide_timer.start()               # to the bar without a flicker
+        return False
 
     # ── views ───────────────────────────────────────────────
     def _views(self) -> list:
@@ -153,6 +183,8 @@ class ChartNav(QtWidgets.QToolBar):
             act.blockSignals(True)
             act.setChecked(mode == m)
             act.blockSignals(False)
+        if hasattr(self, "_fx"):
+            self._update_shown()
         shape = {"pan": QtCore.Qt.CursorShape.SizeAllCursor,
                  "zoom": QtCore.Qt.CursorShape.CrossCursor}.get(mode)
         for chart in self._charts:

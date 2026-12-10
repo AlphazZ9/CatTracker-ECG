@@ -128,3 +128,34 @@ def test_section_headings_read_in_small_capitals(qtbot):
             if lbl.property("role") == "heading"][0]
     assert head.text() == "Tachogram and Poincaré"          # the text kept as written
     assert head.font().capitalization() == QtGui.QFont.Capitalization.AllUppercase
+
+
+def test_mean_beat_shows_the_search_windows_and_fits_the_beat(qtbot):
+    """Each landmark's search window is a thin bar in its colour above the
+    beat; the view spans the beat drawn and the landmarks, not the whole
+    extraction window; the mean beat in the text colour, not red."""
+    import pyqtgraph as pg
+    from ecg.qt import theme
+    from ecg.qt.widgets.beat_chart import BeatChart
+    chart = BeatChart()
+    qtbot.addWidget(chart)
+    chart.resize(600, 400)
+    t = np.linspace(-150.0, 150.0, 601)
+    mean = np.exp(-(t / 4.0) ** 2)
+    mean[(t < -50) | (t > 50)] = np.nan                    # the beat drawn: -50 .. 50 ms
+    marks = {"P_peak": (-30.0, 8.0), "S_trough": (6.0, 4.0), "T_peak": (35.0, 10.0)}
+    cols = {"P_peak": "#00aa00", "S_trough": "#0000aa", "T_peak": "#aa00aa"}
+    chart.set_beat({"beat_time": t, "beat_template": mean, "beat_sd": 0.05 + 0 * t},
+                   marks, {"P_peak": "P", "S_trough": "S", "T_peak": "T"}, cols)
+    bars = {}
+    for item in chart._items:
+        if isinstance(item, pg.PlotDataItem) and item.opts["pen"] is not None:
+            x, y = item.getData()
+            if len(x) == 2 and y[0] == y[1] and item.opts["pen"].widthF() == 3:
+                bars[item.opts["pen"].color().name()] = tuple(x)
+    assert bars == {"#00aa00": (-38.0, -22.0), "#0000aa": (2.0, 10.0), "#aa00aa": (25.0, 45.0)}
+    (x0, x1), _y = chart.getPlotItem().getViewBox().viewRange()
+    assert -60.0 < x0 <= -50.0 and 50.0 <= x1 < 70.0        # not -150 .. 150
+    lines = [i for i in chart._items if isinstance(i, pg.PlotDataItem)
+             and i.opts["pen"] is not None and i.opts["pen"].widthF() == 1.8]
+    assert lines and lines[0].opts["pen"].color().name().lower() == theme.current().TEXT.lower()

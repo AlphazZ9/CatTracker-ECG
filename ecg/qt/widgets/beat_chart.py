@@ -3,10 +3,11 @@
 ecg.qt.widgets.beat_chart
 -------------------------
 Morphology's mean beat on screen (PyQtGraph): a few individual beats in
-light grey, the ±1 SD band, the mean beat in red, the R peak, and the wave
-landmarks of the template as dotted lines with their names in rows above
-the beat, so no two overlap (measured in pixels at the chart's width) (their search windows are shown in the wave
-editor). The view spans the landmarks and the beat, a few ms around.
+light grey, the ±1 SD band, the mean beat in the text colour, the R peak,
+and above the beat the search window of each wave landmark of the template
+as a thin bar in its colour under its name (in rows, so no two overlap,
+measured in pixels at the chart's width). The view spans the beat drawn and
+the landmarks, a few ms around, not the whole extraction window.
 
 Display only: the Matplotlib figure of the same beat stays what the
 exports hold.
@@ -94,8 +95,8 @@ class BeatChart(_Chart):
             sd = np.asarray(sd, float)
             lo = pg.PlotDataItem(t, mean - sd)
             hi = pg.PlotDataItem(t, mean + sd)
-            add(pg.FillBetweenItem(lo, hi, brush=pg.mkBrush(_alpha(p.ACCENT, 40))))
-        add(pg.PlotDataItem(t, mean, pen=pg.mkPen(p.ACCENT, width=2.2)))
+            add(pg.FillBetweenItem(lo, hi, brush=pg.mkBrush(_alpha(p.TEXT, 30))))
+        add(pg.PlotDataItem(t, mean, pen=pg.mkPen(p.TEXT, width=1.8)))
         add(pg.InfiniteLine(0, angle=90, pen=pg.mkPen(p.TEXT, width=1,
                                                        style=QtCore.Qt.PenStyle.DashLine)))
         lm = self._data["landmarks"]
@@ -105,11 +106,14 @@ class BeatChart(_Chart):
         font.setBold(True)
         fm = QtGui.QFontMetrics(font)
         widths = [fm.horizontalAdvance(n) + LABEL_PAD_PX for n in names]
-        # The beat and the landmarks themselves (their search windows are the
-        # wave editor's business), widened so each name fits inside; the
-        # names' extent in ms follows the chart's width in pixels.
-        xs = [float(t[0]), float(t[-1])] + centers
-        x0, x1 = min(xs) - 6, max(xs) + 6
+        # The beat itself (where the mean is drawn) and the landmarks, a few
+        # ms around: not the whole extraction window, mostly empty.
+        drawn = t[np.isfinite(mean)]
+        xs = ([float(drawn[0]), float(drawn[-1])] if len(drawn) else [float(t[0]), float(t[-1])])
+        xs += [0.0] + centers
+        x0, x1 = min(xs) - 4.0, max(xs) + 4.0
+        # Widened so each name fits; the names' extent in ms follows the
+        # chart's width in pixels.
         px = max(float(self.getPlotItem().getViewBox().width()), 200.0)
         spans: "list[tuple[float, float]]" = []
         for _ in range(3):
@@ -117,23 +121,35 @@ class BeatChart(_Chart):
             spans = [(c - w / 2 * ms_px, c + w / 2 * ms_px) for c, w in zip(centers, widths)]
             x0 = min([x0] + [a for a, _b in spans])
             x1 = max([x1] + [b for _a, b in spans])
-        rows = label_rows(spans)
-        y_lo = float(np.nanmin(mean - (sd if sd is not None else 0)))
-        y_hi = float(np.nanmax(mean + (sd if sd is not None else 0)))
+        # A row holds a name and its search window (a thin bar under it),
+        # neither overlapping another's.
+        halves = [float(v[1]) for v in lm.values()]
+        rows = label_rows([(max(x0, min(a, c - h)), min(x1, max(b, c + h)))
+                           for (a, b), c, h in zip(spans, centers, halves)])
+        seen = (t >= x0) & (t <= x1) & np.isfinite(mean)
+        if not seen.any():
+            seen = np.isfinite(mean)
+        y_lo = float(np.nanmin((mean - (sd if sd is not None else 0))[seen]))
+        y_hi = float(np.nanmax((mean + (sd if sd is not None else 0))[seen]))
         span = (y_hi - y_lo) or 1.0
         n_rows = (max(rows) + 1) if rows else 0
-        row_h = 0.11 * span
+        row_h = 0.13 * span
         for (key, (c, half)), name, row in zip(lm.items(), names, rows):
             col = self._data["colors"].get(key, p.MUTED)
-            add(pg.InfiniteLine(c, angle=90, pen=pg.mkPen(_alpha(col, 200), width=1.2,
-                                                          style=QtCore.Qt.PenStyle.DotLine)),
-                bounds=False)
+            y_bar = y_hi + 0.08 * span + (n_rows - 1 - row) * row_h
+            # The search window: a thin bar in the landmark's colour; its
+            # centre a short tick.
+            bar = pg.PlotDataItem([max(x0, c - half), min(x1, c + half)], [y_bar, y_bar],
+                                  pen=pg.mkPen(_alpha(col, 170), width=3))
+            add(bar, bounds=False)
+            add(pg.PlotDataItem([c, c], [y_bar - 0.025 * span, y_bar + 0.025 * span],
+                                pen=pg.mkPen(col, width=1.5)), bounds=False)
             label = pg.TextItem(name, color=col, anchor=(0.5, 1))
             label.setFont(font)
-            label.setPos(c, y_hi + 0.06 * span + (n_rows - row) * row_h)
+            label.setPos(c, y_bar + 0.02 * span)
             add(label, bounds=False)
         self.setXRange(x0, x1, padding=0)
-        self.setYRange(y_lo - 0.08 * span, y_hi + 0.1 * span + (n_rows + 1) * row_h,
+        self.setYRange(y_lo - 0.08 * span, y_hi + 0.08 * span + n_rows * row_h + 0.02 * span,
                        padding=0)
 
     def resizeEvent(self, ev) -> None:  # noqa: N802 (Qt name)
