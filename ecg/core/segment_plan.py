@@ -184,13 +184,19 @@ def _write_user_templates(user: "list[SegmentTemplate]", path: "Path | str") -> 
     first kept as ``<name>.bak`` so that none of them is lost for good."""
     target = Path(path)
     if target.exists():
-        builtin = {t.name for t in BUILTIN_TEMPLATES}
+        # The loader's rule: an entry is skipped when unreadable or when its
+        # name is taken already (a built-in's, or an earlier entry's).
+        names = {t.name for t in BUILTIN_TEMPLATES}
         try:
             data = json.loads(target.read_text(encoding="utf-8"))
             entries = data.get("templates") if isinstance(data, dict) else None
-            readable = isinstance(entries, list) and all(
-                isinstance(d, dict) and (t := _from_json(d)) is not None
-                and t.name not in builtin for d in entries)
+            readable = isinstance(entries, list)
+            for d in entries if readable else ():
+                t = _from_json(d) if isinstance(d, dict) else None
+                if t is None or t.name in names:
+                    readable = False
+                    break
+                names.add(t.name)
         except (OSError, ValueError):
             readable = False
         if not readable:

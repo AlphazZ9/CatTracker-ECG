@@ -63,6 +63,22 @@ def test_save_over_a_file_with_a_skipped_entry_keeps_it_as_a_backup(tmp_path):
     assert '"Hand-edited"' in (tmp_path / "templates.json.bak").read_text(encoding="utf-8")
 
 
+def test_save_over_a_file_with_a_duplicate_name_keeps_it_as_a_backup(tmp_path):
+    # Two valid entries of the same name: the loader keeps the first only,
+    # so the rewrite would drop the second: the file is kept as .bak first.
+    path = tmp_path / "templates.json"
+    sp.save_template(_template("Mine"), path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["templates"].append(dict(data["templates"][0]))
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    sp.save_template(_template("New"), path)
+
+    assert [t.name for t in sp.user_templates(path)] == ["Mine", "New"]
+    bak = json.loads((tmp_path / "templates.json.bak").read_text(encoding="utf-8"))
+    assert [d["name"] for d in bak["templates"]] == ["Mine", "Mine"]
+
+
 def test_save_over_a_readable_file_makes_no_backup(tmp_path):
     path = tmp_path / "templates.json"
     sp.save_template(_template("Mine"), path)
