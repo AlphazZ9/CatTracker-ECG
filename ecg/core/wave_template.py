@@ -278,8 +278,8 @@ class WaveTemplate:
         data["saved_from"] = self.origin_note(recording)
         if recording:
             data["recording"] = str(recording)
-        with open(target, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2)
+        from ecg.io.safe_write import write_text_atomic
+        write_text_atomic(target, json.dumps(data, indent=2))
         log.info("WaveTemplate saved → %s", target)
 
     @staticmethod

@@ -125,18 +125,19 @@ def test_preview_bundle_records_the_filters_applied(monkeypatch):
     from ecg.app.signal_controller import SignalController
     monkeypatch.setattr(pipeline, "detect_candidates",
                         lambda sig, fs, params, cb=None: {"no_filter_mode": False})
-    params = {"no_filter": False, "lp": 1.0, "hp": 100.0, "notch": False,
+    params = {"no_filter": False, "lp": 1.0, "hp": 600.0, "notch": False,
               "clean_method": "neurokit"}
     bundle = SignalController.compute_preview_bundle(np.zeros(10), 1000, params)
 
     # Described at the signal's fs: the band bandpass really applies
-    # (1 Hz is below 0.01 × Nyquist at 1 kHz, so it is clipped to 5 Hz).
+    # (600 Hz is above 0.99 × Nyquist at 1 kHz, so it is clipped to 495 Hz;
+    # 1 Hz is applied as entered).
     assert bundle["filter_text"] == filter_description(params, 1000)
-    assert bundle["filter_text"].startswith("Butterworth band-pass 5–100 Hz")
-    assert "1–100 Hz entered, clipped" in bundle["filter_text"]
+    assert bundle["filter_text"].startswith("Butterworth band-pass 1–495 Hz")
+    assert "1–600 Hz entered, clipped" in bundle["filter_text"]
     # The FilterParams snapshot the signal was prepared with.
     assert bundle["prepare_params"]["lp"] == 1.0
-    assert bundle["prepare_params"]["hp"] == 100.0
+    assert bundle["prepare_params"]["hp"] == 600.0
 
 
 # ── Window past the signal end / crop / artifacts / filters at fs ───────────
@@ -198,8 +199,9 @@ def test_filter_description_reports_the_band_bandpass_applies():
     p = {"no_filter": False, "lp": 0.5, "hp": 400.0, "notch": False}
     text = filter_description(p, 500)
     lo, hi = bandpass_band(0.5, 400.0, 500)
-    assert hi == pytest.approx(247.5) and lo == pytest.approx(2.5)
-    assert text.startswith("Butterworth band-pass 2.5–247.5 Hz")
+    # 400 Hz is above 0.99 × Nyquist: clipped; 0.5 Hz is applied as entered.
+    assert hi == pytest.approx(247.5) and lo == pytest.approx(0.5)
+    assert text.startswith("Butterworth band-pass 0.5–247.5 Hz")
     assert "0.5–400 Hz entered, clipped" in text and "fs = 500 Hz" in text
     # Inside the clip range: no note.
     ok = filter_description({"no_filter": False, "lp": 30.0, "hp": 150.0}, 2000)

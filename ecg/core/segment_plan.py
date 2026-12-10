@@ -17,7 +17,9 @@ Nothing here may import from ecg.ui.
 from __future__ import annotations
 
 import json
+import logging
 import math
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
@@ -25,6 +27,8 @@ from typing import Any, Iterable, Optional, Sequence
 import numpy as np
 
 TEMPLATES_PATH = Path.home() / ".ecg_segment_templates.json"
+
+log = logging.getLogger("ecg")
 MAX_SEGMENTS = 6
 REFS = ("start", "end")
 
@@ -163,16 +167,40 @@ def save_template(template: SegmentTemplate,
                          f"{MAX_SEGMENTS} windows, each with end > start")
     user = [t for t in load_templates(path) if not t.builtin and t.name != template.name]
     user.append(template)
-    Path(path).write_text(json.dumps({"templates": [_to_json(t) for t in user]},
-                                     ensure_ascii=False, indent=1), encoding="utf-8")
+    _write_user_templates(user, path)
     return load_templates(path)
 
 
 def delete_template(name: str, path: "Path | str" = TEMPLATES_PATH) -> "list[SegmentTemplate]":
     user = [t for t in load_templates(path) if not t.builtin and t.name != name]
-    Path(path).write_text(json.dumps({"templates": [_to_json(t) for t in user]},
-                                     ensure_ascii=False, indent=1), encoding="utf-8")
+    _write_user_templates(user, path)
     return load_templates(path)
+
+
+def _write_user_templates(user: "list[SegmentTemplate]", path: "Path | str") -> None:
+    """Write the user's templates in one step. A file there that cannot be
+    read (cut short by a crash, edited by hand) held templates load_templates
+    could not see: it is first kept as ``<name>.bak`` so that the rewrite,
+    which holds only the templates read, loses none of them for good."""
+    target = Path(path)
+    if target.exists():
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+            readable = isinstance(data, dict)
+        except (OSError, ValueError):
+            readable = False
+        if not readable:
+            backup = target.with_name(target.name + ".bak")
+            try:
+                shutil.copy2(target, backup)
+                log.warning("Segment templates file %s could not be read: kept as %s",
+                            target, backup)
+            except OSError as exc:
+                raise OSError(f"{target.name} could not be read nor backed up ({exc}): "
+                              "nothing was changed") from exc
+    from ecg.io.safe_write import write_text_atomic
+    write_text_atomic(target, json.dumps({"templates": [_to_json(t) for t in user]},
+                                         ensure_ascii=False, indent=1))
 
 
 # ── user configurations relative to the stimulus ─────────────────────────

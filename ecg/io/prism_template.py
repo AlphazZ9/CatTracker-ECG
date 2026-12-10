@@ -53,6 +53,7 @@ from ecg.io.group_stats import (
     ID_COLUMNS, META_PREFIXES, _tag_columns, all_pairs_stats, metric_names, pair_title,
     segment_labels, segment_tags, sex_text, subject_text,
 )
+from ecg.io.safe_write import write_text_atomic
 
 # The last template filled, remembered per user (read at call time, so a
 # test can point it elsewhere).
@@ -1055,7 +1056,6 @@ def load_last_template(prefs: "Optional[Path]" = None) -> str:
 def save_last_template(template: str, prefs: "Optional[Path]" = None) -> None:
     p = Path(prefs) if prefs is not None else PREFS_PATH
     try:
-        with open(p, "w", encoding="utf-8") as fh:
-            json.dump({"template": str(template)}, fh)
+        write_text_atomic(p, json.dumps({"template": str(template)}))
     except OSError:
         pass
