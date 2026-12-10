@@ -7,9 +7,9 @@ interface (ecg.app.plots.style_axes): a light grid on the major ticks only,
 quiet grey axes, tick labels smaller than the text around them, and a bold
 title on the left that carries the chart's key figures.
 
-The grid is opaque (a light colour, not a translucent dark one) and drawn
-on the major ticks only: a few lines per chart, which cost nothing next to
-the data.
+The grid is opaque (a light colour, not a translucent dark one), drawn
+on the major ticks only (a few lines per chart, which cost nothing next to
+the data) and under the data, never across a curve.
 """
 from __future__ import annotations
 
@@ -47,6 +47,11 @@ def style_plot(plot: "pg.PlotItem", p: "theme.Palette", grid: bool = True,
         # tick pen: a light colour at full opacity.
         ax.setTickPen(pg.mkPen(p.GRID if grid else p.BORDER2))
         ax.setGrid(255 if grid else False)
+        # Under the plot's data: pyqtgraph puts the axes (and so the grid
+        # lines they draw across the plot) above the view (its z is -100),
+        # and the grid cut through every curve. The tick labels lie outside
+        # the view: no change for them.
+        ax.setZValue(plot.getViewBox().zValue() - 1 if grid else 0.5)
         if not getattr(ax, "_own_density", False):
             # A density a widget set itself (a lane a few tens of pixels
             # high) is kept, scaled as the others.

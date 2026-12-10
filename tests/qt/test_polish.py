@@ -159,3 +159,14 @@ def test_mean_beat_shows_the_search_windows_and_fits_the_beat(qtbot):
     lines = [i for i in chart._items if isinstance(i, pg.PlotDataItem)
              and i.opts["pen"] is not None and i.opts["pen"].widthF() == 1.8]
     assert lines and lines[0].opts["pen"].color().name().lower() == theme.current().TEXT.lower()
+
+
+def test_the_grid_is_drawn_under_the_data(qtbot):
+    """The grid lines (drawn by the axes) sit under the plotted curves."""
+    from ecg.qt.widgets.rhythm_charts import RhythmCharts
+    charts = RhythmCharts()
+    for chart in (charts.tacho, charts.poincare, charts.psd, charts.hist):
+        qtbot.addWidget(chart)
+        plot = chart.getPlotItem()
+        for name in ("left", "bottom"):
+            assert plot.getAxis(name).zValue() < plot.getViewBox().zValue()

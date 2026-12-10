@@ -130,6 +130,7 @@ def style_axes(ax) -> None:
     """Apply the active PLOT theme to a matplotlib Axes object."""
     ax.set_facecolor(PLOT["axes"])
     ax.grid(True, color=PLOT["grid"], lw=0.4, alpha=0.7)
+    ax.set_axisbelow(True)          # under the bars and fills too, not only the lines
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.spines["left"].set_color(PLOT["border"])
