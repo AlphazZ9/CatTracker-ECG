@@ -15,10 +15,10 @@ FIXTURE = ROOT / "tests" / "fixtures" / "synthetic_mouse_ecg.mat"
 
 
 def test_prefs_round_trip_and_the_tk_theme_file(qtbot):
-    assert theme.load_prefs() == {"theme": None, "font_scale": 1.0}
+    assert theme.load_prefs() == {"theme": None, "font_scale": 1.0, "chart_theme": "Classic"}
     theme.LEGACY_THEME_PATH.parent.mkdir(parents=True, exist_ok=True)
     theme.LEGACY_THEME_PATH.write_text(json.dumps({"is_dark": True, "font_scale": 1.2}))
-    assert theme.load_prefs() == {"theme": "Dark", "font_scale": 1.2}
+    assert theme.load_prefs() == {"theme": "Dark", "font_scale": 1.2, "chart_theme": "Classic"}
     w = MainWindow()
     qtbot.addWidget(w)
     app = QtWidgets.QApplication.instance()
@@ -27,7 +27,8 @@ def test_prefs_round_trip_and_the_tk_theme_file(qtbot):
     assert theme.font_scale() == 1.3 and f"{theme.BASE_PT * 1.3:.1f}pt" in app.styleSheet()
     w.toggle_theme()
     assert theme.current().is_dark
-    assert theme.load_prefs() == {"theme": "Dark", "font_scale": 1.3}   # ours wins now
+    assert theme.load_prefs() == {"theme": "Dark", "font_scale": 1.3,      # ours wins now
+                                  "chart_theme": "Classic"}
     w.set_text_size(9)                                                  # kept in range
     assert theme.font_scale() == theme.FONT_SCALE_RANGE[1]
     theme.apply(app, "Light", 1.0)

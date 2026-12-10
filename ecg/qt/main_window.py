@@ -1323,6 +1323,22 @@ class MainWindow(QtWidgets.QMainWindow):
         self._tab_state_shown.clear()          # the dots in the new colours
         theme.save_prefs()
 
+    def set_chart_theme(self, name: str) -> None:
+        """Settings > Chart colours: the charts and the figures (on screen
+        and exported) in the colours of chart theme *name*, kept for the
+        next runs. The interface's own colours do not change."""
+        app = QtWidgets.QApplication.instance()
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+        try:
+            p = theme.apply(app, theme.current().name, chart=name)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        sync_figure_theme(p.is_dark)
+        self._restyle_charts(p)
+        self.redraw_figures()
+        self._tab_state_shown.clear()
+        theme.save_prefs()
+
     def _restyle_charts(self, p: "theme.Palette") -> None:
         """The charts' colours and text (their tick labels and titles follow
         the text size too), and the context line's."""

@@ -121,13 +121,15 @@ class AsymmetryCharts(_Pair):
             else:
                 item.setOpts(x=[], height=[])
         self.right.setYRange(0, top * 1.05, padding=0)
-        self.cap_right.setText("ΔRR distribution: accelerations (blue), "
-                               "decelerations (red)")
+        p = theme.current()       # the key in the bars' colours (the chart theme's)
+        self.cap_right.setText(f'ΔRR distribution: <span style="color:{p.BLUE}">■</span> '
+                               f'accelerations  <span style="color:{p.RED}">■</span> '
+                               f'decelerations')
 
     def apply_palette(self, p: "theme.Palette") -> None:
         self.left.style(p)
         self.right.style(p)
-        self.bars.setOpts(brushes=[pg.mkBrush(_alpha(p.ACCENT, 205)),
+        self.bars.setOpts(brushes=[pg.mkBrush(_alpha(p.RED, 205)),
                                    pg.mkBrush(_alpha(p.BLUE, 205))], pen=pg.mkPen(None))
         dash = pg.mkPen(p.BORDER2, width=1, style=QtCore.Qt.PenStyle.DashLine)
         self.half.setPen(dash)
@@ -135,7 +137,7 @@ class AsymmetryCharts(_Pair):
         for v in self.vals:
             v.setColor(p.TEXT)
         self.h_acc.setOpts(brush=pg.mkBrush(_alpha(p.BLUE, 180)), pen=pg.mkPen(None))
-        self.h_dec.setOpts(brush=pg.mkBrush(_alpha(p.ACCENT, 180)), pen=pg.mkPen(None))
+        self.h_dec.setOpts(brush=pg.mkBrush(_alpha(p.RED, 180)), pen=pg.mkPen(None))
         self._draw()
 
 
@@ -207,6 +209,6 @@ class BeatDistCharts(_Pair):
         self.right.style(p)
         self.h_amp.setOpts(brush=pg.mkBrush(_alpha(p.BLUE, 190)), pen=pg.mkPen(None))
         self.h_corr.setOpts(brush=pg.mkBrush(_alpha(p.GREEN, 190)), pen=pg.mkPen(None))
-        self.mean.setPen(pg.mkPen(p.ACCENT, width=1, style=QtCore.Qt.PenStyle.DashLine))
+        self.mean.setPen(pg.mkPen(p.RED, width=1, style=QtCore.Qt.PenStyle.DashLine))
         self.thr.setPen(pg.mkPen(p.ORANGE, width=1, style=QtCore.Qt.PenStyle.DotLine))
         self._draw()

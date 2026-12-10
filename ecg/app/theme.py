@@ -621,6 +621,40 @@ def _make_plot_theme(tc: "ThemeConfig") -> "dict[str, str]":
 PLOT: dict[str, str] = _make_plot_theme(THEME)
 
 
+# ── chart colour theme (ecg.core.chart_themes): the hues of the figures ──
+CHART_THEME: str = "Classic"
+_HUE_NAMES = ("RED", "BLUE", "GREEN", "ORANGE")
+
+
+def set_chart_theme(name: "str | None") -> None:
+    """Choose the chart colour theme the next apply_theme_config() draws
+    with (an unknown name: Classic, the app's own colours)."""
+    global CHART_THEME
+    from ecg.core import chart_themes
+    CHART_THEME = chart_themes.get(name).name
+
+
+def _chart_hues(is_dark: bool, colors: "dict[str, str]") -> "dict[str, str]":
+    """Every hue global (RED..ORANGE and the extended palette) of the chart
+    theme on a page *colors* (a preset's colours), plus PLOT's data keys
+    under "PLOT:<key>". No global is written."""
+    from ecg.core import chart_themes
+    preset = ThemeConfig.PRESETS["Dark" if is_dark else "Light"]
+    out = {n: colors.get(n, preset[n]) for n in _HUE_NAMES}
+    out.update({n: _adapt_for_mode(b, is_dark) for n, b in _EXTENDED_PALETTE_BASE.items()})
+    bg = colors.get("PANEL", preset["PANEL"])
+    slots = chart_themes.resolved(CHART_THEME, is_dark, bg)
+    if slots:
+        out.update(chart_themes.figure_colors(CHART_THEME, is_dark, bg))
+        out.update(RED=slots["red"], BLUE=slots["blue"], GREEN=slots["green"],
+                   ORANGE=slots["orange"])
+        out.update({"PLOT:raw": slots["blue"], "PLOT:filtered": slots["purple"],
+                    "PLOT:rpeak_ok": slots["red"], "PLOT:threshold": slots["red"]})
+        if "ink" in slots:
+            out["PLOT:signal"] = slots["ink"]
+    return out
+
+
 def apply_theme_config(tc: "ThemeConfig") -> None:
     """Update all module-level colour globals and matplotlib rcParams from tc.
 
@@ -654,6 +688,11 @@ def apply_theme_config(tc: "ThemeConfig") -> None:
     # Extended palette must be recomputed before the semantic aliases below,
     # which reference BLUE_HOVER/GREEN_DARK/ORANGE_DARK/RED_DARK from it.
     _ext = _apply_extended_palette(tc.is_dark)
+    # The chart colour theme: its hues over the preset's (Classic: none).
+    hues = _chart_hues(tc.is_dark, tc._colors)
+    RED, BLUE, GREEN, ORANGE = (hues[n] for n in _HUE_NAMES)
+    _ext = {n: hues[n] for n in _ext}
+    globals().update(_ext)
     ARTIFACT_TYPE_COLOR.update(_make_artifact_type_color(_ext))
 
     COLOR_PRIMARY         = BLUE
@@ -668,6 +707,7 @@ def apply_theme_config(tc: "ThemeConfig") -> None:
     COLOR_SECONDARY_HOVER = BORDER2
 
     plot_theme = _make_plot_theme(tc)
+    plot_theme.update({k[5:]: v for k, v in hues.items() if k.startswith("PLOT:")})
     PLOT.update(plot_theme)
 
     plt.rcParams.update({
@@ -694,8 +734,20 @@ def light_plot_theme():
     light = _types.SimpleNamespace(is_dark=False,
                                    _colors=dict(ThemeConfig.PRESETS["Light"]))
     paper = dict(_make_plot_theme(light), bg="#FFFFFF", axes="#FFFFFF")
+    # The hues too (the chart colour theme's, or the app's own): their
+    # light-page shades, not the ones lifted for a dark screen.
+    hues = _chart_hues(False, dict(light._colors, PANEL="#FFFFFF"))
+    paper.update({k[5:]: v for k, v in hues.items() if k.startswith("PLOT:")})
+    hues = {k: v for k, v in hues.items() if not k.startswith("PLOT:")}
+    this = sys.modules[__name__]
+    saved_hues = {n: getattr(this, n) for n in hues}
+    saved_artifacts = dict(ARTIFACT_TYPE_COLOR)
     saved = dict(PLOT)
     PLOT.update(paper)
+    globals().update(hues)
+    ARTIFACT_TYPE_COLOR.update(_make_artifact_type_color(hues))
+    if hues != saved_hues:
+        _sync_to_submodules()
     try:
         with plt.rc_context({
                 "figure.facecolor": paper["bg"], "axes.facecolor": paper["axes"],
@@ -706,6 +758,10 @@ def light_plot_theme():
     finally:
         PLOT.clear()
         PLOT.update(saved)
+        globals().update(saved_hues)
+        ARTIFACT_TYPE_COLOR.update(saved_artifacts)
+        if hues != saved_hues:
+            _sync_to_submodules()
 
 
 # Figures written to a file for a paper: one style for every export.

@@ -975,7 +975,7 @@ class EcgPlot(QtWidgets.QWidget):
         # made every move of the view three to four times slower.
         self.trace.setPen(pg.mkPen(p.plot_signal, width=1))
         self.over_trace.setPen(pg.mkPen(p.LIGHT, width=1))
-        self.hr_over.setPen(pg.mkPen(p.ACCENT, width=1))
+        self.hr_over.setPen(pg.mkPen(p.RED, width=1))
         # The Tk marks: accepted peaks (the theme's R colour, paler when the
         # detection was less sure), rejected candidates half-transparent, a
         # red cross on a peak excluded by hand, a cyan star with a teal edge
@@ -1011,7 +1011,7 @@ class EcgPlot(QtWidgets.QWidget):
         self._clip_peaks(force=True)
         for plot in self.strip:
             style_plot(plot, p, grid=False)
-        for c, col in ((self.rr_curve, p.plot_rr), (self.hr_curve, p.ACCENT),
+        for c, col in ((self.rr_curve, p.plot_rr), (self.hr_curve, p.RED),
                        (self.q_curve, p.GREEN)):
             c.setPen(pg.mkPen(col, width=1))
             c.setSymbolBrush(pg.mkBrush(col))

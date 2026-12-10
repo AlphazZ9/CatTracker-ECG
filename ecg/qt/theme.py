@@ -15,9 +15,11 @@ from __future__ import annotations
 import sys
 
 from pathlib import Path
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 
 from PySide6 import QtGui, QtWidgets
+
+from ecg.core import chart_themes
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,27 @@ DARK = Palette(
 
 PALETTES = {LIGHT.name: LIGHT, DARK.name: DARK}
 _current: Palette = LIGHT
+_chart_theme: str = chart_themes.DEFAULT
+
+
+def with_chart_theme(p: Palette, name: "str | None") -> Palette:
+    """*p* with the data colours of the chart colour theme *name*
+    (ecg.core.chart_themes; Classic: *p* itself). The chrome (backgrounds,
+    the red of the actions) is *p*'s: only what the charts draw changes."""
+    slots = chart_themes.resolved(name, p.is_dark, p.CARD)
+    if not slots:
+        return p
+    over = dict(RED=slots["red"], BLUE=slots["blue"], GREEN=slots["green"],
+                ORANGE=slots["orange"], plot_rpeak=slots["red"], plot_rr=slots["blue"],
+                plot_filtered=slots["purple"], plot_entropy=slots["purple"])
+    if "ink" in slots:
+        over["plot_signal"] = slots["ink"]
+    return replace(p, **over)
+
+
+def chart_theme() -> str:
+    """The chart colour theme in use."""
+    return _chart_theme
 
 
 def current() -> Palette:
@@ -128,9 +151,9 @@ _font_scale = 1.0
 
 
 def load_prefs() -> dict:
-    """{"theme": "Light" / "Dark" / None (the system's), "font_scale"}: this
-    interface's file, else the Tk interface's theme file (its light / dark
-    and text size), else the defaults."""
+    """{"theme": "Light" / "Dark" / None (the system's), "font_scale",
+    "chart_theme"}: this interface's file, else the Tk interface's theme
+    file (its light / dark and text size), else the defaults."""
     import json
     for path, legacy in ((PREFS_PATH, False), (LEGACY_THEME_PATH, True)):
         try:
@@ -149,16 +172,17 @@ def load_prefs() -> dict:
             scale = 1.0
         lo, hi = FONT_SCALE_RANGE
         return {"theme": name if name in PALETTES else None,
-                "font_scale": min(hi, max(lo, scale))}
-    return {"theme": None, "font_scale": 1.0}
+                "font_scale": min(hi, max(lo, scale)),
+                "chart_theme": chart_themes.get(data.get("chart_theme")).name}
+    return {"theme": None, "font_scale": 1.0, "chart_theme": chart_themes.DEFAULT}
 
 
 def save_prefs() -> None:
     """Keep the palette in use and the text size for the next run."""
     import json
     try:
-        PREFS_PATH.write_text(json.dumps({"theme": _current.name, "font_scale": _font_scale},
-                                         indent=2), encoding="utf-8")
+        PREFS_PATH.write_text(json.dumps({"theme": _current.name, "font_scale": _font_scale,
+                                          "chart_theme": _chart_theme}, indent=2), encoding="utf-8")
     except OSError as exc:
         import logging
         logging.getLogger("ecg").warning("preferences not saved: %s", exc)
@@ -459,16 +483,19 @@ def app_font() -> QtGui.QFont:
 
 
 def apply(app: QtWidgets.QApplication, name: "str | None" = None,
-          scale: "float | None" = None) -> Palette:
-    """Apply the palette *name* ("Light" / "Dark"; None: the system's) and
-    the text size *scale* (None: kept) to *app* and return the palette."""
-    global _current, _font_scale
+          scale: "float | None" = None, chart: "str | None" = None) -> Palette:
+    """Apply the palette *name* ("Light" / "Dark"; None: the system's), the
+    text size *scale* (None: kept) and the chart colour theme *chart*
+    (None: kept) to *app* and return the palette."""
+    global _current, _font_scale, _chart_theme
     if name is None:
         name = DARK.name if system_prefers_dark() else LIGHT.name
     if scale is not None:
         lo, hi = FONT_SCALE_RANGE
         _font_scale = min(hi, max(lo, float(scale)))
-    _current = PALETTES[name]
+    if chart is not None:
+        _chart_theme = chart_themes.get(chart).name
+    _current = with_chart_theme(PALETTES[name], _chart_theme)
     font = app_font()
     font.setPointSizeF(BASE_PT * _font_scale)
     app.setFont(font)
