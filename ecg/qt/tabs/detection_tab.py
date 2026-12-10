@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from PySide6 import QtCore, QtWidgets
 
+from ecg.core.gaps import gap_noise_regions, gaps_status, merge_gap_regions
 from ecg.core.models import FilterParams, MouseECG
 from ecg.core.peak_editing import (apply_click_edit, apply_peak_edits, edit_at_click,
                                    push_undo, signal_quality_score, undo_redo)
@@ -612,7 +613,11 @@ class DetectionTab(QtWidgets.QWidget):
         s.fs = fs
         s.raw = bundle["signal_raw"]
         s.raw_norm = bundle["signal_raw_norm"]
+        s.gaps = bundle.get("gaps")
         s.time = np.arange(len(s.raw)) / fs
+        # Each gap of missing samples: an automatic noisy region.
+        rec.analysis.noise_regions = merge_gap_regions(
+            rec.analysis.noise_regions, gap_noise_regions(s.gaps, fs, len(s.raw)))
         s.crop = bundle.get("signal_crop")
         s.markers = bundle.get("markers") or {}
         s.marker_codes = bundle.get("marker_codes") or {}
@@ -624,8 +629,14 @@ class DetectionTab(QtWidgets.QWidget):
         self.plot.set_noise_regions(rec.analysis.noise_regions)
         self.plot.set_annotations(rec.analysis.annotations)
         self.win.update_file_label()
-        self.win.set_status(f"{Path(s.filepath).name}: {bundle['dur_s']:,.0f} s at {fs:g} Hz "
-                            "(raw signal) — click Detect peaks")
+        gap_note = gaps_status(s.gaps, fs)
+        if gap_note:
+            log.warning("%s: %s", s.filepath, gap_note)
+            self.update_period_counts()
+        self.win.set_status(
+            (f"{gap_note} · " if gap_note else "")
+            + f"{Path(s.filepath).name}: {bundle['dur_s']:,.0f} s at {fs:g} Hz "
+            "(raw signal) — click Detect peaks", warn=bool(gap_note))
 
     def confirm_redetect(self) -> bool:
         """A new detection starts from the detector's peaks: the peaks
@@ -658,7 +669,13 @@ class DetectionTab(QtWidgets.QWidget):
         s.raw = bundle["signal_raw"]
         s.raw_norm = bundle["signal_raw_norm"]
         s.filtered = bundle["signal_flt"]
+        s.gaps = bundle.get("gaps")
         s.time = np.arange(len(bundle["signal_raw"])) / fs
+        # The crop may have changed: the automatic regions follow the gaps,
+        # the ones marked by hand stay.
+        rec.analysis.noise_regions = merge_gap_regions(
+            rec.analysis.noise_regions,
+            gap_noise_regions(s.gaps, fs, len(bundle["signal_raw"])))
         s.no_filter_mode = bundle["no_filter_mode"]
         s.filter_text = bundle.get("filter_text")
         s.prepare_params = bundle.get("prepare_params")
@@ -694,8 +711,14 @@ class DetectionTab(QtWidgets.QWidget):
         self.win.update_file_label()
         self.update_polarity_hint()
         warning = bundle.get("detector_warning")
-        self.win.set_status(warning or f"{len(d.rpeaks_ok):,} peaks detected · "
-                                       f"{s.filter_text or ''}", warn=bool(warning))
+        gap_note = gaps_status(s.gaps, fs)
+        if gap_note:
+            log.warning("%s: %s", s.filepath, gap_note)
+            self.update_period_counts()
+        text = warning or f"{len(d.rpeaks_ok):,} peaks detected · {s.filter_text or ''}"
+        if gap_note:
+            text = f"{gap_note} · {text}"
+        self.win.set_status(text, warn=bool(warning or gap_note))
 
     def update_polarity_hint(self) -> None:
         """The Polarity chip, shown when the detection trace's R waves look

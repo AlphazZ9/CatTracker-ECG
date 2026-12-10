@@ -180,3 +180,30 @@ def test_peaks_are_edited_from_the_keyboard_at_the_view_centre(qtbot, window):
     d.undo()
     assert len(det.manual_excluded) == n_excl + 1
     assert d.lbl_quality_grade.text().startswith("/ 100 · ")
+
+
+def test_missing_samples_become_noisy_regions_in_the_window(qtbot, window, tmp_path):
+    """A file with NaN samples: opened, the gap is an automatic noisy region
+    and the status says so; detected, its peaks are found around the gap."""
+    import scipy.io
+
+    from ecg.core.gaps import GAP_NOTE
+    from tests.core.synthetic_trains import train
+
+    x = train(600.0, seed=41, noise=0.05, wander=0.1, duration_s=30.0)
+    x[int(10 * 2000): int(11 * 2000)] = np.nan
+    path = tmp_path / "gaps.mat"
+    scipy.io.savemat(path, {"ECG": x, "fs": 2000.0})
+    window.open_path(str(path), check_session=False)
+    qtbot.waitUntil(lambda: window.recording.signal.raw is not None, timeout=30000)
+    regions = window.recording.analysis.noise_regions
+    assert [(r["t_start"], r["t_end"], r["note"], r["auto"]) for r in regions] == \
+        [(9.95, 11.05, GAP_NOTE, True)]
+    assert "Missing samples marked as noise" in window.statusBar().toolTip()
+    assert window.detection.btn_noise.text() == "Noisy regions (1)"
+    window.detection.detect()
+    qtbot.waitUntil(lambda: window.recording.detection.rpeaks_ok is not None, timeout=60000)
+    peaks = window.recording.detection.rpeaks_ok
+    assert len(peaks) > 250
+    assert not ((peaks >= 10 * 2000) & (peaks < 11 * 2000)).any()
+    assert len(window.recording.analysis.noise_regions) == 1      # not doubled

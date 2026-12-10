@@ -27,6 +27,7 @@ from ecg.core.detection import (
     detect_peaks_sg_derivative, detect_peaks_wavelet, detect_peaks_envelope_max,
 )
 from ecg.core.filtering import bandpass, filter_description, notch, normalize
+from ecg.core.gaps import drop_in_gaps
 from ecg.core.ml_detector import NO_MODEL_STATUS, MLPeakModel, NoModelError, detect_peaks_ml
 from ecg.core.models import FilterParams, MouseECG
 
@@ -41,6 +42,7 @@ def prepare_signal(
     fs:          int,
     params:      dict,
     progress_cb: "Optional[Callable[[int, str], None]]" = None,
+    gaps:        "Optional[np.ndarray]" = None,
 ) -> dict:
     """``detect_candidates`` plus ``filter_text``: the filters applied
     (filter_description at *fs*, i.e. the cut-offs bandpass really
@@ -50,6 +52,7 @@ def prepare_signal(
     prepare_params): a session restore re-prepares the signal from it
     rather than from widget values edited after detection."""
     bundle = detect_candidates(sig_raw, fs, params, progress_cb)
+    apply_gaps(bundle, gaps, fs)
     bundle["filter_text"] = filter_description(params, fs)
     try:
         bundle["prepare_params"] = FilterParams.from_dict(params).to_dict()
@@ -60,6 +63,18 @@ def prepare_signal(
             bundle["prepare_params"]["sg_window_ms"] = params["sg_window_ms"]
     except (TypeError, ValueError):
         bundle["prepare_params"] = None
+    return bundle
+
+
+def apply_gaps(bundle: dict, gaps: "Optional[np.ndarray]", fs: float) -> dict:
+    """Store *gaps* (runs of missing samples bridged at load, ecg.core.gaps)
+    in *bundle* as "gaps" and drop the R-peak candidates on a bridge or the
+    filter edges next to it. *bundle* is changed in place and returned."""
+    if gaps is not None and len(gaps) and bundle.get("all_cands") is not None:
+        keep = drop_in_gaps(bundle["all_cands"], gaps, fs)
+        bundle["all_cands"] = np.asarray(bundle["all_cands"])[keep]
+        bundle["all_proms"] = np.asarray(bundle["all_proms"])[keep]
+    bundle["gaps"] = gaps if gaps is not None else np.zeros((0, 2), dtype=np.int64)
     return bundle
 
 

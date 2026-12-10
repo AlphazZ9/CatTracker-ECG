@@ -161,6 +161,7 @@ class QtSession:
         s.time = np.arange(n_samples) / fs
         sb = bundle["signal_bundle"]
         s.raw_norm = sb["signal_raw_norm"]
+        s.gaps = sb.get("gaps")
         s.filtered = sb["signal_flt"]
         d.all_candidates = sb["all_cands"]
         d.all_prominences = sb["all_proms"]

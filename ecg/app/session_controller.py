@@ -306,6 +306,7 @@ class SessionController:
 
         sb = bundle["signal_bundle"]
         self.app.signal.raw_norm = sb["signal_raw_norm"]
+        self.app.signal.gaps = sb.get("gaps")
         self.app.signal.filtered      = sb["signal_flt"]
         self.app.detection.all_candidates       = sb["all_cands"]
         self.app.detection.all_prominences       = sb["all_proms"]

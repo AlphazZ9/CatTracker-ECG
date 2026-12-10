@@ -225,6 +225,18 @@ frequency HRV (LF / HF) is computed on the stretches between noisy regions
 and averaged, never interpolated across them; the spectrum's note says how
 many stretches it rests on ([Methods](METHODS.md#hrv-analysis)).
 
+**Missing samples.** A file may hold missing samples (NaN or infinite values:
+a logger pause, a lost packet, an export with gaps). They are found at load
+and each gap becomes a noisy region of its own, note *Missing samples*, 50 ms
+wider than the gap on each side; the status line says how many gaps and how
+much time ("Missing samples marked as noise: 1 gap (1 s)"), as a warning. The
+filters need a continuous trace, so the gap is bridged by a straight line, but
+only for them: no R peak is taken from the bridge or its margins, every RR
+interval across it is left out of heart rate and HRV, and the Breathing tab
+looks for no breath there. Before 7.5.0 such a file gave no peak at all. The
+automatic regions can be removed like any other (at your own risk); they are
+renewed at each Detect peaks, the ones marked by hand stay.
+
 **Polarity: invert?** After a detection on a trace that looks upside down
 (deep negative R waves), an orange chip appears in the bar. One click ticks
 **Invert signal** (in **Settings…**) and detects again; it goes away once the
