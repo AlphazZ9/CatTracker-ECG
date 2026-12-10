@@ -99,6 +99,12 @@ def run_segments(sig: np.ndarray, rp: np.ndarray, fs: float,
     return [compute_segment_stats(sig, rp, fs, lo, hi, lbl, **seg_kw) for lbl, lo, hi in windows]
 
 
+STATS_NOTE = ("Δ HR: change of the mean heart rate (60000 / mean NN) against the "
+              "reference. Under it: the mean HR of both segments, then the means of "
+              "their non-overlapping blocks (± SD, number of blocks) and a descriptive "
+              "Mann-Whitney p on those block means.")
+
+
 class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
     def __init__(self, window: "MainWindow") -> None:
         super().__init__(window)
@@ -164,16 +170,22 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
 
         res = QtWidgets.QFrame(objectName="Card")
         rl = QtWidgets.QVBoxLayout(res)
-        rl.addWidget(QtWidgets.QLabel("<b>Results</b>"))
+        # One header row: the title, what the statistics mean (behind the
+        # "?"), then the reference of the Δ % and the figure's view.
+        from ecg.qt.widgets.shell import help_badge, style_heading
         ref_row = QtWidgets.QHBoxLayout()
-        ref_row.addWidget(QtWidgets.QLabel("Δ % against:"))
+        title = QtWidgets.QLabel("Results")
+        style_heading(title)
+        ref_row.addWidget(title)
+        self.help_stats = help_badge(STATS_NOTE)
+        ref_row.addWidget(self.help_stats)
+        ref_row.addStretch(1)
+        ref_row.addWidget(QtWidgets.QLabel("Δ % against"))
         self.cb_ref = QtWidgets.QComboBox()
-        self.cb_ref.setMinimumWidth(240)
+        self.cb_ref.setMinimumWidth(200)
         self.cb_ref.activated.connect(self._ref_picked)
         ref_row.addWidget(self.cb_ref)
-        self.lbl_ref = QtWidgets.QLabel("")
-        self.lbl_ref.setProperty("muted", True)
-        ref_row.addWidget(self.lbl_ref, 1)
+        ref_row.addSpacing(12)
         self.cb_view = QtWidgets.QComboBox()
         for text, key in (("RR tachograms", "rr"), ("HR tachograms", "hr"),
                           ("Breathing", "br"), ("Poincaré", "poincare")):
@@ -187,16 +199,16 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
                                                     self.redraw_plot()))
         ref_row.addWidget(self.chk_jitter)
         rl.addLayout(ref_row)
-        # The main measure, above the table: the change of heart rate.
+        # The main measure, above the table: the change of heart rate of each
+        # comparison, its block statistics in one quiet line under it; then
+        # the segments' quality in one line (each problem named).
         self.lbl_dhr = QtWidgets.QLabel("")
         self.lbl_dhr.setWordWrap(True)
         self.lbl_dhr.setTextFormat(QtCore.Qt.TextFormat.RichText)
         rl.addWidget(autohide(self.lbl_dhr))
-        self.lbl_cmp = QtWidgets.QLabel("")
-        self.lbl_cmp.setWordWrap(True)
-        rl.addWidget(autohide(self.lbl_cmp))
         self.lbl_flags = QtWidgets.QLabel("")
         self.lbl_flags.setWordWrap(True)
+        self.lbl_flags.setTextFormat(QtCore.Qt.TextFormat.RichText)
         rl.addWidget(autohide(self.lbl_flags))
         self.table = QtWidgets.QTableWidget(0, 0)
         self.table.verticalHeader().setVisible(False)
@@ -325,10 +337,8 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         self.win.recording.analysis.last_comparison = None
         self.table.setRowCount(0)
         self.table.setColumnCount(0)
-        self.lbl_cmp.setText("")
         self.lbl_dhr.setText("")
         self.lbl_flags.setText("")
-        self.lbl_ref.setText("")
         self.cb_ref.clear()
         self.plot.clear()
         for b in self.export_buttons:
@@ -501,34 +511,70 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         self.redraw_plot()
 
     # ── display ─────────────────────────────────────────────
+    @staticmethod
+    def _stats_lines(cmp: dict, seg_ref: dict, seg: dict) -> "tuple[str, str]":
+        """The mean HR of the two segments; their block means (± SD, n) and
+        the descriptive p."""
+        hr = cmp["metrics"]["hr_mean"]
+
+        def f(v) -> str:
+            return f"{v:.1f}" if v is not None and np.isfinite(v) else "—"
+
+        p = hr.get("p_descriptive")
+        mean_hr = f"mean HR {f(seg_ref.get('hr_mean'))} → {f(seg.get('hr_mean'))} bpm"
+        blocks = (f"{cmp['block_s']:g} s blocks {f(hr['mean_a'])} ± {f(hr['sd_a'])} → "
+                  f"{f(hr['mean_b'])} ± {f(hr['sd_b'])} (n = {cmp['n_blocks_a']}, "
+                  f"{cmp['n_blocks_b']})"
+                  + (f" · p = {p:.3g}" if p is not None else " · too few blocks for a p"))
+        return mean_hr, blocks
+
     def render(self) -> None:
         segs, comps = self.segs, self.comps
         names = segment_names(segs)
         pairs = comparison_pairs(comps)
-        lines = [segment_comparison_text(c, names[j], names[k]).split("\n")
-                 for c, (j, k) in zip(self.cmps, pairs)]
-        self.lbl_cmp.setText("\n".join(ln[0] for ln in lines)
-                             + (f"\n{lines[0][1]}" if lines and len(lines[0]) > 1 else ""))
-        # The main measure first: Δ HR of each comparison, in bpm and %.
+        # The main measure first: one tile per comparison (Δ HR in bpm and
+        # %, the two mean HR, the block statistics), side by side, three a row.
         from ecg.core.analysis import delta_hr
-        muted = theme.current().MUTED
-        heads_hr = []
-        for j, k in pairs:
+        p = theme.current()
+        small = f"font-size:{QtWidgets.QApplication.font().pointSizeF() * 0.9:.1f}pt"
+        tiles = []
+        for c, (j, k) in zip(self.cmps, pairs):
             d_bpm, d_pct = delta_hr(segs[j], segs[k])
-            if np.isfinite(d_bpm):
-                heads_hr.append(
-                    f"<span style='font-size:14pt; font-weight:600'>Δ HR {escape(names[k])} vs "
-                    f"{escape(names[j])}: {d_bpm:+.1f} bpm ({d_pct:+.1f} %)</span>"
-                    f"<span style='color:{muted}'>&nbsp;&nbsp; mean HR 60000/mean NN "
-                    f"{segs[j]['hr_mean']:.1f} → {segs[k]['hr_mean']:.1f} bpm</span>")
-        self.lbl_dhr.setText("<br>".join(heads_hr))
+            if not np.isfinite(d_bpm):
+                continue
+            mean_hr, blocks = self._stats_lines(c, segs[j], segs[k])
+            tiles.append(
+                f"<td style='padding:0 36px 8px 0; vertical-align:top'>"
+                f"<span style='color:{p.MUTED}; {small}; font-weight:600'>Δ HR "
+                f"{escape(names[k])} vs {escape(names[j])}</span><br>"
+                f"<span style='font-size:15pt; font-weight:600'>{d_bpm:+.1f} bpm</span>"
+                f"<span style='color:{p.MUTED}'>&nbsp; {d_pct:+.1f} %</span><br>"
+                f"<span style='color:{p.MUTED}; {small}'>{escape(mean_hr)}<br>"
+                f"{escape(blocks)}</span></td>")
+        rows = ["<tr>" + "".join(tiles[i:i + 3]) + "</tr>" for i in range(0, len(tiles), 3)]
+        self.lbl_dhr.setText("<table cellspacing='0' cellpadding='0'>" + "".join(rows)
+                             + "</table>" if tiles else "")
         single_ref = isinstance(comparators_reference(comps), int)
-        self.lbl_ref.setText((comparators_caption(comps, names)
-                              + ("  ·  the reference column is marked (ref.)"
-                                 if single_ref else "")) if len(segs) > 1 else "")
-        self.lbl_flags.setText("\n".join(
-            f"{name}: " + (("⚠  " + "  ·  ".join(fl)) if fl else "✓  quality ok")
-            for name, fl in zip(names, self.flags)))
+        self.cb_ref.setToolTip((comparators_caption(comps, names)
+                                + ("; the reference column is marked (ref.)"
+                                   if single_ref else "")) if len(segs) > 1 else "")
+        self.help_stats.setToolTip(
+            STATS_NOTE + ("\n\n" + segment_comparison_text(self.cmps[0]).split("\n", 1)[1]
+                          if self.cmps else ""))
+        # The segments' quality in one line; what each problem is, on hover.
+        bad = [(name, fl) for name, fl in zip(names, self.flags) if fl]
+        if not bad:
+            self.lbl_flags.setText(f"<span style='color:{p.MUTED}; {small}'>"
+                                   f"✓ Quality ok in every segment</span>")
+            self.lbl_flags.setToolTip("")
+        else:
+            warn = theme.readable(p.ORANGE)
+            self.lbl_flags.setText(
+                f"<span style='color:{warn}; {small}'>Check the peaks in "
+                f"{escape(', '.join(name for name, _fl in bad))}</span>"
+                f"<span style='color:{p.MUTED}; {small}'>&nbsp; (hover for the details)</span>")
+            self.lbl_flags.setToolTip("\n".join(f"{name}: " + "  ·  ".join(fl)
+                                                 for name, fl in bad))
         from ecg.app.compare_helpers import segment_color
         heads, cols = ["Metric", "Unit"], []
         n = len(segs)

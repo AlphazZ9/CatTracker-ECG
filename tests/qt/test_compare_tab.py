@@ -80,8 +80,12 @@ def test_compare_gives_compute_segment_stats(qtbot, window):
     # The main measure heads the results: Δ HR of each comparison, bpm and %.
     from ecg.core.analysis import delta_hr
     d_bpm, d_pct = delta_hr(t.segs[0], t.segs[1])
-    assert f"Δ HR Mid vs Pre: {d_bpm:+.1f} bpm ({d_pct:+.1f} %)" in t.lbl_dhr.text()
-    assert t.lbl_dhr.text().count("Δ HR") == 2
+    text = t.lbl_dhr.text()
+    assert f"{d_bpm:+.1f} bpm" in text and f"{d_pct:+.1f} %" in text
+    assert "Δ HR Mid vs Pre" in text and text.count("Δ HR") == 2
+    assert "s blocks" in text and "mean HR" in text        # one quiet line per comparison
+    assert "Mann-Whitney" in t.help_stats.toolTip()         # the long note behind the "?"
+    assert "not independent" not in text
     # pairwise: each against the previous one, without recomputing the segments
     segs = t.segs
     t._ref_picked(list(t._ref_opts.values()).index(PAIRWISE))

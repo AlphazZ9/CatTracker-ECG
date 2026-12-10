@@ -555,9 +555,13 @@ the median RR in more than 0.5 % of the pairs), and an SD1 more than 1.5× its
 value without the 2 % most extreme pairs — a few missed or extra beats drive
 it: check the peaks before using that segment.
 
-The **change of heart rate** heads the results, per comparison, in bpm and %
-(Δ HR S2 vs S1: +55.0 bpm (+11.9 %), with the mean HR before and after), and
-heads the Excel summary.
+The **change of heart rate** heads the results: one tile per comparison, side
+by side (*Δ HR S2 vs S1*, +55.0 bpm and +11.9 %, then the mean HR before and
+after and, in one quiet line, the 10 s block means ± SD with their number and
+the descriptive p); it also heads the Excel summary. What these statistics are
+(and why the p is only descriptive) is behind the **?** next to the title. The
+segments' quality takes one line: *Quality ok in every segment*, or the
+segments whose peaks to check, each problem shown when the pointer rests on it.
 
 **RR tachograms / HR tachograms / Breathing / Poincaré** switches the plot (HR
 = 60000 / RR, in bpm, laid out like the RR ones; **Figures…** saves both).
