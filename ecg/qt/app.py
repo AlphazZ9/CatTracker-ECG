@@ -43,7 +43,7 @@ def main(argv: "Optional[list[str]]" = None) -> int:
         return 1
     pg.setConfigOptions(antialias=False, useOpenGL=False)
     prefs = theme.load_prefs()
-    theme.apply(app, prefs["theme"], prefs["font_scale"])
+    theme.apply(app, prefs["theme"], prefs["font_scale"], prefs["chart_theme"])
     from ecg.qt.figure_host import sync_figure_theme
     sync_figure_theme(theme.current().is_dark)
     from ecg.qt.errors import install_excepthook, setup_logging

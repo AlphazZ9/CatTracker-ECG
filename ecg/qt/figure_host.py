@@ -736,6 +736,9 @@ def sync_figure_theme(is_dark: bool) -> None:
     """Give the shared figure code the Qt theme (Light / Dark preset of the
     Tk ThemeConfig: the same colours)."""
     from ecg.app import theme as tk_theme
+    from ecg.qt import theme as qt_theme
+    # The chart colour theme chosen in Settings: the figures' hues too.
+    tk_theme.set_chart_theme(qt_theme.chart_theme())
     # THEME itself (in memory only, never saved from here): some figures read
     # THEME.is_dark (e.g. the PSD band transparency).
     tk_theme.THEME.apply_preset("Dark" if is_dark else "Light")
@@ -744,7 +747,6 @@ def sync_figure_theme(is_dark: bool) -> None:
     # the cards as darker blue blocks. The data colours stay the preset's.
     # Dark only: the light preset's surfaces are already the cards' white.
     if is_dark:
-        from ecg.qt import theme as qt_theme
         for key in ("BG", "PANEL", "CARD", "BORDER", "BORDER2", "TEXT", "MUTED", "LIGHT",
                     "HAIRLINE"):
             tk_theme.THEME._colors[key] = getattr(qt_theme.DARK, key)

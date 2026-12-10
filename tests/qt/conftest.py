@@ -56,7 +56,8 @@ def _restore_shared_state():
     from ecg.qt.figure_host import sync_figure_theme
     from PySide6 import QtWidgets
     app = QtWidgets.QApplication.instance()
-    if app is not None and (theme.current().is_dark or theme.font_scale() != 1.0):
-        theme.apply(app, theme.LIGHT.name, 1.0)
+    if app is not None and (theme.current().is_dark or theme.font_scale() != 1.0
+                            or theme.chart_theme() != "Classic"):
+        theme.apply(app, theme.LIGHT.name, 1.0, "Classic")
     sync_figure_theme(False)
     dialogs.uninstall()

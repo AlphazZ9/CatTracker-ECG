@@ -84,6 +84,17 @@ the page:
   Trends), clear session cache, keyboard shortcuts (F1), the log folder,
   About.
 
+**Settings › Chart colours** chooses the colours of the charts among 22
+palettes: Classic (the app's own), colour-blind safe ones (Okabe-Ito, the
+Paul Tol schemes, IBM, Blue-Orange), the usual figure ones (Tableau 10,
+Matplotlib, ColorBrewer), softer or bolder ones (Nord, Ocean, Forest, Sunset,
+Pastel, Vivid…) and Print (greys only). Hover over a palette for what it is
+for. The charts on screen and the exported figures (PNG, PDF, SVG) follow
+it; the interface itself (backgrounds, buttons) keeps its colours. Each
+colour is adjusted to read at 3:1 at least on the light and the dark
+backgrounds, and an exported figure, on white, takes its light-page shades.
+The choice is kept for the next runs.
+
 Under the header, one thin line says what the results on screen rest on, as
 in the former interface: **Analyzed** (or not), the analysis window, the
 peaks, the RR bounds, the RR intervals excluded, the artifact correction and

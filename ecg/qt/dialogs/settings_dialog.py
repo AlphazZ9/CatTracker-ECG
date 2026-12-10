@@ -15,9 +15,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
+from ecg.core import chart_themes
 from ecg.core.models import MouseECG
+from ecg.qt import theme
 from ecg.qt.figure_host import Field
 
 if TYPE_CHECKING:
@@ -27,6 +29,31 @@ CLEAN_METHODS = ("neurokit", "pantompkins1985", "elgendi2010", "hamilton2002", "
 
 
 LABEL_WIDTH = 290      # one label column for every section, as one form
+SWATCH_PX = 14         # one colour of a chart theme's preview
+
+
+def theme_swatches(name: str) -> "list[str]":
+    """The colours shown for chart theme *name*, in slot order; Classic's
+    are the app's own (the light palette and the figures' accents)."""
+    colors = chart_themes.swatches(name)
+    if colors:
+        return colors
+    from ecg.app.theme import _EXTENDED_PALETTE_BASE as ext
+    p = theme.LIGHT
+    return [p.BLUE, p.ORANGE, p.GREEN, p.RED, p.plot_filtered, ext["TEAL"], ext["PINK"],
+            ext["AMBER"]]
+
+
+def swatch_icon(name: str) -> QtGui.QIcon:
+    """A row of the theme's colours, for its entry in the list."""
+    colors = theme_swatches(name)
+    pm = QtGui.QPixmap(len(colors) * SWATCH_PX, SWATCH_PX)
+    pm.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(pm)
+    for i, c in enumerate(colors):
+        painter.fillRect(i * SWATCH_PX + 1, 1, SWATCH_PX - 2, SWATCH_PX - 2, QtGui.QColor(c))
+    painter.end()
+    return QtGui.QIcon(pm)
 
 
 class _AlignedForm(QtWidgets.QFormLayout):
@@ -152,6 +179,26 @@ class SettingsDialog(QtWidgets.QDialog):
         note_below("Analyze all runs the core analysis, then epochs, autonomic, intervals, "
                    "events and breathing in the background; the button reads Stop meanwhile.")
 
+        # The colours of the charts, on screen and in the exported figures
+        # (ecg.core.chart_themes); the interface keeps its own.
+        form = section("Chart colours")
+        self.cb_chart_theme = QtWidgets.QComboBox()
+        self.cb_chart_theme.setIconSize(QtCore.QSize(8 * SWATCH_PX, SWATCH_PX))
+        for name in chart_themes.names():
+            self.cb_chart_theme.addItem(swatch_icon(name), name)
+            i = self.cb_chart_theme.count() - 1
+            self.cb_chart_theme.setItemData(i, chart_themes.get(name).description,
+                                            QtCore.Qt.ItemDataRole.ToolTipRole)
+        self.cb_chart_theme.setCurrentText(theme.chart_theme())
+        form.addRow("Palette", self.cb_chart_theme)
+        self.lbl_chart_theme = QtWidgets.QLabel()
+        self.lbl_chart_theme.setProperty("muted", True)
+        self.lbl_chart_theme.setWordWrap(True)
+        self.lbl_chart_theme.setContentsMargins(8, 0, 0, 0)
+        outer.addWidget(self.lbl_chart_theme)
+        self._show_chart_theme_note()
+        self.cb_chart_theme.currentTextChanged.connect(self._chart_theme_chosen)
+
         outer.addSpacing(8)
         close = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(self.hide)
@@ -183,6 +230,16 @@ class SettingsDialog(QtWidgets.QDialog):
         host.sw_epoch = Field(self.chk_epochs)
         host.ent_sg_target_fs = Field(self.sp_sg_fs)
         host.ent_sg_window_ms = Field(self.sp_sg_win, text=True)
+
+    def _show_chart_theme_note(self) -> None:
+        self.lbl_chart_theme.setText(
+            chart_themes.get(self.cb_chart_theme.currentText()).description
+            + ". The charts and the exported figures follow it; each colour is "
+              "adjusted to stay readable in light and dark mode.")
+
+    def _chart_theme_chosen(self, name: str) -> None:
+        self._show_chart_theme_note()
+        self.win.set_chart_theme(name)
 
     def _save_analyze_all(self, *_a: object) -> None:
         from ecg.io import analyze_all_prefs
