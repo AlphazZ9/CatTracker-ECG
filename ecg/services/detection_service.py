@@ -18,6 +18,7 @@ from typing import Callable, Optional
 
 from ecg.core.analysis import signal_crop_info
 from ecg.core.detection import apply_threshold
+from ecg.core.gaps import repair_gaps
 from ecg.core.pipeline import prepare_signal
 from ecg.io.loaders import load_mat_signal, read_spike2_marker_codes, read_spike2_markers
 
@@ -40,6 +41,8 @@ def load_raw(path: str, params: dict,
     i1 = int(t1 * fs) if t1 > 0 else len(sig)
     signal_crop = signal_crop_info(t0, t1, len(sig) / fs if fs else None)
     sig = sig[i0:i1]
+    # Missing samples bridged (ecg.core.gaps): they become noisy regions.
+    sig, gaps = repair_gaps(sig)
     markers = read_spike2_markers(path, t0, t1)
     marker_codes = read_spike2_marker_codes(path, t0, t1)
     if sig.std() < 1e-10:
@@ -47,7 +50,7 @@ def load_raw(path: str, params: dict,
     if progress_cb is not None:
         progress_cb(80, f"Signal loaded — {len(sig) / fs:.0f} s")
     return {"fs": fs, "signal_raw": sig, "signal_raw_norm": normalize(sig),
-            "dur_s": len(sig) / fs, "signal_crop": signal_crop, "markers": markers,
+            "gaps": gaps, "dur_s": len(sig) / fs, "signal_crop": signal_crop, "markers": markers,
             "marker_codes": marker_codes,
             "detected_ch": detected_ch, "fs_from_file": detected_fs is not None}
 
@@ -89,6 +92,8 @@ def load_and_detect(path: str, params: dict,
     # relative to its start (disclosed as the "Signal crop" row).
     signal_crop = signal_crop_info(t0, t1, len(sig) / fs if fs else None)
     sig = sig[i0:i1]
+    # Missing samples bridged for the filters; they become noisy regions.
+    sig, gaps = repair_gaps(sig)
     # Spike2 marker channels in this signal's time base ({} otherwise).
     markers = read_spike2_markers(path, t0, t1)
     marker_codes = read_spike2_marker_codes(path, t0, t1)
@@ -104,7 +109,7 @@ def load_and_detect(path: str, params: dict,
     def _prep_prog(pct: int, msg: str) -> None:
         _prog(5 + int(pct * 0.85), msg)
 
-    signal_bundle = prepare_signal(sig, fs, params, _prep_prog)
+    signal_bundle = prepare_signal(sig, fs, params, _prep_prog, gaps=gaps)
 
     # Run threshold detection on the computed candidates (pure computation)
     thresh = params["thresh"]

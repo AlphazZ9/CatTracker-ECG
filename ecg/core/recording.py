@@ -51,6 +51,9 @@ class SignalState:
     raw: Optional[np.ndarray] = None            # raw float64 (after time-crop)
     raw_norm: Optional[np.ndarray] = None       # zero-mean/unit-var raw (display)
     filtered: Optional[np.ndarray] = None       # filtered + normalised
+    # Runs of missing samples [i0, i1) bridged at load (ecg.core.gaps):
+    # covered by automatic noisy regions, no peak taken from them.
+    gaps: Optional[np.ndarray] = None
     time: Optional[np.ndarray] = None
     fs: int = MouseECG.FS_DEFAULT
     peak_distance_ms: float = MouseECG.PEAK_DISTANCE_MS
@@ -106,6 +109,8 @@ class DetectionState:
     all_prominences: Optional[np.ndarray] = None  # corresponding prominences
     thresh_amp: float = 0.0
     sig_quality: Optional[int] = None
+    # Its parts and the analyzable fraction (ecg.core.quality.Quality).
+    sig_quality_parts: Optional[Any] = None
 
     # Live per-beat correlation cache for the Detection tab's Quality
     # mini-plot (plot_controller.py's _ensure_beat_corr_cache()) -- computed
@@ -148,6 +153,12 @@ class DetectionState:
     agreement_summary: str = ""                  # last run's human-readable summary line
     agreement_pct: Optional[float] = None        # last run's % of beats confirmed by >=1 other method
     agreement_peaks: Optional[np.ndarray] = None  # the peaks that run was on; other peaks = no value
+
+
+    def quality_coverage(self) -> Optional[float]:
+        """The analyzable fraction shown beside the score, None if unscored."""
+        parts = self.sig_quality_parts
+        return float(parts.coverage) if parts is not None else None
 
 
 @dataclass

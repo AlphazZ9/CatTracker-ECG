@@ -12,14 +12,15 @@ import datetime as dt
 import logging
 import threading
 from ecg.app.dialogs import messagebox
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 import numpy as np
 
 
 from ecg.core.models import MouseECG
+from ecg.core.quality import quality_of
 from ecg.core.peak_editing import (apply_click_edit, apply_peak_edits, edit_at_click,
-                                   push_undo, signal_quality_score, undo_redo)
+                                   push_undo, undo_redo)
 from ecg.core.ml_detector import MLPeakModel
 from ecg.services.agreement_service import method_agreement
 from ecg.app.ml_examples import NO_MODEL_STATUS
@@ -135,21 +136,15 @@ class DetectionController:
         self.update_signal_quality(accepted)
         return n
 
-    def update_signal_quality(self, accepted: np.ndarray) -> None:
-        """Store the 0–100 quality score of *accepted* (the KPI gauge reads
-        it): ecg.core.peak_editing.signal_quality_score, on the beat-to-template
-        correlation of the last analysis when there is one. Unchanged with 5
-        peaks or fewer, or no signal loaded."""
-        if self.app.signal.time is None:
-            return
-        beat_corr = None
-        if self.app.analysis.results is not None:
-            beat_corr = self.app.analysis.results.get("beat_corr")
-        quality = signal_quality_score(accepted, self.app.signal.fs,
-                                       float(self.app.signal.time[-1]), beat_corr)
-        if quality is None:
-            return
-        self.app.detection.sig_quality = quality
+    def update_signal_quality(self, accepted: "Optional[np.ndarray]") -> None:
+        """The 0-100 signal quality score of *accepted* (ecg.core.quality:
+        beat shape x completeness x (1 - 2 x extras), whatever the heart
+        rate) and its parts; None with 5 peaks or fewer or no filtered trace."""
+        sig, det = self.app.signal, self.app.detection
+        q = quality_of(accepted, sig.filtered, sig.fs, self.app.analysis.noise_regions,
+                       self.app.analysis_ctrl.hrv_rr_bounds(quiet=True))
+        det.sig_quality = q.score if q is not None else None
+        det.sig_quality_parts = q
 
     def on_det_method_change(self, choice: str) -> None:
         """Show/hide SG options frame based on selected detection method."""

@@ -827,16 +827,102 @@ def fix_polarity(
 _REF_CACHE: "dict" = {"cands": None, "proms": None, "key": None, "refs": None}
 
 
+# Reference prominence: the typical R peak, from the beats' population only.
+# It used to be the median prominence of every candidate. Below ~450 bpm the
+# candidate search finds a noise bump in each RR interval as well, so noise
+# candidates are the majority, the median falls to the noise level and
+# threshold x median lets them through (300 bpm: two peaks per beat; real
+# recordings at ~300 bpm: 5-14 % extra peaks). Now: the candidates that
+# dominate their neighbourhood (largest within +/- DOMINANT_HALF_WINDOW_S)
+# say how tall a beat is; the reference is the median of the candidates at
+# least half that tall. Where beats are the majority -- every recording
+# above ~450 bpm -- that is the same candidates' median as before.
+DOMINANT_HALF_WINDOW_S = 0.2     # 0.6 x the longest RR accepted (333 ms)
+BEAT_POPULATION_FRAC = 0.5
+
+
+def _dominant_candidates(cands: np.ndarray, proms: np.ndarray, fs: float,
+                         half_window_s: float = DOMINANT_HALF_WINDOW_S) -> np.ndarray:
+    """Mask of the candidates whose prominence is the largest within
+    +/- *half_window_s* (*cands* sorted). Range maxima from a sparse table:
+    O(n log n) in numpy, no Python loop over the candidates."""
+    n = len(cands)
+    if n == 0:
+        return np.zeros(0, dtype=bool)
+    w = int(half_window_s * fs)
+    c = np.asarray(cands, dtype=np.int64)
+    p = np.asarray(proms, dtype=np.float64)
+    lo = np.searchsorted(c, c - w, side="left")
+    hi = np.searchsorted(c, c + w, side="right")          # exclusive
+    table = [p]
+    k = 1
+    while 2 * k <= n:
+        prev = table[-1]
+        table.append(np.maximum(prev[:-k], prev[k:]))
+        k *= 2
+    length = hi - lo
+    lev = np.floor(np.log2(length)).astype(np.int64)
+    best = np.empty(n, dtype=np.float64)
+    for j in np.unique(lev).tolist():
+        r = np.flatnonzero(lev == j)
+        t = table[j]
+        best[r] = np.maximum(t[lo[r]], t[hi[r] - (1 << j)])
+    return p >= best
+
+
+def _beat_reference(proms: np.ndarray, dominant: np.ndarray) -> float:
+    """Median prominence of the beats' population (see above); the plain
+    median when there are fewer than 2 dominant candidates or beats."""
+    if int(dominant.sum()) >= 2:
+        keep = proms >= BEAT_POPULATION_FRAC * float(np.median(proms[dominant]))
+        if int(keep.sum()) >= 2:
+            return float(np.median(proms[keep]))
+    return float(np.median(proms))
+
+
+def _masked_row_median(view: np.ndarray, mask: np.ndarray) -> "tuple[np.ndarray, np.ndarray]":
+    """(median of each row of *view* over *mask*, count selected): np.median
+    of the same values (the mean of the two middle ones); NaN where none."""
+    srt = np.sort(np.where(mask, view, np.inf), axis=1)
+    k = mask.sum(axis=1)
+    i0 = np.maximum((k - 1) // 2, 0)[:, None]
+    i1 = np.maximum(k // 2, 0)[:, None]
+    with np.errstate(invalid="ignore"):
+        med = 0.5 * (np.take_along_axis(srt, i0, 1) + np.take_along_axis(srt, i1, 1))[:, 0]
+    return np.where(k > 0, med, np.nan), k
+
+
+def _beat_reference_rows(view: np.ndarray, dom: np.ndarray) -> np.ndarray:
+    """_beat_reference of each row of *view* (prominences) with the mask
+    *dom* (dominant candidates): the same selections, row by row at once.
+    The candidates at least half the dominant median are the top of each
+    sorted row, so one sort gives both the plain and the beats' median."""
+    m = view.shape[1]
+    srt = np.sort(view, axis=1)
+    lo_mid, hi_mid = (m - 1) // 2, m // 2
+    plain = 0.5 * (srt[:, lo_mid] + srt[:, hi_mid])
+    md, n_dom = _masked_row_median(view, dom)
+    with np.errstate(invalid="ignore"):
+        n_keep = (view >= BEAT_POPULATION_FRAC * md[:, None]).sum(axis=1)
+    s0 = m - n_keep
+    i0 = np.clip(s0 + (n_keep - 1) // 2, 0, m - 1)[:, None]
+    i1 = np.clip(s0 + n_keep // 2, 0, m - 1)[:, None]
+    ref = 0.5 * (np.take_along_axis(srt, i0, 1) + np.take_along_axis(srt, i1, 1))[:, 0]
+    return np.where((n_dom >= 2) & (n_keep >= 2), ref, plain)
+
+
 def _local_reference_proms(cands: np.ndarray, proms: np.ndarray, fs: float,
                            adaptive_window_s: float) -> np.ndarray:
-    """For each candidate, the median prominence of the candidates within
-    ±adaptive_window_s / 2 (the global median when fewer than 4)."""
+    """For each candidate, the reference prominence (_beat_reference) of the
+    candidates within ±adaptive_window_s / 2 (of all of them when fewer than 4)."""
     key = (float(fs), float(adaptive_window_s), len(cands))
     c = _REF_CACHE
     if c["cands"] is cands and c["proms"] is proms and c["key"] == key:
         return c["refs"]
     half_win_samples = int(adaptive_window_s / 2.0 * fs)
-    global_ref = float(np.median(proms))
+    p_arr = np.asarray(proms, dtype=np.float64)
+    dominant = _dominant_candidates(cands, p_arr, fs)
+    global_ref = _beat_reference(p_arr, dominant)
     n_c = len(cands)
     refs = np.empty(n_c, dtype=np.float64)
     # Two-pointer sliding window instead of an O(n) boolean scan per
@@ -855,14 +941,15 @@ def _local_reference_proms(cands: np.ndarray, proms: np.ndarray, fs: float,
     # Médiane locale — insensible aux outliers hauts (artefacts, R ectopiques).
     # The windows of one size at once (np.median of each row: the same
     # values selected, the same mean of the two middle ones).
-    p_arr = np.asarray(proms)
+    # The beats' population (_beat_reference) of each window.
     for size in np.unique(count[count >= 4]).tolist():
         rows = np.flatnonzero(count == size)
         view = np.lib.stride_tricks.sliding_window_view(p_arr, size)
+        dview = np.lib.stride_tricks.sliding_window_view(dominant, size)
         per = max(1, _ROWS_PER_CHUNK * 8 // size)
         for a in range(0, len(rows), per):
             r = rows[a:a + per]
-            refs[r] = np.median(view[lo[r]], axis=1)
+            refs[r] = _beat_reference_rows(view[lo[r]], dview[lo[r]])
     c.update(cands=cands, proms=proms, key=key, refs=refs)
     return refs
 
@@ -895,8 +982,12 @@ def apply_threshold(
         mask = np.asarray(proms, dtype=np.float64) >= thresh_frac * refs
         log.debug("apply_threshold: adaptive mode  frac=%.3f", thresh_frac)
     else:
-        # Médiane globale — P75 tirait le seuil trop haut sur signaux avec outliers
-        ref_prom = float(np.median(proms))
+        # Median of the beats' population -- P75 pulled the threshold too
+        # high with outliers; the median of all candidates too low below
+        # ~450 bpm (see _beat_reference).
+        ref_prom = (_beat_reference(np.asarray(proms, dtype=np.float64),
+                                    _dominant_candidates(cands, proms, fs))
+                    if fs > 0 else float(np.median(proms)))
         mask     = proms >= thresh_frac * ref_prom
         log.debug("apply_threshold: global mode  frac=%.3f  ref=%.4f", thresh_frac, ref_prom)
 

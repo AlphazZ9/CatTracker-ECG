@@ -182,7 +182,7 @@ with the recording's beat template, 0.90 dashed).
 
 The **Signal quality** panel at the right gives the score out of 100 ("100
 / 100 · good") in the
-colour of its grade (green from 85, orange from 60, red below), the template
+colour of its grade (green from 80, orange from 50, red below), the template
 correlation and the beats and time below 0.90, then each beat's correlation
 over time and its histogram. Both charts start a little under the bulk of the
 beats, so the band near 1 where most of them lie is readable: the few beats
@@ -220,10 +220,22 @@ read as a slower heart rate. Right-click a noisy region to remove it;
 **More › Noisy regions** lists them all (add, edit, delete by times);
 **Ctrl+Z** undoes the last noisy-region change (drawn, edited, deleted or
 removed) as it undoes a peak edit. Results computed before show as out of
-date: run **Analyze** again. Noisy regions are saved with the session. The
+date: run **Analyze all** again. Noisy regions are saved with the session. The
 frequency HRV (LF / HF) is computed on the stretches between noisy regions
 and averaged, never interpolated across them; the spectrum's note says how
 many stretches it rests on ([Methods](METHODS.md#hrv-analysis)).
+
+**Missing samples.** A file may hold missing samples (NaN or infinite values:
+a logger pause, a lost packet, an export with gaps). They are found at load
+and each gap becomes a noisy region of its own, note *Missing samples*, 50 ms
+wider than the gap on each side; the status line says how many gaps and how
+much time ("Missing samples marked as noise: 1 gap (1 s)"), as a warning. The
+filters need a continuous trace, so the gap is bridged by a straight line, but
+only for them: no R peak is taken from the bridge or its margins, every RR
+interval across it is left out of heart rate and HRV, and the Breathing tab
+looks for no breath there. Before 7.5.0 such a file gave no peak at all. The
+automatic regions can be removed like any other (at your own risk); they are
+renewed at each Detect peaks, the ones marked by hand stay.
 
 **Polarity: invert?** After a detection on a trace that looks upside down
 (deep negative R waves), an orange chip appears in the bar. One click ticks
@@ -326,9 +338,18 @@ spot them by scrolling through manually.
 
 ## HRV analysis
 
-Click **Analyze** in the header to compute heart-rate variability metrics. It
-runs the core analysis and Frequency, then Non-linear in the background, then the
-epochs when their auto-run is on; Intervals and Events keep their own buttons. While
+Click **Analyze all** in the header (Ctrl+R) to compute every module of the
+recording, one after the other in the background: the core analysis with
+Frequency and Non-linear HRV, then the epochs, the Autonomic indices, the
+intervals (Morphology & Intervals), the events (after the intervals: the
+classification uses the PR intervals) and the breathing. A step already up to
+date for these peaks is skipped; a step that fails or cannot run does not stop
+the others, and the last status line says what is up to date and what is not
+("Analyze all done: 6/6 up to date (12 s)"). While the chain runs the button
+reads **Stop**: it stops after the step under way, whose result is kept. The
+tab you are on does not change. **Settings › Analyze all includes** leaves out
+Intervals or Breathing for a quicker run (kept for the next runs); each tab's
+own button still computes its module alone. While
 Frequency and Non-linear are still running, Rhythm & HRV and the Report tab say
 **computing**, and an export first asks whether to wait: if you go on, the Excel
 Cover, the Prism notes, the PDF footer and the text report name what is missing.

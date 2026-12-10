@@ -239,17 +239,22 @@ def test_batched_slopes_and_noise_are_the_per_peak_ones():
         assert np.array_equal(got, want, equal_nan=True), name
 
 
-def test_local_reference_proms_is_the_two_pointer_median():
+def test_local_reference_proms_is_the_per_window_beat_reference():
+    """The windows at once give _beat_reference of each window's candidates
+    (the beats' population, see test_detection_low_hr), value for value."""
     rng = np.random.default_rng(12)
     cands = np.sort(rng.choice(200_000, 900, replace=False))
     cands = np.sort(np.r_[cands, cands[::9]])                 # duplicates too
     for proms in (rng.random(len(cands)), np.round(rng.random(len(cands)), 1)):
         for win_s in (0.002, 0.5, 2.0, 30.0):
             half = int(win_s / 2.0 * FS)
+            dom = detection._dominant_candidates(cands, proms, FS)
+            glob = detection._beat_reference(proms, dom)
             want = []
             for c in cands:
-                sel = proms[(cands >= c - half) & (cands <= c + half)]
-                want.append(float(np.median(sel)) if len(sel) >= 4 else float(np.median(proms)))
+                sel = (cands >= c - half) & (cands <= c + half)
+                want.append(detection._beat_reference(proms[sel], dom[sel])
+                            if sel.sum() >= 4 else glob)
             detection._REF_CACHE.update(cands=None)
             got = detection._local_reference_proms(cands, proms, FS, win_s)
             assert got.tolist() == want, win_s

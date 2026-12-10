@@ -110,42 +110,6 @@ def apply_peak_edits(
                      manual_excl=excl, manual_added=added_arr)
 
 
-def signal_quality_score(
-    accepted: np.ndarray,
-    fs: float,
-    duration_s: float,
-    beat_corr: "Optional[np.ndarray]" = None,
-) -> "Optional[int]":
-    """0-100 signal-quality score of the accepted peaks (the quality gauge).
-
-    1. Beat morphology (primary): mean beat-to-template correlation of the
-       last analysis (*beat_corr*). High correlation = clean, consistent QRS.
-       Without it, RR regularity is used instead (1 - CV of the RR).
-    2. Detection completeness (secondary): ratio of detected to expected
-       beats at the resting HR (MouseECG.HR_REST_BPM) over *duration_s*
-       (the time of the last sample), clipped to [0.5, 1.5] so it modulates
-       but never dominates.
-
-    The earlier formula (1 - rr_cv) alone was unreliable: a healthy mouse at
-    high HR during stress has a low rr_cv not from noise but from genuine
-    sympathetic activation. None with 5 peaks or fewer (no score).
-    """
-    n = len(accepted)
-    if n <= 5:
-        return None
-    expected_n = duration_s / 60 * MouseECG.HR_REST_BPM
-    ratio = float(np.clip(n / max(expected_n, 1), 0.5, 1.5))
-
-    if beat_corr is not None and len(beat_corr) > 0:
-        morpho = float(np.nanmean(beat_corr))            # 0–1 (Pearson r)
-        morpho = float(np.clip(morpho, 0.0, 1.0))
-        return int(np.clip(100 * morpho * ratio, 0, 100))
-    # Fallback before full analysis: RR regularity heuristic
-    rr_tmp = np.diff(accepted) / fs * 1000
-    rr_cv = rr_tmp.std() / (rr_tmp.mean() + 1e-6)
-    return int(np.clip(100 * (1 - rr_cv) * ratio, 0, 100))
-
-
 # ════════════════════════════════════════════════════════════
 #  Editing by hand: what a click does
 # ════════════════════════════════════════════════════════════

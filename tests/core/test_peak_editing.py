@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from ecg.core import peak_editing
-from ecg.core.peak_editing import apply_peak_edits, signal_quality_score
+from ecg.core.peak_editing import apply_peak_edits
 
 FS = 2000.0
 CANDS = np.arange(1, 21) * 240          # 20 candidates, 120 ms apart
@@ -65,16 +65,3 @@ def test_removed_beat_already_back_stays_back():
     removed = [int(CANDS[5])]
     e = _edits(removed_samples=removed, previous_peaks=CANDS, tol=2)
     assert removed[0] in e.accepted
-
-
-def test_quality_uses_beat_correlation_and_completeness():
-    peaks = np.arange(500) * 240     # 500 bpm for 60 s
-    assert signal_quality_score(peaks, FS, 60.0, np.full(10, 0.9)) == 90
-    # Half the expected beats: completeness 0.5 halves the score.
-    assert signal_quality_score(peaks[:250], FS, 60.0, np.full(10, 0.9)) == 45
-
-
-def test_quality_falls_back_to_rr_regularity_and_needs_six_peaks():
-    regular = np.arange(500) * 240
-    assert signal_quality_score(regular, FS, 60.0) == 100
-    assert signal_quality_score(regular[:5], FS, 60.0) is None

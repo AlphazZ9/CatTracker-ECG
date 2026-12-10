@@ -29,7 +29,8 @@ import pandas as pd
 
 from ecg.core.analysis import migrate_legacy_results, signal_crop_info
 from ecg.core.models import FilterParams, normalize_qtc_formula
-from ecg.core.pipeline import prepare_signal
+from ecg.core.gaps import repair_gaps
+from ecg.core.pipeline import apply_gaps, prepare_signal
 from ecg.core.recording import AnalysisState, DetectionState, SignalState
 from ecg.core.wave_template import WaveTemplate
 from ecg.io.loaders import (
@@ -222,6 +223,9 @@ def restore_bundle(state: dict, path: str,
     markers = read_spike2_markers(path, prep.t_start, prep.t_end)
     marker_codes = read_spike2_marker_codes(path, prep.t_start, prep.t_end)
     sig_raw = sig_raw[i0:i1]
+    # Missing samples bridged as at load (ecg.core.gaps); the session's
+    # noisy regions (automatic ones included) are restored as saved.
+    sig_raw, gaps = repair_gaps(sig_raw)
     n_samples = len(sig_raw)
 
     # ── Re-run signal processing with saved filter params (pure/static) ──
@@ -232,7 +236,7 @@ def restore_bundle(state: dict, path: str,
     # so the SG + Derivative candidates use the saved window.
     if isinstance(prep_raw, dict) and prep_raw.get("sg_window_ms") is not None:
         prepare_params["sg_window_ms"] = prep_raw["sg_window_ms"]
-    signal_bundle = prepare(sig_raw, fs, prepare_params)
+    signal_bundle = apply_gaps(prepare(sig_raw, fs, prepare_params), gaps, fs)
     # The analysis window the saved results were computed on -- not the
     # window entries, which may have been applied since without
     # re-running Analyze. Older sessions did not save it: the entries

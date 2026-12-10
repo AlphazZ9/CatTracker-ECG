@@ -77,10 +77,16 @@ log = logging.getLogger("ecg")
 class _TabSwitcher:
     """app.tabs.set(name) / .get() of the Tk interface, on the Qt tab widget."""
 
-    def __init__(self, tabs: QtWidgets.QTabWidget) -> None:
+    def __init__(self, tabs: QtWidgets.QTabWidget,
+                 held: "Optional[Callable[[], bool]]" = None) -> None:
         self._tabs = tabs
+        # While Analyze all runs, a result landing does not change the tab
+        # shown (the user stays where they are).
+        self._held = held or (lambda: False)
 
     def set(self, name: str) -> None:
+        if self._held():
+            return
         for i in range(self._tabs.count()):
             if self._tabs.tabText(i).replace("&&", "&") == name:
                 self._tabs.setCurrentIndex(i)
@@ -210,7 +216,7 @@ class MainWindow(QtWidgets.QMainWindow):
             lambda i: self.compare.group_refresh() if self.tabs.widget(i) is self.compare
             else None)
         # What the Tk controllers call to show a tab / a Time course mode.
-        self.figures.tabs = _TabSwitcher(self.tabs)
+        self.figures.tabs = _TabSwitcher(self.tabs, held=self.analyze_all_running)
         self.figures._show_time_mode = lambda mode: self.time_course.setCurrentIndex(
             TIME_COURSE_MODES.index(mode) if mode in TIME_COURSE_MODES else 0)
 
@@ -361,7 +367,7 @@ class MainWindow(QtWidgets.QMainWindow):
         row.addWidget(self.btn_detect_top)
         self.btn_analyze = QtWidgets.QPushButton("Analyze all")
         self.btn_analyze.setProperty("primary", True)
-        self.btn_analyze.clicked.connect(self.analyze)
+        self.btn_analyze.clicked.connect(self.analyze_all)
         row.addWidget(self.btn_analyze)
         self.btn_save = QtWidgets.QPushButton("Save session")
         self.btn_save.setToolTip("Save the peaks, edits, results and settings of this recording; "
@@ -596,7 +602,9 @@ class MainWindow(QtWidgets.QMainWindow):
         rp = rec.detection.rpeaks_ok
         self.btn_detect_top.setEnabled(bool(rec.signal.filepath)
                                        and self.detection.btn_detect.isEnabled())
-        self.btn_analyze.setEnabled(rp is not None and len(rp) >= 5 and not self._analyzing)
+        chain = self.analyze_all_running()
+        self.btn_analyze.setEnabled(chain or (rp is not None and len(rp) >= 5
+                                              and not self._analyzing))
         d = rec.detection
         self.btn_undo_top.setEnabled(bool(d.edit_undo))
         self.btn_redo_top.setEnabled(bool(d.edit_redo))
@@ -743,6 +751,30 @@ class MainWindow(QtWidgets.QMainWindow):
         params["break_tol_samples"] = ctl.break_tol_samples()
         params["noise_regions"] = [dict(r) for r in self.recording.analysis.noise_regions or []]
         return params
+
+    def analyze_all(self) -> None:
+        """Analyze all (the header button, Ctrl+R): the core analysis, then
+        every other module in the background (ecg.qt.analyze_all); while the
+        chain runs, the button reads Stop and stops it after the step under
+        way."""
+        from ecg.qt import analyze_all as aa
+        chain = getattr(self, "_analyze_all", None)
+        if chain is not None and chain.running:
+            chain.cancel()
+            return
+        from ecg.io import analyze_all_prefs
+        prefs = analyze_all_prefs.load()
+        self._analyze_all = aa.AnalyzeAllPipeline(self, aa.build_steps(self, prefs),
+                                                  aa.left_out_labels(prefs))
+        self._analyze_all.start()
+        self.refresh_primary()
+
+    def analyze_all_running(self) -> bool:
+        chain = getattr(self, "_analyze_all", None)
+        return bool(chain is not None and chain.running)
+
+    def _analyze_all_finished(self, _chain: object) -> None:
+        self.refresh_primary()
 
     def analyze(self) -> None:
         """Analyze: core analysis, then frequency and non-linear HRV, each
@@ -999,6 +1031,11 @@ class MainWindow(QtWidgets.QMainWindow):
         """The end of Analyze; the epochs last when asked (Settings: "Compute
         epochs after Analyze", AnalysisController.on_analysis_done)."""
         self.set_status("Analysis done")
+        chain = getattr(self, "_analyze_all", None)
+        if chain is not None and chain.running:
+            chain.core_ended = True             # the chain computes the epochs itself
+            self._auto_epochs = False
+            return
         if getattr(self, "_auto_epochs", False):
             self._auto_epochs = False
             self.figures.analysis_ctrl.compute_epochs()
@@ -1218,7 +1255,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _shortcut_analyze(self) -> None:
         if self.btn_analyze.isEnabled():
-            self.analyze()
+            self.analyze_all()
 
     def _shortcut_edit(self, redo: bool) -> None:
         """Ctrl+Z / Ctrl+Y: undo / redo a peak edit, where peaks are edited

@@ -345,6 +345,16 @@ class BreathingTab(QtWidgets.QWidget):
     def noise(self) -> "list[tuple[float, float]]":
         return resp.noise_spans(self.edits())
 
+    def search_noise(self) -> "list[tuple[float, float]]":
+        """The noise stretches marked, and the gaps of missing samples (their
+        automatic noisy regions, ecg.core.gaps): no breath is looked for on
+        the bridge across a gap."""
+        spans = list(self.noise())
+        for r in getattr(self.analysis, "noise_regions", None) or []:
+            if r.get("auto"):
+                spans.append((float(r["t_start"]), float(r["t_end"])))
+        return sorted(spans)
+
     def t0(self) -> float:
         t = self.win.recording.signal.time
         return float(t[0]) if t is not None and len(t) else 0.0
@@ -872,7 +882,7 @@ class BreathingTab(QtWidgets.QWidget):
             self.analysis.breathing = resp.apply_edits(det, self.edits())
 
     def after_edit(self, redraw: bool = True) -> None:
-        if self.noise() != self._noise_used:
+        if self.search_noise() != self._noise_used:
             self._refind_timer.start()           # found again once the user pauses
         self.apply_edits()
         self.win.session_dirty = True
@@ -886,7 +896,7 @@ class BreathingTab(QtWidgets.QWidget):
         if self._busy:
             self._refind_timer.start()
             return
-        if self.current() is not None and self.noise() != self._noise_used:
+        if self.current() is not None and self.search_noise() != self._noise_used:
             # Same settings as the breaths shown, not what the boxes hold now
             # (typed without Find breaths).
             st = self.analysis.breathing_settings or {}
@@ -1060,7 +1070,7 @@ class BreathingTab(QtWidgets.QWidget):
         basis = resp.peaks_basis(rp)
         sub = (bool(settings.get("subtract", False)) if settings
                else self.chk_subtract.isChecked())
-        noise = self.noise()
+        noise = self.search_noise()
         token = self._token
 
         def work() -> dict:
