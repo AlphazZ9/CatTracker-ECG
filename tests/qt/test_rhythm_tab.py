@@ -295,11 +295,11 @@ def test_poincare_ellipse_is_drawn_and_pairs_beyond_the_scale_marked(qtbot):
 
 
 def test_tachogram_overview_follows_the_zoom(qtbot):
-    """A long recording on the tachograms: in a wide view the beats are a
-    pale band and the trend a median over many beats, the time in minutes,
-    the many flagged beats short ticks at the bottom; zoomed in, every beat
-    is drawn, the trend over 9 beats, the time in seconds, flagged beats
-    as rings at their value."""
+    """A long recording on the tachograms: one line at any zoom -- in a wide
+    view the running median over many beats (no band), the time in minutes,
+    the many flagged beats short ticks at the bottom and the excluded ones
+    left out; zoomed in, every beat (the median hidden), the time in
+    seconds, flagged beats as rings at their value."""
     import numpy as np
     from ecg.qt.widgets.rhythm_charts import RAW_MAX_BPP, TREND_MIN_BEATS, RhythmCharts
     charts = RhythmCharts()
@@ -314,13 +314,11 @@ def test_tachogram_overview_follows_the_zoom(qtbot):
     charts.set_results({"rr_ms": rr, "rr_t_s": t, "rr_valid": np.ones(len(rr), bool)},
                        spikes=spikes)
     qtbot.wait(20)
-    lo, hi, band = charts._bands["HR"]
     vb = charts.tacho.getPlotItem().getViewBox()
-    assert band.isVisible() and not charts.t_line.isVisible()
+    assert charts.t_trend.isVisible() and not charts.t_line.isVisible()
+    assert not hasattr(charts, "_bands")
     x, y = charts.t_trend.getData()
     assert 0 < len(x) <= 3 * vb.width()                     # ~two points per pixel (and margins)
-    blo, bhi = lo.getData()[1], hi.getData()[1]
-    assert np.all(blo <= bhi)
     axis = charts.tacho.getAxis("bottom")
     assert axis.tickStrings([600.0, 1200.0], 1.0, 600.0) == ["10", "20"]   # minutes
     assert charts.t_flag.opts["symbol"] == "|"              # many: ticks at the bottom
@@ -330,11 +328,10 @@ def test_tachogram_overview_follows_the_zoom(qtbot):
     charts._refresh_view()
     n_view = int(((t >= t0) & (t <= t0 + 6.0)).sum())
     assert n_view / vb.width() <= RAW_MAX_BPP
-    assert charts.t_line.isVisible() and not band.isVisible()
+    assert charts.t_line.isVisible() and not charts.t_trend.isVisible()
     assert axis.tickStrings([2.0], 1.0, 1.0) != ["0.0333333"]
     assert axis._span() <= 600.0
-    x, _y = charts.t_trend.getData()
-    assert len(x) > 0 and TREND_MIN_BEATS == 9
+    assert TREND_MIN_BEATS == 9
     assert charts.t_flag.opts["symbol"] == "o"              # few: rings at the beat
 
 
@@ -381,7 +378,9 @@ def test_charts_carry_titles_with_their_figures_and_a_light_grid(analysed):
         assert axis.grid == 255 and axis.style["maxTickLevel"] == 0
         assert axis.tickPen().color().name().lower() == p.GRID.lower()
     assert c.r_trend.opts["pen"].color().name().lower() == p.plot_rr.lower()
-    assert c.t_trend.opts["pen"].color().name().lower() == p.ACCENT.lower()
+    # The heart rate in the text colour: red is the alarm's and the R peaks'.
+    assert c.t_trend.opts["pen"].color().name().lower() == p.TEXT.lower()
+    assert c.t_line.opts["pen"].color().name().lower() == p.TEXT.lower()
     strip = analysed.strip
     assert strip.labels["head"].text() == "Analyzed"
     assert strip.labels["beats"].text().endswith("peaks")
@@ -397,3 +396,66 @@ def test_tachogram_marks_and_figures_match_the_cards(analysed):
     assert c.t_excl.opts["symbol"] == "x" and c.r_excl.opts["symbol"] == "x"
     assert c.t_flag.opts["symbol"] == "o"
     assert analysed.rhythm.btn_spikes.text() == "▲▼ Flagged beats"
+
+
+def test_power_spectrum_bands_are_filled_under_the_curve(qtbot):
+    """The spectrum's bands filled under the curve in their colours, their
+    powers in the corner, the scale fitted to the curve (not down to the
+    noise floor)."""
+    import numpy as np
+    import pandas as pd
+    from ecg.qt.widgets.rhythm_charts import RhythmCharts
+    charts = RhythmCharts()
+    qtbot.addWidget(charts.psd)
+    f = np.linspace(0.0, 5.0, 501)
+    pw = 50.0 * np.exp(-f) + 0.5
+    freq = pd.DataFrame({"HRV_VLF": [12.3], "HRV_LF": [45.6], "HRV_HF": [7.89],
+                         "HRV_LFHF": [5.78]})
+    charts.set_results({"hrv_freq": freq},
+                       psd={"freqs": f, "psd": pw,
+                            "bands": [(0.0, 0.15), (0.15, 1.5), (1.5, 5.0)]})
+    assert len(charts._s_bands) == 3
+    for area in charts._s_bands:
+        assert area.opts["fillLevel"] is not None and area.opts["fillBrush"] is not None
+    legend = charts.s_legend.textItem.toPlainText()
+    for text in ("VLF", "12.3 ms²", "LF", "45.6 ms²", "HF", "7.89 ms²"):
+        assert text in legend
+    (_x0, _x1), (y0, y1) = charts.psd.getPlotItem().getViewBox().viewRange()
+    assert y0 > np.log10(0.5) - 0.5 and y1 < np.log10(pw.max()) + 0.5
+
+
+def test_the_tachogram_toolbar_shows_on_hover_only(qtbot):
+    """The bar under the tachograms keeps its room but is drawn only while
+    the pointer is over the charts or the bar, or a tool is on."""
+    from PySide6 import QtCore, QtGui
+    from ecg.qt.widgets.rhythm_charts import RhythmCharts
+    charts = RhythmCharts()
+    nav = charts.tacho_nav
+    qtbot.addWidget(nav)
+    nav.show()
+    assert nav._fx.opacity() == 0.0 and nav.isVisible()
+    QtCore.QCoreApplication.sendEvent(charts.tacho, QtGui.QEnterEvent(
+        QtCore.QPointF(5, 5), QtCore.QPointF(5, 5), QtCore.QPointF(5, 5)))
+    assert nav._fx.opacity() == 1.0
+    QtCore.QCoreApplication.sendEvent(charts.tacho, QtCore.QEvent(QtCore.QEvent.Type.Leave))
+    nav._hide_timer.timeout.emit()
+    assert nav._fx.opacity() == 0.0
+    nav.set_mode("zoom")
+    assert nav._fx.opacity() == 1.0                         # a tool on: kept shown
+    nav.set_mode("")
+    assert nav._fx.opacity() == 0.0
+
+
+def test_result_tables_have_compact_rows(analysed):
+    """The metric table's rows are about as tall as their text."""
+    t = analysed.rhythm.table
+    assert t.rowCount() > 0
+    assert t.rowHeight(0) <= t.fontMetrics().height() + 8
+
+
+def test_power_spectrum_axis_is_labelled_at_its_decades_only():
+    from ecg.qt.widgets.rhythm_charts import DecadeAxis
+    axis = DecadeAxis(orientation="left")
+    import numpy as np
+    vals = [-1.0, float(np.log10(2)), 0.0, float(np.log10(30)), 1.0, 2.0]
+    assert axis.logTickStrings(vals, 1.0, 1.0) == ["0.1", "", "1", "", "10", "100"]

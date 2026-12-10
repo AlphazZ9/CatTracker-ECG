@@ -200,6 +200,8 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         rl.addWidget(autohide(self.lbl_flags))
         self.table = QtWidgets.QTableWidget(0, 0)
         self.table.verticalHeader().setVisible(False)
+        from ecg.qt.figure_host import compact_rows
+        compact_rows(self.table)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         # The table and the figure side by side, sharing the height of the
         # card (they were stacked: two 420 px blocks, mostly empty).

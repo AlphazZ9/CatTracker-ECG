@@ -659,6 +659,19 @@ def fill_table(table: QtWidgets.QTableWidget, tsv: "Optional[str]") -> None:
     table.setSortingEnabled(True)
 
 
+ROW_PAD_PX = 6              # a result table's row: its text and this much room
+
+
+def compact_rows(table: QtWidgets.QTableView) -> None:
+    """Rows as tall as their text and a few pixels (the style's default was
+    about twice the text, so a table of metrics stood taller than its chart)."""
+    header = table.verticalHeader()
+    h = table.fontMetrics().height() + ROW_PAD_PX
+    header.setMinimumSectionSize(h)
+    header.setDefaultSectionSize(h)
+    header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Fixed)
+
+
 def data_table(box: "TextBox") -> QtWidgets.QTableWidget:
     """A table twin of the text box *box*: shown instead of it when what
     fills it comes with a table (FigureHost._set_textbox)."""
@@ -667,6 +680,7 @@ def data_table(box: "TextBox") -> QtWidgets.QTableWidget:
     table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setAlternatingRowColors(True)
     table.setShowGrid(False)
+    compact_rows(table)
     table.setVisible(False)
     table.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.ActionsContextMenu)
     act = QtGui.QAction("Copy as table (paste into Excel)", table)
