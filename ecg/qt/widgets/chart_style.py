@@ -9,7 +9,9 @@ title on the left that carries the chart's key figures.
 
 The grid is opaque (a light colour, not a translucent dark one), drawn
 on the major ticks only (a few lines per chart, which cost nothing next to
-the data) and under the data, never across a curve.
+the data) and under the data, never across a curve. Its lines are vertical
+only, on the x ticks: the horizontal ones made the charts busy, and the y
+tick labels carry the values.
 """
 from __future__ import annotations
 
@@ -41,23 +43,25 @@ def style_plot(plot: "pg.PlotItem", p: "theme.Palette", grid: bool = True,
     label_css = {"color": p.MUTED, "font-size": f"{font.pointSizeF():.1f}pt"}
     for name in axes:
         ax = plot.getAxis(name)
+        # Only an x axis (bottom / top) draws grid lines: they are vertical.
+        lines = grid and name in ("bottom", "top")
         ax.setPen(pg.mkPen(p.BORDER2))
         ax.setTextPen(pg.mkPen(p.MUTED))
         # The grid lines are the major ticks drawn across the plot, in the
         # tick pen: a light colour at full opacity.
-        ax.setTickPen(pg.mkPen(p.GRID if grid else p.BORDER2))
-        ax.setGrid(255 if grid else False)
+        ax.setTickPen(pg.mkPen(p.GRID if lines else p.BORDER2))
+        ax.setGrid(255 if lines else False)
         # Under the plot's data: pyqtgraph puts the axes (and so the grid
         # lines they draw across the plot) above the view (its z is -100),
         # and the grid cut through every curve. The tick labels lie outside
         # the view: no change for them.
-        ax.setZValue(plot.getViewBox().zValue() - 1 if grid else 0.5)
+        ax.setZValue(plot.getViewBox().zValue() - 1 if lines else 0.5)
         if not getattr(ax, "_own_density", False):
             # A density a widget set itself (a lane a few tens of pixels
             # high) is kept, scaled as the others.
             ax._own_density = True
             ax.setTickDensity(TICK_DENSITY * getattr(ax, "_tickDensity", 1.0))
-        ax.setStyle(tickFont=font, maxTickLevel=0, tickAlpha=255 if grid else None,
+        ax.setStyle(tickFont=font, maxTickLevel=0, tickAlpha=255 if lines else None,
                     tickTextOffset=4)
         if ax.labelText or ax.labelUnits:
             ax.labelStyle = label_css

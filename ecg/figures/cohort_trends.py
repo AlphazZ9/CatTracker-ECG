@@ -84,7 +84,7 @@ def draw_cohort_trends(fig: Figure, rows: "list[dict]") -> None:
         ax.tick_params(colors=PLOT["muted"], labelsize=8)
         for sp in ax.spines.values():
             sp.set_color(PLOT["border"])
-        ax.grid(True, color=PLOT["grid"], lw=0.5, alpha=0.6)
+        ax.grid(True, axis="x", color=PLOT["grid"], lw=0.5, alpha=0.6)
 
     # One shared legend on the top subplot -- the colour mapping is
     # identical across all three, repeating it three times would just

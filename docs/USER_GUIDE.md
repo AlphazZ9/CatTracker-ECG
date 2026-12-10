@@ -95,15 +95,12 @@ colour is adjusted to read at 3:1 at least on the light and the dark
 backgrounds, and an exported figure, on white, takes its light-page shades.
 The choice is kept for the next runs.
 
-Under the header, one thin line says what the results on screen rest on, as
-in the former interface: **Analyzed** (or not), the analysis window, the
-peaks, the RR bounds, the RR intervals excluded, the artifact correction and
-the QTc formula, and on the right when they were computed. It only reads
-them out: the analysis window is set on the Signal page.
-
-Then the page tabs, each with its state (up to date, out of date, not
-computed). There is no menu bar: everything is in the header. A running
-computation shows in a band under the context line: what runs, how far, for
+Under the header, the page tabs, each with its state (up to date, out of
+date, not computed; why, in its tooltip). What the results rest on is on the
+pages: the analysis window and the peaks on the Signal page, the RR bounds,
+the RR intervals excluded and the artifact correction in the Report. There
+is no menu bar: everything is in the header. A running
+computation shows in a band under the header: what runs, how far, for
 how long, with **Cancel**. A warning also rises as a short notice over the
 page; a long status message is shortened in the status bar, whole in its
 tooltip.
@@ -387,9 +384,8 @@ the text colour) on one time axis, drawn for the view they are at. Each chart's 
 carries its figures, as the former interface's: the mean and SD of the RR
 intervals and the beats flagged, the mean heart rate, SD1 / SD2 on Poincaré,
 Σ on the multiscale entropy, LF/HF on the spectrum. Each chart is one thin
-line: once zoomed in, every beat; in a wide view, where a line of thousands
-of beats was a solid block, their running median over the beats of a few
-pixels (at least 9 beats). Past 10 minutes in view the time reads in
+line through every beat, at any zoom: zooming never smooths or thins what
+is drawn. Past 10 minutes in view the time reads in
 minutes. The flagged beats (sudden acceleration / deceleration) are orange
 rings and the excluded ones grey crosses (told apart by their shape as well
 as their colour); past 30 marks in view, the flagged beats become short
