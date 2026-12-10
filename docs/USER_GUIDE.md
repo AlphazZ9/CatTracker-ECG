@@ -220,7 +220,7 @@ read as a slower heart rate. Right-click a noisy region to remove it;
 **More › Noisy regions** lists them all (add, edit, delete by times);
 **Ctrl+Z** undoes the last noisy-region change (drawn, edited, deleted or
 removed) as it undoes a peak edit. Results computed before show as out of
-date: run **Analyze** again. Noisy regions are saved with the session. The
+date: run **Analyze all** again. Noisy regions are saved with the session. The
 frequency HRV (LF / HF) is computed on the stretches between noisy regions
 and averaged, never interpolated across them; the spectrum's note says how
 many stretches it rests on ([Methods](METHODS.md#hrv-analysis)).
@@ -338,9 +338,18 @@ spot them by scrolling through manually.
 
 ## HRV analysis
 
-Click **Analyze** in the header to compute heart-rate variability metrics. It
-runs the core analysis and Frequency, then Non-linear in the background, then the
-epochs when their auto-run is on; Intervals and Events keep their own buttons. While
+Click **Analyze all** in the header (Ctrl+R) to compute every module of the
+recording, one after the other in the background: the core analysis with
+Frequency and Non-linear HRV, then the epochs, the Autonomic indices, the
+intervals (Morphology & Intervals), the events (after the intervals: the
+classification uses the PR intervals) and the breathing. A step already up to
+date for these peaks is skipped; a step that fails or cannot run does not stop
+the others, and the last status line says what is up to date and what is not
+("Analyze all done: 6/6 up to date (12 s)"). While the chain runs the button
+reads **Stop**: it stops after the step under way, whose result is kept. The
+tab you are on does not change. **Settings › Analyze all includes** leaves out
+Intervals or Breathing for a quicker run (kept for the next runs); each tab's
+own button still computes its module alone. While
 Frequency and Non-linear are still running, Rhythm & HRV and the Report tab say
 **computing**, and an export first asks whether to wait: if you go on, the Excel
 Cover, the Prism notes, the PDF footer and the text report name what is missing.

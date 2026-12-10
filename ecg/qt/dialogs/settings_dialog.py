@@ -137,6 +137,21 @@ class SettingsDialog(QtWidgets.QDialog):
         self.chk_epochs = QtWidgets.QCheckBox("Compute epochs after Analyze")
         form.addRow(self.chk_epochs)
 
+        # Analyze all computes every module (ecg.qt.analyze_all); the two long
+        # or experimental steps can be left out (~/.ecg_analyze_all.json).
+        from ecg.io import analyze_all_prefs
+        form = section("Analyze all includes")
+        prefs = analyze_all_prefs.load()
+        self.chk_aa_intervals = QtWidgets.QCheckBox("Intervals (Morphology & Intervals)")
+        self.chk_aa_breathing = QtWidgets.QCheckBox("Breathing")
+        for key, chk in (("intervals", self.chk_aa_intervals),
+                         ("breathing", self.chk_aa_breathing)):
+            chk.setChecked(prefs.get(key, True))
+            chk.toggled.connect(self._save_analyze_all)
+            form.addRow(chk)
+        note_below("Analyze all runs the core analysis, then epochs, autonomic, intervals, "
+                   "events and breathing in the background; the button reads Stop meanwhile.")
+
         outer.addSpacing(8)
         close = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(self.hide)
@@ -168,6 +183,11 @@ class SettingsDialog(QtWidgets.QDialog):
         host.sw_epoch = Field(self.chk_epochs)
         host.ent_sg_target_fs = Field(self.sp_sg_fs)
         host.ent_sg_window_ms = Field(self.sp_sg_win, text=True)
+
+    def _save_analyze_all(self, *_a: object) -> None:
+        from ecg.io import analyze_all_prefs
+        analyze_all_prefs.save({"intervals": self.chk_aa_intervals.isChecked(),
+                                "breathing": self.chk_aa_breathing.isChecked()})
 
     def reset_defaults(self) -> None:
         """ECGApp._reset_params: channel, sampling rate, crop, band-pass, RR
