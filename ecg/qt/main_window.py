@@ -133,10 +133,10 @@ class MainWindow(QtWidgets.QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addWidget(self._build_header())
-        # What the results rest on, in one thin line (the Tk context strip).
-        from ecg.qt.widgets.context_strip import ContextStrip
-        self.strip = ContextStrip(self)
-        lay.addWidget(self.strip)
+        # No context line under the header (the Tk context strip): each tab's
+        # dot says whether its results are up to date, and why not in its
+        # tooltip; the Signal page shows the window and the peaks, the
+        # Report the RR bounds, exclusions and artifact correction.
         # A ring on the widget Tab moved to (not on clicks): WCAG 2.4.7.
         from ecg.qt.widgets.focus_ring import FocusRing
         self.focus_ring = FocusRing(self)
@@ -929,7 +929,6 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             self.refresh_tab_states()
             self.refresh_saved()
-            self.strip.refresh()
         except Exception as exc:
             log.debug("tab states refresh failed: %s", exc, exc_info=True)
         w = self.tabs.currentWidget()
@@ -1341,16 +1340,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _restyle_charts(self, p: "theme.Palette") -> None:
         """The charts' colours and text (their tick labels and titles follow
-        the text size too), and the context line's."""
+        the text size too)."""
         self.detection.apply_palette(p)
         self.rhythm.apply_palette(p)
         self.morphology.beat_chart.apply_palette(p)
         self.morphology.dist_charts.apply_palette(p)
         self.breathing.apply_palette(p)
-        try:
-            self.strip.refresh()
-        except Exception as exc:          # a context line never breaks a restyle
-            log.debug("context strip refresh failed: %s", exc, exc_info=True)
 
     def choose_text_size(self) -> None:
         """View > Text size: the interface's text, kept for the next runs."""

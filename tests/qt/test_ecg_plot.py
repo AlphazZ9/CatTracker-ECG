@@ -241,6 +241,7 @@ def test_trace_is_smoothed_once_zoomed_in_and_has_a_grid(qtbot):
     plot.set_window(10.0, 70.0)
     qtbot.wait(20)
     assert plot.trace.opts["antialias"] is False
-    assert plot.detail.getAxis("left").grid == 255
+    # Vertical grid lines only: the time axis draws them, not the amplitude.
+    assert plot.detail.getAxis("left").grid is False
     assert plot.detail.getAxis("bottom").grid == 255
     assert plot.detail.getAxis("bottom").isVisible()

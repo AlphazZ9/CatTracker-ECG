@@ -162,14 +162,16 @@ def test_mean_beat_shows_the_search_windows_and_fits_the_beat(qtbot):
 
 
 def test_the_grid_is_drawn_under_the_data(qtbot):
-    """The grid lines (drawn by the axes) sit under the plotted curves."""
+    """The grid lines (drawn by the time / x axis) sit under the plotted
+    curves; they are vertical only (no grid from the left axis)."""
     from ecg.qt.widgets.rhythm_charts import RhythmCharts
     charts = RhythmCharts()
     for chart in (charts.tacho, charts.poincare, charts.psd, charts.hist):
         qtbot.addWidget(chart)
         plot = chart.getPlotItem()
-        for name in ("left", "bottom"):
-            assert plot.getAxis(name).zValue() < plot.getViewBox().zValue()
+        assert plot.getAxis("bottom").zValue() < plot.getViewBox().zValue()
+        assert plot.getAxis("bottom").grid == 255
+        assert plot.getAxis("left").grid is False
 
 
 def test_a_header_section_keeps_the_colour_of_its_item(qtbot):

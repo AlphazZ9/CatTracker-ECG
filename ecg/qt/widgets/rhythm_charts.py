@@ -158,14 +158,11 @@ class _ZoomBox(pg.ViewBox):
             self.nav.push()
 
 
-# The tachograms (refreshed as the view moves): one thin line -- every beat
-# while they are at most RAW_MAX_BPP per pixel, else their running median
-# (the trend), so a long recording does not become a solid blob; the time in
-# minutes past MINUTES_FROM_S; the flagged beats as rings, or short ticks
-# along the bottom past MARKS_MAX in view (the excluded beats then left out).
-TREND_MIN_BEATS = 9         # the trend: a running median over at least this many beats
-TREND_PX = 6                # ... and over the beats of this many pixels
-RAW_MAX_BPP = 1.5           # beats per pixel up to which every beat is drawn
+# The tachograms (refreshed as the view moves): one thin line through every
+# beat at any zoom -- the zoom never changes what is drawn (no running median
+# in a wide view); the time in minutes past MINUTES_FROM_S; the flagged beats
+# as rings, or short ticks along the bottom past MARKS_MAX in view (the
+# excluded beats then left out).
 TACHO_PAD = 0.25            # the margin above and below the bulk of the beats
 MINUTES_FROM_S = 600.0
 MARKS_MAX = 30
@@ -333,10 +330,9 @@ class RhythmCharts(QtCore.QObject):
         self.tacho.setMinimumHeight(140)
         self.tacho.setLabel("bottom", "Time", units="s")
         self.tacho.setLabel("left", "HR (bpm)")
-        self.t_line = pg.PlotDataItem(connect="finite")        # every beat, thin
-        # Not smoothed (antialias): it doubled the time of a zoom step of a
-        # 2 h recording (23 -> 46 ms).
-        self.t_trend = pg.PlotDataItem(connect="finite")       # its running median (wide views)
+        # Every beat, thin. Not smoothed (antialias): it doubled the time of
+        # a zoom step of a 2 h recording (23 -> 46 ms).
+        self.t_line = pg.PlotDataItem(connect="finite")
         self.t_excl = pg.ScatterPlotItem(size=7, symbol="x")
         self.t_flag = pg.ScatterPlotItem(size=8, symbol="o")
         self.tacho_rr = _Chart()
@@ -345,14 +341,13 @@ class RhythmCharts(QtCore.QObject):
         self.tacho_rr.setXLink(self.tacho)
         self.tacho_rr.getAxis("bottom").setStyle(showValues=False)
         self.r_line = pg.PlotDataItem(connect="finite")
-        self.r_trend = pg.PlotDataItem(connect="finite")
         self.r_excl = pg.ScatterPlotItem(size=7, symbol="x")
         self.r_flag = pg.ScatterPlotItem(size=8, symbol="o")
-        # One lane per chart: (chart, line, trend, excluded, flagged, the
+        # One lane per chart: (chart, line, excluded, flagged, the
         # annotated-period items).
         self._lanes = {
-            "HR": (self.tacho, self.t_line, self.t_trend, self.t_excl, self.t_flag, []),
-            "RR": (self.tacho_rr, self.r_line, self.r_trend, self.r_excl, self.r_flag, []),
+            "HR": (self.tacho, self.t_line, self.t_excl, self.t_flag, []),
+            "RR": (self.tacho_rr, self.r_line, self.r_excl, self.r_flag, []),
         }
         for chart, *items, _regions in self._lanes.values():
             for item in items:
@@ -486,12 +481,12 @@ class RhythmCharts(QtCore.QObject):
 
     def _draw_lane(self, unit: str, s) -> None:
         p = theme.current()
-        chart, line_i, trend_i, excl_i, flag_i, regions = self._lanes[unit]
+        chart, line_i, excl_i, flag_i, regions = self._lanes[unit]
         for item in regions:
             chart.removeItem(item)
         regions.clear()
         if s is None:
-            for item in (line_i, trend_i, excl_i, flag_i):
+            for item in (line_i, excl_i, flag_i):
                 item.setData([], [])
             self._lane_data[unit] = None
             chart.set_title(LANE_TITLES[unit])
@@ -511,8 +506,7 @@ class RhythmCharts(QtCore.QObject):
             chart.setYRange(rng[0], rng[1], padding=0)
         if len(t):
             chart.setXRange(float(t[0]), float(t[-1]), padding=0.01)
-        vt = t[valid]
-        self._lane_data[unit] = dict(t=t, y=y, valid=valid, vt=vt, vy=y[valid])
+        self._lane_data[unit] = dict(t=t, y=y, valid=valid)
         for a in self._annotations:
             # Two thin edges, the period barely tinted, its label at the top
             # of the upper lane (as the Tk tachogram's stimulus line).
@@ -555,8 +549,8 @@ class RhythmCharts(QtCore.QObject):
             pass
 
     def _refresh_view(self) -> None:
-        """What the tachograms show for the view they are at: the trend, the
-        beats (their line, or their spread as a band), the marks."""
+        """What the tachograms show for the view they are at: the marks (the
+        line through every beat stays as it is)."""
         for unit in ("RR", "HR"):
             if self._lane_data.get(unit) is not None:
                 try:
@@ -566,36 +560,11 @@ class RhythmCharts(QtCore.QObject):
 
     def _refresh_lane(self, unit: str) -> None:
         d = self._lane_data[unit]
-        chart, line_i, trend_i, excl_i, flag_i, _regions = self._lanes[unit]
+        chart, _line_i, excl_i, flag_i, _regions = self._lanes[unit]
         vb = chart.getPlotItem().getViewBox()
         (x0, x1), (y0, y1) = vb.viewRange()
-        px = max(float(vb.width()), 50.0)
-        t, y, valid, vt, vy = d["t"], d["y"], d["valid"], d["vt"], d["vy"]
+        t, y, valid = d["t"], d["y"], d["valid"]
         i0, i1 = np.searchsorted(t, x0), np.searchsorted(t, x1, side="right")
-        j0, j1 = np.searchsorted(vt, x0), np.searchsorted(vt, x1, side="right")
-        n_view = max(j1 - j0, 0)
-        bpp = n_view / px                                    # valid beats per pixel
-
-        # One line: every beat when they are few per pixel, else their
-        # running median over the beats of a few pixels (TREND_PX of them; at
-        # least TREND_MIN_BEATS), at about one point per pixel.
-        dense = bool(bpp > RAW_MAX_BPP)
-        line_i.setVisible(not dense)
-        trend_i.setVisible(dense)
-        w = max(TREND_MIN_BEATS, 2 * int(TREND_PX * bpp / 2) + 1)
-        h = w // 2
-        n = len(vy)
-        if dense and n >= w and n_view > 0:
-            step = max(1, int(n_view / px))
-            lo_c, hi_c = max(j0 - h, h), min(j1 + h, n - h)
-            rows = np.arange(lo_c, hi_c, step)
-            if len(rows):
-                win = np.lib.stride_tricks.sliding_window_view(vy, w)
-                trend_i.setData(vt[rows], np.median(win[rows - h], axis=1))
-            else:
-                trend_i.setData([], [])
-        else:
-            trend_i.setData([], [])
 
         # The marks: rings at the flagged beats and crosses at the excluded
         # ones while few are in view; else the flagged beats only, as short
@@ -876,12 +845,11 @@ class RhythmCharts(QtCore.QObject):
         for chart in (self.tacho, self.tacho_rr, self.poincare, self.mse, self.psd, self.hist):
             chart.style(p)
         self.tacho_nav.apply_palette(p)
-        # One thin line per lane, every beat or (wide views) the trend, in
+        # One thin line per lane through every beat, at any zoom, in
         # the same pen: 1 px, opaque (a wider pen is drawn segment by segment
         # -- with ~72 000 beats (2 h) each step of a zoom took ~110 ms). The
         # heart rate in the text colour: red is the alarm's and the R peaks'.
         self.r_line.setPen(pg.mkPen(p.plot_rr, width=1))
-        self.r_trend.setPen(pg.mkPen(p.plot_rr, width=1.2))
         # Excluded beats: a cross; flagged beats: a ring -- told apart by
         # their shape, not only their colour.
         self.r_excl.setPen(pg.mkPen(None))
@@ -890,7 +858,6 @@ class RhythmCharts(QtCore.QObject):
         self.r_flag.setPen(pg.mkPen(p.ORANGE, width=1.6))
         self.r_flag.setBrush(pg.mkBrush(None))
         self.t_line.setPen(pg.mkPen(p.TEXT, width=1))
-        self.t_trend.setPen(pg.mkPen(p.TEXT, width=1.2))
         self.t_excl.setPen(pg.mkPen(None))
         self.t_excl.setBrush(pg.mkBrush(p.MUTED))
         self.t_flag.setPen(pg.mkPen(p.ORANGE, width=1.6))

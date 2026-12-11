@@ -138,7 +138,7 @@ class RhythmTab(QtWidgets.QScrollArea):
         self.btn_spikes.setCheckable(True)
         self.btn_spikes.setChecked(bool(host.ui.show_spike_markers))
         self.btn_spikes.setToolTip("Show / hide the flagged beats (▲ / ▼) of the tachogram: "
-                                   "the trace and the running median stay")
+                                   "the trace stays")
         self.btn_spikes.toggled.connect(self._spikes_toggled)
         trow.addWidget(self.btn_spikes)
         self.btn_reset_zoom = QtWidgets.QPushButton("Reset zoom")
@@ -392,7 +392,7 @@ class RhythmTab(QtWidgets.QScrollArea):
     @staticmethod
     def _tacho_legend(p) -> str:
         """The marks of the tachograms, in their colours."""
-        return (f'every beat once zoomed in, their running median otherwise  ·  '
+        return (f'every beat, at any zoom  ·  '
                 f'<span style="color:{p.ORANGE}">○</span> flagged beat (a tick at the '
                 f'bottom when many)  ·  <span style="color:{p.MUTED}">✕</span> excluded beat')
 

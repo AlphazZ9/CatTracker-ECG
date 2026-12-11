@@ -138,7 +138,7 @@ def _draw_events(ax: Any, ev: "Optional[dict]", lo: float, hi: float, labels: bo
 def _style(ax: Any) -> None:
     P = th.PLOT
     ax.set_facecolor(P["axes"])
-    ax.grid(True, color=P["grid"], lw=0.5)
+    ax.grid(True, axis="x", color=P["grid"], lw=0.5)
     ax.tick_params(colors=P["muted"], labelsize=8)
     ax.yaxis.label.set_color(P["text"])
     ax.xaxis.label.set_color(P["text"])

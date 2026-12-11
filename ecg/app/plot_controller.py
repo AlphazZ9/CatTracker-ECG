@@ -649,7 +649,7 @@ class PlotController:
             # here, not in style_axes(), so the other plots sharing it are
             # unaffected: this is the app's single most-stared-at view.
             ax.tick_params(axis="both", labelsize=10, colors=PLOT["text"])
-            ax.grid(True, color=PLOT["grid"], lw=0.5, alpha=0.85)
+            ax.grid(True, axis="x", color=PLOT["grid"], lw=0.5, alpha=0.85)
 
             # ── Noisy regions (their RR intervals are left out of HR / HRV) ──
             # Rendered BEHIND the trace (zorder=0.5 < ghost trace's zorder=1),

@@ -221,8 +221,6 @@ def style_sheet(p: Palette, scale: float = 1.0) -> str:
     QFrame#Banner {{ background: {p.ACCENT_SOFT}; border: none; border-radius: 10px; }}
     QFrame#Warning {{ background: {p.WARN_BG}; border: none; border-radius: 10px; }}
     QFrame#Warning QLabel {{ background: transparent; color: {p.WARN_TEXT}; }}
-    QFrame#Strip {{ background: {p.SIDEBAR}; border: none; border-bottom: 1px solid {p.BORDER}; }}
-    QFrame#Strip QLabel {{ background: transparent; }}
     QFrame#Busy {{ background: {p.ACCENT_SOFT}; border: none; border-bottom: 1px solid {p.BORDER}; }}
     QFrame#Busy QLabel {{ background: transparent; }}
     QFrame#Rule {{ border: none; background: {p.ACCENT}; min-height: 1px; max-height: 1px; }}
@@ -244,7 +242,6 @@ def style_sheet(p: Palette, scale: float = 1.0) -> str:
     QLabel[role="heading"] {{ font-size: {pt * 0.92:.1f}pt; font-weight: 700;
         color: {p.MUTED}; }}
     QLabel[role="note"] {{ color: {p.MUTED}; font-size: {pt * 0.9:.1f}pt; }}
-    QLabel[role="strip"] {{ color: {p.MUTED}; font-size: {pt * 0.9:.1f}pt; }}
     QLabel[role="big"] {{ font-size: {pt * 3.4:.1f}pt; font-weight: 700; color: {p.ACCENT}; }}
     QLabel[role="unit"] {{ font-size: {pt * 1.3:.1f}pt; font-weight: 600; color: {p.ACCENT}; }}
     QLabel[role="value"] {{ font-size: {pt * 1.85:.1f}pt; font-weight: 700; }}

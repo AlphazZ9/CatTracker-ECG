@@ -162,7 +162,7 @@ class ArtifactReviewDialog(QtWidgets.QDialog):
             ax.set_xlim(lo / fs, hi / fs)
             ax.set_xlabel("Time (s)")
             ax.set_ylabel("Amplitude (norm.)")
-            ax.grid(True, lw=0.5, alpha=0.5)
+            ax.grid(True, axis="x", lw=0.5, alpha=0.5)
             ax.set_title(f"Beat at {samp / fs:.3f} s — {c['type']} "
                          f"(deviation {c['deviation'] * 100:.1f}%)", color=color, loc="left")
         self.canvas.update_figure(draw)

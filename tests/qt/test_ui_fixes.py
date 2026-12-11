@@ -216,14 +216,13 @@ def test_the_trace_draws_what_is_in_view_only(window, qtbot):
     assert plot.rr_curve.opts["clipToView"]
 
 
-def test_no_menu_bar_and_a_thin_context_strip(window):
+def test_no_menu_bar_and_no_context_strip(window):
     """More room for the charts: the commands are in the header (Open, ▾,
     Save, Export, More) and Ctrl+K; the analysis window is edited on the Signal
-    page, the context line under the header only reads it out."""
-    from ecg.qt.widgets.context_strip import HEIGHT_PX
+    page, and no context line sits under the header."""
     assert not window.menuBar().isVisible()
-    assert window.strip.height() <= HEIGHT_PX
-    assert not window.strip.findChildren(QtWidgets.QLineEdit)
+    assert not hasattr(window, "strip")
+    assert not window.findChildren(QtWidgets.QFrame, "Strip")
     more = [a.text() for a in window.btn_more.menu().actions() if a.text()]
     for name in ("Settings…", "ML detector…", "Light / dark mode", "About"):
         assert name in more
