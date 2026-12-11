@@ -4,10 +4,10 @@ ecg.qt.widgets.mpl_canvas
 -------------------------
 A Matplotlib figure in a Qt widget (backend QtAgg). It takes the same
 ``draw_fn(fig)`` functions as the Tk interface's CanvasSlot
-(ecg/ui/plots.py): the function receives the Figure and fills it, and is
+(removed with it): the function receives the Figure and fills it, and is
 replayed when asked again (theme change). The scientific figures (PSD,
-Poincaré, Time course, Group...) therefore look the same in both interfaces
-and in the exports.
+Poincaré, Time course, Group...) therefore look the same on screen and in
+the exports.
 """
 from __future__ import annotations
 

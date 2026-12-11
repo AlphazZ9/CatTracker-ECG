@@ -13,7 +13,7 @@ Writing a file the user may have open, safely:
   on Windows) raises FileLockedError, whose message says to close it and
   that nothing was changed, instead of "[Errno 13] Permission denied".
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

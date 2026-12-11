@@ -16,7 +16,7 @@ All pairs (all_pairs_stats): the same tests for every consecutive pair of
 segments of the table (B vs A, D vs C, F vs E: Pre / Post 1, 5, 10 min),
 Holm within each pair and optionally across all pairs × metrics, with a
 check that each segment carries the same label in every animal.
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

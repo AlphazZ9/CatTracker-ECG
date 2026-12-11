@@ -8,7 +8,7 @@ session is turned back into a recording (restore_bundle: reload the signal
 from the .mat file, prepare it again with the saved filter parameters, read
 back the peaks edits, results, annotations...).
 
-Moved from ecg.ui.session_controller, unchanged (collect_session_state's
+Moved from the Tk interface's session_controller, unchanged (collect_session_state's
 model fields, the body of restore_session_worker, wave_template_from_session
 and pacing_as_annotations). The interface adds its own fields (current tab,
 view position, ticked metrics, widget values) and maps the saved tab names
@@ -17,7 +17,7 @@ to its own. The file format does not change (ecg.io.session, SESSION_VERSION).
 Signal arrays are NOT saved: restore_bundle re-prepares them from the .mat
 file, which keeps a session small whatever the recording length.
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 
@@ -310,7 +310,7 @@ def restore_bundle(state: dict, path: str,
         "nav_pos":          float(state.get("nav_pos", 0.0)),
         "edit_mode":        bool(state.get("edit_mode", False)),
         # The tab and Time course mode as saved; the interface maps
-        # former names to its own (ecg.ui.session_controller).
+        # former names to its own (ecg.app.session_controller).
         "current_tab":      state.get("current_tab", "Detection"),
         "qtc_formula":      normalize_qtc_formula(state.get("qtc_formula", "mitchell")),
         # None in a session saved before the rolling median.

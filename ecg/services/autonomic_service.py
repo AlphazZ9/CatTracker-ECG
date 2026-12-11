@@ -6,12 +6,12 @@ The Autonomic view's computation without the UI: time-resolved CSI / CPI
 (Candia-Rivera et al. 2025) and, when asked, the SPWVD LF / HF of the same
 peaks.
 
-Moved unchanged from ecg.ui.analysis_controller (the worker of
+Moved unchanged from the Tk interface's analysis_controller (the worker of
 AnalysisController.compute_autonomic). The reference outputs of
 tests/regression check it is the same computation.
 
 Peaks are sample indices; times in seconds; RR in ms.
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

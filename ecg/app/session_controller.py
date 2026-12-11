@@ -49,8 +49,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("ecg")
 
 # Migration map: pre-Phase-5 plain tab names -> Phase-5 emoji-prefixed
-# names. CTkTabview uses the display string itself as the lookup key (no
-# separate internal id), so a .ecgsession file saved before this phase
+# names. The Tk interface's tab widget used the display string itself as
+# the lookup key (no separate internal id), so a .ecgsession file saved before this phase
 # still has the old plain name in "current_tab". Applied once, where the
 # raw saved string is first read, so every downstream consumer already
 # sees a current-format name. Old->new only; anything already in the new
@@ -207,7 +207,7 @@ class SessionController:
             # _restore_state_from_session est réellement découpée en deux :
             #   _restore_session_worker() : partie lourde, pure — reload .mat +
             #       _compute_preview_bundle — AUCUNE écriture sur self ni sur les
-            #       widgets Tkinter. Tourne dans le thread BG lancé par _start_async.
+            #       widgets. Tourne dans le thread BG lancé par _start_async.
             #   _on_restore_session_done(): toutes les écritures sur self et les
             #       widgets (y compris _run_detection, _draw_detail, etc.).
             #       Tourne sur le thread principal via after(0, …).
@@ -226,7 +226,7 @@ class SessionController:
         )
 
     def restore_session_worker(self, state: dict, path: "str | None" = None) -> dict:
-        """Background worker — MUST NOT write to self or touch any Tkinter widget.
+        """Background worker — MUST NOT write to self or touch any widget.
 
         Reloads the raw signal from the original .mat file and re-runs the
         pure ``_compute_preview_bundle`` static method with the saved filter
@@ -235,7 +235,7 @@ class SessionController:
 
         Session restore previously ran entirely in the background thread
         (including dozens of widget .configure/.delete/.insert calls and
-        _draw_detail()), which is unsafe — Tkinter/Tcl objects must only be
+        _draw_detail()), which is unsafe — widgets must only be
         touched from the main thread. This mirrors the _preview_worker /
         _on_preview_done split used elsewhere in the app.
 
@@ -425,20 +425,9 @@ class SessionController:
         # it no longer matches what produced the restored plot.
         fp = bundle.get("filter_params")
         if fp is not None:
-            # ent_lp/ent_hp/sw_notch/cb_clean may currently be disabled --
-            # sw_filtering defaults OFF at build time and a startup
-            # self.after(50, ...) call (app.py:798) dims them before this
-            # ever runs. Writing to a disabled CTkEntry/CTkComboBox is a
-            # silent no-op, and CTkSwitch.select()/.deselect() explicitly
-            # no-op when self._state is DISABLED -- so force them enabled
-            # here; _on_filtering_toggle() below then sets the *correct*
-            # final enabled/disabled state from the restored fp.no_filter,
-            # same as it would after any manual toggle.
             try:
-                self.app.ent_lp.configure(state="normal")  # type: ignore[union-attr]
                 self.app.ent_lp.delete(0, "end")  # type: ignore[union-attr]
                 self.app.ent_lp.insert(0, str(fp.lp))  # type: ignore[union-attr]
-                self.app.ent_hp.configure(state="normal")  # type: ignore[union-attr]
                 self.app.ent_hp.delete(0, "end")  # type: ignore[union-attr]
                 self.app.ent_hp.insert(0, str(fp.hp))  # type: ignore[union-attr]
             except Exception as _exc:
@@ -453,7 +442,6 @@ class SessionController:
                 if w is None:
                     continue
                 try:
-                    w.configure(state="normal")
                     w.delete(0, "end")
                     w.insert(0, val)
                 except Exception as _exc:
@@ -466,24 +454,13 @@ class SessionController:
                 try:
                     if w is None:
                         continue
-                    w.configure(state="normal")  # sw_notch may be dimmed; see note above
                     w.select() if val else w.deselect()
                 except Exception as _exc:
                     log.debug("restore filter switch failed: %s", _exc, exc_info=True)
             try:
-                self.app.cb_clean.configure(state="normal")  # type: ignore[union-attr]
                 self.app.cb_clean.set(fp.clean_method)  # type: ignore[union-attr]
             except Exception as _exc:
                 log.debug("restore cb_clean failed: %s", _exc, exc_info=True)
-            # sw_filtering's value just changed above -- resync the greying
-            # of the dependent cutoff/notch/clean-method widgets (and the
-            # "Processing" summary) to match, same as the Parameters
-            # dialog's Apply path already does. Must run LAST so it's the
-            # one setting the final enabled/disabled state.
-            try:
-                self.app._on_filtering_toggle()
-            except Exception as _exc:
-                log.debug("restore on_filtering_toggle failed: %s", _exc, exc_info=True)
             self.restore_detection_widgets(fp, bundle.get("filter_keys") or ())
         self.apply_recording_fields(bundle.get("recording_fields"))
 
@@ -1029,7 +1006,7 @@ class SessionController:
 
     def save_session_worker(self, state: dict, filepath: str, filtered: np.ndarray,
                              project_name: str = "", snap: "dict | None" = None) -> dict:
-        """Background worker for save_session -- MUST NOT touch Tkinter widgets.
+        """Background worker for save_session -- MUST NOT touch widgets.
 
         *snap* is save_snapshot() taken on the main thread when the save
         started (None: taken now, for a caller already on the main thread)."""
@@ -1360,12 +1337,6 @@ class SessionController:
             self.app.cb_clean.set(s.get("cb_clean", "neurokit"))  # type: ignore[union-attr]
         except Exception as _exc:
             log.debug("restore cb_clean failed: %s", _exc, exc_info=True)
-        # Resync FILTER SETTINGS greying + the "Processing" summary now that
-        # sw_filtering/sw_notch/cb_clean are all back to their saved values.
-        try:
-            self.app._on_filtering_toggle()
-        except Exception as _exc:
-            log.debug("restore _on_filtering_toggle failed: %s", _exc, exc_info=True)
         try:
             if self.app.cb_det_method is not None:
                 dm = s.get("cb_det_method", "SG + Derivative (10 kHz)")

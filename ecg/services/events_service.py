@@ -7,7 +7,7 @@ its three settings, the inputs it is given (baseline, the PR of the
 AV-delay check, the removed beats put back), the classification and the
 premature-beat summary.
 
-Moved unchanged from ecg.ui.analysis_controller (run_arrhythmia_analysis
+Moved unchanged from the Tk interface's analysis_controller (run_arrhythmia_analysis
 and AnalysisController.av_delay_input). The controller calls the three
 steps at the same moments as before: prepare_events and the settings on
 the main thread, classify_events in the worker, summarise_events when the
@@ -15,7 +15,7 @@ result lands. The reference outputs of tests/regression check it is the
 same computation.
 
 Peaks are sample indices; times in seconds; PR in ms.
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

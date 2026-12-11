@@ -18,7 +18,7 @@ distance, no precomputed tree); everything else goes to NeuroKit's own
 function. ``install()`` checks the replacement against NeuroKit's count on a
 few series first and leaves NeuroKit untouched if any count differs.
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

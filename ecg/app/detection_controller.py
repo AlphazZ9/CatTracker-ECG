@@ -65,7 +65,7 @@ class DetectionController:
             from the main thread.
 
         Returns the number of accepted peaks.  Fast — no signal processing.
-        All Tkinter widget *writes* are marshalled through ``after(0, …)``
+        All widget *writes* are marshalled through ``after(0, …)``
         so this method is safe to call from either thread.
         """
         if self.app.signal.filtered is None or self.app.detection.all_candidates is None or self.app.detection.all_prominences is None:
@@ -166,41 +166,6 @@ class DetectionController:
                 if expand is not None:
                     expand(True)
                 self.app._set_status(NO_MODEL_STATUS, ORANGE)
-
-    def on_filtering_toggle(self) -> None:
-        """Grey out (not hide) FILTER SETTINGS -- notch/band-pass/cleaning
-        -- when Filtering is off, and refresh the "Processing" summary.
-
-        Visible either way, so the user can see/set values in advance;
-        only interaction is blocked. Distinct from the always-interactive
-        DISPLAY & PREVIEW group above it (sw_show_raw/sw_invert_signal/
-        sw_filter_preview), which apply regardless of this switch.
-        """
-        filtering_on = bool(self.app.sw_filtering.get())
-        g = self.app._filter_advanced_group
-        if g is not None:
-            self._set_group_availability(g, filtering_on)
-        self.app._update_filter_summary()
-
-    def _set_group_availability(self, frame, available: bool) -> None:
-        """Recursively enable/disable every widget under `frame`.
-
-        CTkEntry/CTkComboBox dim automatically via state="disabled". CTkSwitch
-        does NOT -- its _draw() only fades the text label, the track/button
-        colours stay identical to the enabled look -- so its colours are
-        explicitly swapped too: BLUE=enabled+on, BORDER2=enabled+off (the
-        _switch() construction defaults), BORDER/LIGHT=unavailable, a third,
-        visually distinct "can't touch this" state regardless of the
-        switch's underlying on/off value. CTkLabel/CTkFrame don't support
-        state= at all -- configure() failures on those are expected no-ops.
-        """
-        new_state = "normal" if available else "disabled"
-        for widget in frame.winfo_children():
-            try:
-                widget.configure(state=new_state)
-            except Exception as e:
-                log.debug("widget.configure(state) failed: %s", e)
-            self._set_group_availability(widget, available)
 
     def on_show_raw_toggle(self) -> None:
         """Switch the overview and detail plots between raw and filtered signals.
@@ -667,7 +632,7 @@ class DetectionController:
             return
 
         # Snapshot on the main thread -- the worker runs in a background
-        # thread and must not touch Tk widgets or shared self.app.* state
+        # thread and must not touch widgets or shared self.app.* state
         # that a new file load could reset mid-run.
         sig       = self.app.signal.filtered
         fs        = self.app.signal.fs

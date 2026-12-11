@@ -75,7 +75,7 @@ class ChartNav(QtWidgets.QToolBar):
         self._coords_action = self.addWidget(self.lbl_coords)
         for chart in self._charts:
             chart._box.nav = self
-            chart._box.tk_wheel = True
+            chart._box.time_wheel = True
             chart._plain_wheel = True
             chart.setToolTip("Wheel: zoom the time · drag: move · the bar below: Home, "
                              "Back, Forward, Pan, Zoom, Save")

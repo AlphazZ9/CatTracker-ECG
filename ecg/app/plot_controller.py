@@ -3,7 +3,7 @@
 plot_controller.py
 -------------------
 PlotController -- rendering analysis results into the matplotlib canvases
-(CanvasSlot instances) embedded in the Tk UI: RR/HR tachogram, HRV tables,
+(the interface's canvas slots): RR/HR tachogram, HRV tables,
 PSD, radar, Poincare/non-linear, ECG interval annotation, beat template,
 summary tab, arrhythmia detail view, and the main detail/overview signal
 plots. Pure rendering -- it reads SignalState/DetectionState/AnalysisState/
@@ -1068,8 +1068,8 @@ class PlotController:
             # but latency -- it stacked to ~225ms on a normal Analyze click
             # (draw_core_results' 5 tasks chaining straight into run_freq's
             # own 4-task chain) and ~280-300ms on export/session-restore's
-            # 8-task chain. after_idle still yields back to Tk between tasks
-            # (so the progress bar/label keeps updating), just without the
+            # 8-task chain. after_idle still yields back to the event loop
+            # between tasks (so the progress bar/label keeps updating), just without the
             # artificial tax.
             self.app.after_idle(lambda i=idx + 1: _run_next(i))
 
@@ -1139,7 +1139,7 @@ class PlotController:
         on every single edit. Called from DetectionController.run_detection
         (the one place rpeaks_ok is ever reassigned), deferred via
         after(0, ...) there since run_detection can run on a background
-        thread and this does real Tkinter/matplotlib work.
+        thread and this does real widget/matplotlib work.
         """
         rp = self.app._windowed_peaks()
         fs = self.app.signal.fs
@@ -2568,7 +2568,7 @@ class PlotController:
             cb(t)
 
     def fit_rhythm_table(self) -> None:
-        """The interface's table sizes itself (was the Tk text box's height)."""
+        """The interface's table sizes itself."""
 
     def reset_rhythm_view(self) -> None:
         self.plot_rhythm_view(MetricTable())

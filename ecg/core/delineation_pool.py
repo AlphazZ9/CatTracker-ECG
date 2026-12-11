@@ -14,7 +14,7 @@ rows after the joint are redone in order until they meet the worker's again.
 The result is the sequential one, row for row (tests/core/
 test_delineation_pool.py).
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

@@ -22,7 +22,7 @@ of its DFA on the same windows instead of fitting them again.
 series first (exact equality of every fluctuation) and leaves NeuroKit
 untouched if anything differs.
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

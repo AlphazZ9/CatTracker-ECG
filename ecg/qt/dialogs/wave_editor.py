@@ -2,7 +2,7 @@
 """
 ecg.qt.dialogs.wave_editor
 --------------------------
-The wave-template editor (ecg/ui/wave_editor.py WaveTemplateMiniEditor)
+The wave-template editor (the Tk interface's WaveTemplateMiniEditor)
 in Qt: the mean beat with one line (centre) and one band (search window)
 per landmark; drag a line to move a centre, a dashed edge to resize its
 window. Reset / Auto-calibrate / Refine from delineation / Load / Save to

@@ -987,12 +987,9 @@ class ExcelExporter:
 # Fixed swatch options for user-created annotations -- intentionally NOT tied
 # to the live UI theme (an annotation colour a user picked shouldn't change
 # meaning if they later switch the app's appearance preset). Four of these
-# used to be imported from theme.py (coincidentally matching its palette at
-# the time), which pulled a customtkinter import (and its module-level
-# ctk.set_appearance_mode()/set_default_color_theme() calls) into every
-# process that imports export.py, even ones with no Tkinter/CTk dependency
-# otherwise. Hardcoded here to match the previous values exactly and keep
-# that contract true.
+# used to be imported from the theme (coincidentally matching its palette at
+# the time). Hardcoded here to match the previous values exactly, so this
+# module imports no interface code.
 ANNOTATION_COLORS: list[tuple[str, str]] = [
     ("#E65100", "Orange"),
     ("#1A56DB", "Blue"),

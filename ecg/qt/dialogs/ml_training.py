@@ -2,7 +2,7 @@
 """
 ecg.qt.dialogs.ml_training
 --------------------------
-The ML R-peak detector dialog (ecg/ui/dialogs.py MLTrainingDialog) in Qt:
+The ML R-peak detector dialog (the Tk interface's MLTrainingDialog) in Qt:
 how to train it, the training examples (each removable), Add / Remove the
 open recording, and Train model with its held-out check. Operates on the
 pooled training cache and the saved model (ecg.core.ml_detector), with

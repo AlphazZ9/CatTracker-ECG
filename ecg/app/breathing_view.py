@@ -2,8 +2,7 @@
 """
 ecg.app.breathing_view
 ----------------------
-The Breathing tab's figures and the helpers they read, toolkit-free (the Tk
-version's ecg.ui.tab_breathing, its module-level part): the trace with the
+The Breathing tab's figures and the helpers they read, toolkit-free: the trace with the
 bursts and the activity envelope, the breathing rate over the recording
 (with the heart rate), the distributions with the two rules that flag a
 flagged breath, the rates around events, and the edit previews drawn under the mouse.

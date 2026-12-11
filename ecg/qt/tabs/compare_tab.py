@@ -10,7 +10,7 @@ reference (compare_segments, quality_flags), the metric table, the RR
 tachograms or Poincaré plots, and the Excel / CSV export and the table on
 the clipboard (ecg.io.segment_export).
 
-The computation is that of the Tk tab (ecg/ui/compare_segments.py
+The computation is that of the Tk tab (compare_segments.py
 _run_compare / _on_done), and its result is kept the same way
 (analysis.last_comparison) for the Report exports.
 
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("ecg")
 
-# ecg/ui/compare_segments.py CompareSegmentsMixin._SEGMENT_TABLE_METRICS
+# The former Tk tab's CompareSegmentsMixin._SEGMENT_TABLE_METRICS
 METRICS: "list[tuple[str, str, str]]" = [
     ("n_beats", "Beats", ""), ("duration_s", "Duration", "s"),
     ("n_blocks", "Blocks used (n)", ""), ("hr_block_mean", "HR, mean of block means", "bpm"),

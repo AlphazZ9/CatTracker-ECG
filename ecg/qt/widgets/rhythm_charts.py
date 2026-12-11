@@ -77,7 +77,7 @@ class _ZoomBox(pg.ViewBox):
     """The view of a zoomable chart: Ctrl + wheel zooms (on the plot the time
     axis only when *time_only*, on an axis that axis), a drag pans.
 
-    With *tk_wheel* (the tachograms) the wheel zooms the time as on the ECG
+    With *time_wheel* (the tachograms) the wheel zooms the time as on the ECG
     trace: 0.8 / 1.25 times per notch around the pointer, within the chart
     drawn. *mode* is the tool of the chart's bar (ChartNav): "" (a drag
     moves the time), "pan" (both axes; a right drag stretches) or "zoom" (a
@@ -87,12 +87,12 @@ class _ZoomBox(pg.ViewBox):
     def __init__(self) -> None:
         super().__init__()
         self.time_only = False
-        self.tk_wheel = False
+        self.time_wheel = False
         self.mode = ""
         self.nav = None
 
     def wheelEvent(self, ev, axis=None):  # noqa: N802 (Qt name)
-        if self.tk_wheel and axis is None:
+        if self.time_wheel and axis is None:
             ev.accept()
             delta = ev.delta()
             if not delta or ev.orientation() == QtCore.Qt.Orientation.Horizontal:

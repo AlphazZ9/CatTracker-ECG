@@ -29,7 +29,7 @@ brackets when the group table gives one ("1146 (F)", "206" when unknown); the
 project notes list the animals by sex (``sex_notes``). The tests run on every
 animal: the sex only describes the rows.
 
-Nothing here may import from ecg.ui; only the standard library parses XML.
+Nothing here may import the interface (ecg.app, ecg.qt); only the standard library parses XML.
 """
 from __future__ import annotations
 

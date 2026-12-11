@@ -6,7 +6,7 @@ The core analysis of Analyze, without the UI: optional automatic artifact
 correction, the cumulative artifact report, the hand-marked noisy regions,
 the analysis window, then ecg.core.analysis.analyse_core.
 
-Moved unchanged from ecg.ui.analysis_controller (the body of
+Moved unchanged from the Tk interface's analysis_controller (the body of
 AnalysisController.analysis_worker). The reference outputs of
 tests/regression check it is the same computation.
 
@@ -16,7 +16,7 @@ the windowed one, so changing the window always starts again from the whole
 detection.
 
 Peaks are sample indices; times in seconds; RR in ms.
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

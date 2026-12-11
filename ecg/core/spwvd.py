@@ -9,7 +9,7 @@ robust_hrv toolbox (github.com/diegocandiar/robust_hrv), the spectral
 reference of Candia-Rivera et al., J Physiol 2025, "Modelling the
 time-resolved modulations of cardiac activity in rats", which itself
 implements the ambiguity-domain kernel of Orini et al. (2012, IEEE TBME).
-Pure NumPy/SciPy, no ``ecg.ui`` import, safe to call from a background
+Pure NumPy/SciPy, no interface import, safe to call from a background
 thread.
 
 Pipeline (MATLAB statement → what this module does)

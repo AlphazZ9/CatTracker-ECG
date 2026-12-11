@@ -14,6 +14,6 @@ A controller works on an "app" object: the Qt interface's FigureHost
 (tests/regression/golden.py). Message boxes and file choosers go through
 ecg.app.dialogs, which the interface connects to its own.
 
-These modules come from the CustomTkinter interface (ecg/ui, removed),
-moved unchanged apart from their Tk widgets.
+These modules come from the CustomTkinter interface (removed in 7.0.0),
+moved unchanged apart from their widgets.
 """

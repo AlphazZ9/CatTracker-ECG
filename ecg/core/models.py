@@ -2,7 +2,7 @@
 ecg.core.models
 ───────────────
 Species-specific physiology constants, shared dataclasses, and typed dicts.
-Nothing in this module may import from ecg.ui — it is UI-free by design.
+Nothing in this module may import the interface (ecg.app, ecg.qt) — it is UI-free by design.
 """
 from __future__ import annotations
 

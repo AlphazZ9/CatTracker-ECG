@@ -3,7 +3,7 @@
 ecg.qt.tabs.compare_more
 ------------------------
 The parts of Compare segments beyond the comparison itself, as in the Tk
-tab (ecg/ui/compare_segments.py):
+tab (its compare_segments.py):
 
 * the configurations relative to the stimulus: the rows of one animal
   saved as offsets from its stim time (ecg.core.segment_plan), applied to

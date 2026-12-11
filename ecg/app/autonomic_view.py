@@ -8,7 +8,7 @@ al., J Physiol 2025) with optional SPWVD LF / HF power (core.spwvd).
 
 Parameter parsing and session normalisation, the withheld-window spans, the
 recording-level summary (text + one-row table for Excel) and the stacked
-figure. No Tk widget access: AnalysisController reads the widgets and calls
+figure. No widget access: AnalysisController reads the widgets and calls
 these, so all of it is unit-testable on a bare matplotlib Figure.
 
 Theme colours are read from ``ecg.app.theme`` at call time (not copied at

@@ -9,7 +9,7 @@ recording or their event-locked results (ecg.io.group_compare); the figure
 (ecg.app.group_tab_figure), the results table and the statistics workbook.
 
 The analyses, the table's reading / writing and Add open recording are
-those of the Tk tab (ecg/ui/tab_group.py), with its defaults. Not yet
+those of the former Tk tab, with its defaults. Not yet
 here: From saved sessions (a table in memory, from the project's saved
 sessions) and the Prism exports (a new file or a template filled).
 """

@@ -11,7 +11,7 @@ labels ("Mean HR (bpm) Before"): use the same template for every animal so
 that they line up. Adding a recording already in the table (same subject
 and file) replaces its row.
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

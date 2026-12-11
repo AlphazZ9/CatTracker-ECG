@@ -79,3 +79,27 @@ def test_filter_widget_host_declares_the_attributes_from_widgets_requires():
     declared = set(FilterWidgetHost.__annotations__) | {"_safe_float"}
     assert used == declared
     assert FilterParams.from_widgets.__func__.__annotations__["app"] == "FilterWidgetHost"
+
+
+def _app_imports(path: Path) -> list[str]:
+    found = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or ""]
+        else:
+            continue
+        found += [f"{path.name}:{node.lineno} {n}" for n in names
+                  if any(n == t or n.startswith(t + ".") for t in ("ecg.app", "ecg.qt"))]
+    return found
+
+
+def test_core_io_and_services_import_no_interface_code():
+    # Their docstrings say "Nothing here may import the interface (ecg.app,
+    # ecg.qt)": the scientific code runs from a script or a worker thread.
+    import ecg.io
+    for pkg in (ecg.core, ecg.io, ecg.services):
+        root = Path(pkg.__file__).parent
+        assert [hit for p in sorted(root.rglob("*.py")) for hit in _app_imports(p)] == [], \
+            pkg.__name__

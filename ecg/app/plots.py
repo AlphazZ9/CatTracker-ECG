@@ -4,8 +4,7 @@ ecg.app.plots
 -------------
 What every figure shares: the matplotlib defaults (font, sizes, spines),
 the axes style, Y limits centred on the mean, and text sized to fit a
-figure. Moved from the CustomTkinter interface's ecg.ui.plots, without its
-Tk canvas (the interface draws a Figure in its own canvas).
+figure. The interface draws each Figure in its own canvas.
 """
 from __future__ import annotations
 

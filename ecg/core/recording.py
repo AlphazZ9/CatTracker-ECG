@@ -6,9 +6,9 @@ The state of one ECG recording: the signal (SignalState), the R-peak
 detection and its edits (DetectionState), and the analysis results
 (AnalysisState), grouped by ``Recording``.
 
-Moved unchanged from ecg.ui.state (which re-exports the three classes), so
-the services and the next (PySide6) interface use the same model as the
-current one. Two changes, without effect on any result:
+Moved unchanged from ecg.app.state (which still re-exports the three classes), so
+the services and the interface use the same model. Two changes, without
+effect on any result:
 
 * ``SignalState.raw`` is stored read-only: the recorded signal can never be
   overwritten (filtering works on copies and writes ``filtered``);
@@ -25,11 +25,10 @@ Units and conventions
     RR intervals    ms; heart rate in bpm; analysis window and annotation
                     times in s
 
-Some fields still serve the Tk interface only (hover position, debounce
-handles, selected event, view positions); they will move to the UI state of
-the PySide6 interface in phase 2 of the migration.
+Some fields serve the interface's view only (hover position, debounce
+handles, selected event, view positions).
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 
@@ -181,7 +180,7 @@ class AnalysisState:
     # The Autonomic view's parameters (window_s, method, ks, kp, lf_hf,
     # min_pairs) -- app state rather than only widget values, so a UI
     # rebuild (theme toggle) shows them again; saved with the session.
-    # Empty = defaults (ecg.ui.autonomic_view.normalise_autonomic_params).
+    # Empty = defaults (ecg.app.autonomic_view.normalise_autonomic_params).
     autonomic_params: dict = field(default_factory=dict)
     # Why the Autonomic / event-locked result was dropped ("Peaks changed —
     # ..."): the status labels show it until the next compute, and a UI
@@ -192,14 +191,14 @@ class AnalysisState:
     # (core.event_locked.event_window_means); dropped with it.
     event_locked_df: Optional[pd.DataFrame] = None
     # Time course > Event-locked: the full result behind that table
-    # (ecg.ui.event_locked_view.EventLockedResult -- table, traces, the
+    # (ecg.app.event_locked_view.EventLockedResult -- table, traces, the
     # events and configuration it was built from); dropped with
     # autonomic_result and when the annotations it was locked to change.
     event_locked: Optional[Any] = None
     # The Event-locked panel's parameters (label filter, pre_s, post_s,
     # zscore) -- app state like autonomic_params, so a UI rebuild shows
     # them again; saved with the session. Empty = defaults
-    # (ecg.ui.event_locked_view.normalise_event_params).
+    # (ecg.app.event_locked_view.normalise_event_params).
     event_locked_params: dict = field(default_factory=dict)
     arrhythmia_events: list = field(default_factory=list)
     arrhythmia_tsv: str = ""
@@ -289,7 +288,7 @@ class AnalysisState:
     # the Morphology & Intervals control's value, kept here for the same
     # reason. 1 = per beat. What a frame was measured with is in its attrs.
     ensemble_beats: int = ENSEMBLE_BEATS_DEFAULT
-    # What each module's result was computed from (ecg.ui.freshness):
+    # What each module's result was computed from (ecg.app.freshness):
     # module -> {peaks, removed, window, rr}, captured at job start. Derived
     # again on a session restore, not saved. Empty = nothing computed yet.
     basis: dict = field(default_factory=dict)
