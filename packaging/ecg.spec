@@ -20,9 +20,11 @@ at run time) is bundled as data. All are generated from packaging/icon/*.svg
 by tools/build_icons.py.
 
 The app version shown in the macOS bundle comes from the APP_VERSION
-environment variable (the CI sets it from the git tag), else setup.py's.
+environment variable (the CI sets it from the git tag, which it checks against
+ecg/__init__.py), else ecg/__init__.py's __version__, the one source.
 """
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -32,7 +34,9 @@ HERE = Path(SPECPATH).resolve()          # packaging/
 ROOT = HERE.parent                       # repository root
 APP_NAME = "Tom ECG Analysis"
 BUNDLE_ID = "com.alphazz9.tom-ecg-analysis"
-VERSION = os.environ.get("APP_VERSION", "").lstrip("v") or "7.2.0"
+_INIT = (ROOT / "ecg" / "__init__.py").read_text(encoding="utf-8")
+VERSION = (os.environ.get("APP_VERSION", "").lstrip("v")
+           or re.search(r'^__version__ = "([^"]+)"', _INIT, re.M).group(1))
 IS_MAC = sys.platform == "darwin"
 
 
