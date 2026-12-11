@@ -48,10 +48,22 @@ jobs:
     env:
       APP_NAME: Tom ECG Analysis
       ZIP: Tom-ECG-Analysis-${{ matrix.arch }}.zip
-      # Version shown in the macOS bundle: the tag name, else the spec's default.
+      # Version shown in the macOS bundle: the tag name, else ecg/__init__.py's.
       APP_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
       - uses: actions/checkout@v5
+
+      # A tag must carry the version written in ecg/__init__.py (the one
+      # source): otherwise the Release, the bundle and the window title differ.
+      - name: Check the tag against ecg/__init__.py
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          code=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' ecg/__init__.py)
+          if [ "${GITHUB_REF_NAME#v}" != "$code" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME but ecg/__init__.py says $code"
+            exit 1
+          fi
 
       - uses: actions/setup-python@v6
         with:

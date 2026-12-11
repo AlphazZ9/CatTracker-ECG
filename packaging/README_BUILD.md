@@ -18,21 +18,27 @@ Sur Mac : menu Pomme > « À propos de ce Mac ». « Puce Apple M... » = arm64,
 
 ### Méthode 1 : tag (crée une Release avec les 3 zips)
 
-Depuis le dossier du projet, une fois le travail committé et poussé :
+Le numéro de version n'est écrit qu'à un endroit : `__version__` dans
+`ecg/__init__.py`. `setup.py`, le build (`packaging/ecg.spec`), le titre de
+la fenêtre et l'en-tête de l'application le lisent là. Pour une nouvelle
+version, changez ce numéro, committez et poussez, puis posez le tag
+correspondant depuis le dossier du projet :
 
 ```bash
-git tag v7.4.0          # numéro de version au format vX.Y.Z
-git push origin v7.4.0
+git tag v7.5.0          # le numéro de ecg/__init__.py, précédé de « v »
+git push origin v7.5.0
 ```
 
+Le workflow refuse un tag qui ne correspond pas à `ecg/__init__.py`.
+
 Le workflow « Build apps » démarre tout seul (onglet **Actions** du dépôt
-GitHub). Comptez 10 à 20 minutes. À la fin, une **Release** `v7.4.0` est
+GitHub). Comptez 10 à 20 minutes. À la fin, une **Release** `v7.5.0` est
 créée dans l'onglet **Releases**, avec les trois zips attachés et des notes
 de version générées automatiquement (modifiables ensuite sur GitHub).
 
 Si une des trois plateformes échoue, la Release n'est pas créée : corriger,
-puis supprimer et recréer le tag (`git tag -d v7.4.0`,
-`git push origin :refs/tags/v7.4.0`, puis recommencer), ou choisir un
+puis supprimer et recréer le tag (`git tag -d v7.5.0`,
+`git push origin :refs/tags/v7.5.0`, puis recommencer), ou choisir un
 nouveau numéro.
 
 ### Méthode 2 : à la main (sans Release, pour tester)
@@ -40,7 +46,7 @@ nouveau numéro.
 Sur GitHub : onglet **Actions** > « Build apps » > **Run workflow** >
 choisir la branche > **Run workflow**. Le bouton **Run workflow**
 n'apparaît que lorsque `.github/workflows/build-apps.yml` est présent sur la
-branche par défaut (`sync-local-work`) : fusionnez d'abord la PR qui
+branche par défaut (`main`) : fusionnez d'abord la PR qui
 l'ajoute. Les zips apparaissent en bas de la
 page du run, rubrique **Artifacts** (il faut être connecté à GitHub pour
 les télécharger ; ils sont conservés 30 jours). Aucune Release n'est créée.
