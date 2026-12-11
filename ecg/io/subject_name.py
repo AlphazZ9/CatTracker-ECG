@@ -24,7 +24,7 @@ extension:
   17-39-03), preferring one not followed by a unit ("100Hz", "10 min",
   "30 s").
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

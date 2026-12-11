@@ -27,7 +27,7 @@ from ecg.app.autonomic_view import normalise_autonomic_params
 if TYPE_CHECKING:
     from ecg.qt.main_window import MainWindow
 
-# ecg/ui/tab_time_course.py: the metrics offered and those ticked at start-up.
+# As the former Tk tab_time_course.py: the metrics offered and those ticked at start-up.
 WINDOW_METRICS = (("HR", "HR"), ("SDNN", "SDNN"), ("RMSSD", "RMSSD"), ("pNN6", "pNN6"),
                   ("SD1", "SD1"), ("SD2", "SD2"), ("LF_nu", "LF (n.u.)"),
                   ("HF_nu", "HF (n.u.)"), ("LF_HF", "LF/HF"))

@@ -1,14 +1,14 @@
 """
-ecg.qt -- the PySide6 interface (migration from CustomTkinter, phase 2).
+ecg.qt -- the PySide6 interface, the only one since 7.0.0.
 
-Run with ``python -m ecg.qt``. It uses the same scientific code as the
-CustomTkinter interface (ecg.core, ecg.io, ecg.services), which stays
-available (``python -m ecg``) until the migration is validated.
+Run with ``python -m ecg`` (or ``python -m ecg.qt``). The scientific code
+(ecg.core, ecg.io, ecg.services) and the application layer (ecg.app) know
+nothing of it.
 
 Layout
     app.py           QApplication, theme, main window
     main_window.py   header, tabs, progress
-    theme.py         light / dark palettes (the Tk theme's colours) + style sheet
+    theme.py         light / dark palettes + style sheet
     workers.py       background jobs: QThreadPool, progress, cancellation
     widgets/         ECG plot (PyQtGraph), Matplotlib canvas
     tabs/            one module per tab

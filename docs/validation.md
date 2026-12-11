@@ -16,7 +16,7 @@ bout en bout**, les mêmes nombres qu'avec la version de référence (6.2.0).
 `tests/regression/golden.py` rejoue sans fenêtre le code de l'application :
 les méthodes des contrôleurs appelées par les boutons (Detect Peaks, Analyze,
 Epochs, Sliding…) tournent sur une application factice qui ne contient que
-l'état (`ecg/ui/state.py`) et aucun widget. Les paramètres sont ceux de
+l'état (`ecg/app/state.py`) et aucun widget. Les paramètres sont ceux de
 la structure `FilterParams` (détecteur Auto, sans filtrage, seuil 0,5) et les
 valeurs initiales des champs de l'interface. Le menu Method de l'interface Tk
 démarre, lui, sur SG + Derivative : ce réglage est le scénario « SG + Derivative ». Le code scientifique exécuté est donc celui de

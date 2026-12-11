@@ -11,7 +11,7 @@ the same core functions the views called; it defines no metric. Values are raw
 and full precision: screens format them, exports keep them. NaN means missing.
 
 The state of a row (up to date / out of date / not computed) comes in as an
-argument from the UI layer (ecg.ui.freshness), so this module stays UI-free.
+argument from the UI layer (ecg.app.freshness), so this module stays UI-free.
 
 Where two views read one quantity from two sources (mean HR from ``hr`` and from
 ``rr_df``; the HR range from ``hr`` and from pandas quantiles of ``rr_df``), both

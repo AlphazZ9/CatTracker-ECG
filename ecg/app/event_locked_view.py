@@ -25,7 +25,7 @@ Calibration dialog
     table, the Wilcoxon Z(k) curves for k = 1..20 with their knee, and the
     paired tests at the current gains.
 
-No Tk widget access: EventLockedController and CalibrationDialog read the
+No widget access: EventLockedController and CalibrationDialog read the
 widgets and call these, so all of it is unit-testable on plain data and a
 bare matplotlib Figure. Theme colours are read from ``ecg.app.theme`` at call
 time.

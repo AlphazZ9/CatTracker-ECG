@@ -151,7 +151,7 @@ CREATE INDEX IF NOT EXISTS idx_event_project ON event_locked(project_name);
 _BUSY_TIMEOUT_S = 5
 # Wait for a lock during the one-off upgrade writes of an older registry (the
 # recordings ALTER TABLE blocks and the event_locked creation). Short, so a
-# registry another process keeps locked cannot stall each call on the Tk main
+# registry another process keeps locked cannot stall each call on the main
 # thread for the full _BUSY_TIMEOUT_S. SQLite applies it per statement, so
 # _upgrade_schema() stops at the first failed write: one attempt waits once.
 _UPGRADE_BUSY_MS = 200
@@ -566,7 +566,7 @@ def _number(value: Any) -> Any:
     """Classify a numeric field: a finite float, None (missing) or _INVALID.
 
     Missing is None, NaN, pandas NA/NaT and blank or "nan" text. Numbers and
-    numeric text -- "15" or " 612.4 " from a CSV round trip, a Tk StringVar
+    numeric text -- "15" or " 612.4 " from a CSV round trip, a text field
     or a params dict loaded from text -- give their float. Anything else
     (infinities, non-numeric text such as "15 s", containers) is _INVALID, so
     a caller can refuse it instead of silently reading it as missing.
@@ -629,7 +629,7 @@ def _as_bool(value: Any, default: bool = True) -> bool:
     blank or "nan" text (an empty CSV cell or form field), so an event whose
     flag was merely left empty is not silently excluded. Plain ``bool()``
     would read the strings "0" / "false" (e.g. a value that went through a
-    CSV or a Tk StringVar) as True and silently keep an event the user
+    CSV or a text field) as True and silently keep an event the user
     excluded, so text is matched against the usual false spellings, and
     numeric text by its value ("0.0", as pandas writes a float column, is
     False). Other text ("yes", "true", "1") is True.

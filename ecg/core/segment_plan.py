@@ -12,7 +12,7 @@ negative before. "Before / after, 5 min" is Before = start -300..0 and
 After = end +30..+330: the 30 s after the stimulus, where the shock or the
 movement corrupts the ECG, are left out.
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

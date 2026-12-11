@@ -27,7 +27,7 @@ TAB_ORDER = (TAB_DETECTION, TAB_HRV, TAB_TIME_COURSE, TAB_COMPARE, TAB_MORPHOLOG
 # not listed: its state is that of the peaks (ecg.app.context_fields.tab_states),
 # nor is Compare segments, computed on demand from the peaks (the same state),
 # nor Group, which reads a group table, not the recording open (its state is
-# whether a table is open, set by ecg.ui.tab_group), nor Breathing (its state
+# whether a table is open, set by ecg.qt.tabs.group_tab), nor Breathing (its state
 # is set by ecg.qt.tabs.breathing_tab: breaths found, and on which peaks).
 # Morphology & Intervals is the state of its measure: Analyze gives the mean beat,
 # not the intervals, and its step chips say the state of each step.

@@ -41,11 +41,8 @@ from ecg.core.wave_template import (QRS_INITIAL_FRAC, QRS_INITIAL_GAP_MS,
                                     WaveTemplate, _moving_average, detect_waves_on_beat,
                                     format_windows)
 
-# Detected locally rather than imported from theme.py: this module is pure
-# NumPy/SciPy/pandas with no Tkinter/CTk dependency, and theme.py does
-# `import customtkinter` plus module-level ctk.set_appearance_mode()/
-# set_default_color_theme() calls -- importing NK_AVAILABLE/nk from there
-# would drag that whole chain in just to check whether neurokit2 is installed.
+# Imported from ecg.lazy_nk rather than from the theme: this module is pure
+# NumPy/SciPy/pandas and imports no interface code.
 # neurokit2 is imported on first use (half of the start-up's imports).
 from ecg.lazy_nk import NK_AVAILABLE, nk  # noqa: E402
 

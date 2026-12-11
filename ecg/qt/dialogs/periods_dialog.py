@@ -3,7 +3,7 @@
 ecg.qt.dialogs.periods_dialog
 -----------------------------
 The annotation and noisy-region managers: a table of the recording's
-periods with Add / Edit / Delete (ecg/ui/dialogs.py AnnotationManagerDialog
+periods with Add / Edit / Delete (the Tk interface's AnnotationManagerDialog
 and NoiseRegionManagerDialog).
 
 The checks and the stored dicts are those of the Tk dialogs: start < end,

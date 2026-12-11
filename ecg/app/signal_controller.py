@@ -333,7 +333,7 @@ class SignalController:
         Detect peaks on the current file: ecg.services.detection_service.
         load_and_detect, which returns a plain data bundle. All
         instance-variable writes happen in ``_on_preview_done`` on the main
-        thread, preventing data races with Tk resize/redraw callbacks.
+        thread, preventing data races with resize/redraw callbacks.
         """
         if self.app.signal.filepath is None:
             raise ValueError("No file loaded.")
@@ -374,7 +374,7 @@ class SignalController:
         This is the ONLY place that should assign signal/peak instance variables
         after a preview.  Because it runs via after(0, …) (scheduled by
         _start_async after the background worker finishes), it is guaranteed to
-        execute on the Tk main thread with no concurrent background writes.
+        execute on the main thread with no concurrent background writes.
 
         *gen* is the recording generation the detection started on (None: no
         check): another file opened meanwhile owns the state now.

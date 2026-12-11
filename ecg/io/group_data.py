@@ -30,7 +30,7 @@ its lines in every sheet it writes, never in the others):
 A table made before these sheets (only ``Group``) still opens: its animals
 come from the ``Group`` sheet.
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

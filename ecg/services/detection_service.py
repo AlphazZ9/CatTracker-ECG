@@ -6,11 +6,11 @@ Detect peaks without the UI: load the recording, crop it, read its Spike2
 markers, prepare the signal (ecg.core.pipeline) and keep the candidates over
 the threshold.
 
-Moved unchanged from ecg.ui.signal_controller (the body of
+Moved unchanged from the Tk interface's signal_controller (the body of
 SignalController.preview_worker). The reference outputs of tests/regression
 check it is the same computation.
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

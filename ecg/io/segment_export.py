@@ -15,7 +15,7 @@ per-block HR means, the RR series and the Poincaré pairs, as
   per metric, see ecg.io.prism_template), or tables for the main Prism file
   (``prism_tables``).
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

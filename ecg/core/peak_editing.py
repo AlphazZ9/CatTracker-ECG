@@ -15,11 +15,11 @@ rebuilds the peaks from the full candidate set, in this order:
    absent from the previous peaks, are dropped again -- a hand-added peak
    never is.
 
-Moved unchanged from ecg.ui.detection_controller (DetectionController.
+Moved unchanged from the Tk interface's detection_controller (DetectionController.
 run_detection and update_signal_quality) so it runs without the UI. The
 reference outputs of tests/regression check it is the same computation.
 
-Peaks are sample indices. Nothing here may import from ecg.ui.
+Peaks are sample indices. Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ def apply_peak_edits(
 # ════════════════════════════════════════════════════════════
 #  Editing by hand: what a click does
 # ════════════════════════════════════════════════════════════
-# Moved from ecg.ui.detection_controller.on_detail_click (the decision only;
+# Moved from the Tk interface's detection_controller.on_detail_click (the decision only;
 # each interface keeps its messages and redraws). In edit mode:
 #   left click   near a peak (accepted, not added by hand, or excluded by hand)
 #                -> toggle its exclusion;

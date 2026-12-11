@@ -19,7 +19,7 @@ data (Pre/Post segments, Time course, Whole recording, Event-locked):
 The experimental unit is the animal. The results carry the per-animal
 values, the tables for GraphPad Prism and the data of the figure.
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

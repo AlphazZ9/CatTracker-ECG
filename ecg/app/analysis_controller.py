@@ -185,11 +185,6 @@ class AnalysisController:
         "irregular_run": "〰", "av_delay": "⏳",
     }
 
-    # Event cards are Tk frames: a recording with thousands of isolated
-    # premature beats would take minutes to build them all. Past this many
-    # the list stops with a note; the counts, ribbon, RR panel and exports
-    # still cover every event.
-    MAX_EVENT_CARDS = 400
 
     def __init__(self, app: "ECGApp") -> None:
         self.app = app
@@ -959,7 +954,7 @@ class AnalysisController:
 
     def build_event_cards(self) -> None:
         """The events list: handed to the interface's list,
-        app.on_events_list(events) (were CustomTkinter cards)."""
+        app.on_events_list(events)."""
         cb = getattr(self.app, "__dict__", {}).get("on_events_list")
         if cb is not None:
             cb(list(self.app.analysis.arrhythmia_events or []))
@@ -1264,7 +1259,7 @@ class AnalysisController:
         # always computed alongside the existing time-domain set.
         need_freq = bool({"LF_nu", "HF_nu", "LF_HF"} & set(active))
         need_article_poincare = bool({"CCD", "SD1_LW", "SD2_LW"} & set(active))
-        # Read on the main thread (Tk widgets / app state) before the worker.
+        # Read on the main thread (widgets / app state) before the worker.
         rr_lo, rr_hi = self.hrv_rr_bounds()
         breaks       = self.hrv_breaks()
         bands        = self.get_freq_bands()
@@ -1653,7 +1648,7 @@ class AnalysisController:
             app._set_status(msg, ORANGE)
             return
         fs = float(app.signal.fs)
-        # Read on the main thread (Tk widgets / app state) before the worker.
+        # Read on the main thread (widgets / app state) before the worker.
         rr_lo, rr_hi = self.hrv_rr_bounds()
         breaks = self.hrv_breaks()
         _vlf, lf_band, hf_band = self.get_freq_bands()
@@ -1723,7 +1718,7 @@ class AnalysisController:
                 "Adjust threshold / detection settings.")
             return
         # Snapshot ALL widget values on the main thread before spawning the worker.
-        # The background thread must never call .get() on any Tkinter widget --
+        # The background thread must never call .get() on any widget --
         # doing so races with the event loop and causes freezes / crashes.
         params = self.app._snapshot_params()
         # HRV acceptance bounds (validated) and the artifact report whose
@@ -1754,7 +1749,7 @@ class AnalysisController:
         ecg.services.analysis_service.run_core_analysis (artifact
         correction, noisy regions, analysis window, analyse_core); returns
         its plain bundle, which ``on_analysis_done`` writes to the app on
-        the main thread, preventing races with Tk draw callbacks.
+        the main thread, preventing races with draw callbacks.
         *prev_report*: see run_core_analysis.
         """
         if self.app.detection.rpeaks_ok is None:
@@ -2171,7 +2166,7 @@ class AnalysisController:
         wt_for_worker = self.recording_wave_template().copy()
         permissive_for_worker = (bool(self.app.sw_permissive.get())  # type: ignore[union-attr]
                                   if self.app.sw_permissive is not None else False)
-        # Read on the main thread (Tk widget) before the worker starts.
+        # Read on the main thread (widget) before the worker starts.
         qtc_formula_for_worker = self.qtc_formula()
         ensemble_for_worker = self.ensemble_beats()
         # The beat window is sized from the shortest VALID interval, under
@@ -2322,7 +2317,7 @@ class AnalysisController:
         # Epochs over the windowed peaks (duration from them, not the signal)
         step, starts, dur = epoch_grid(rp, fs, epoch_s, overlap_s)
         _gen = getattr(self.app, "_generation", 0)  # snapshot — detect file change
-        # Read on the main thread (Tk widgets / app state) before the worker.
+        # Read on the main thread (widgets / app state) before the worker.
         rr_lo, rr_hi = self.hrv_rr_bounds()
         breaks       = self.hrv_breaks()
         bands        = self.get_freq_bands() if need_freq else None

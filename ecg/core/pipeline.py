@@ -7,13 +7,13 @@ before the threshold: normalisation, band-pass, notch, NeuroKit2 ecg_clean,
 manual / automatic polarity, then one of the five detectors (Auto,
 SG + Derivative, Wavelet, Envelope Max, ML).
 
-Moved unchanged from ecg.ui.signal_controller (SignalController.
+Moved unchanged from the Tk interface's signal_controller (SignalController.
 compute_preview_bundle -> prepare_signal, SignalController._preview_bundle
 -> detect_candidates, the filtering part of compute_filter_preview_segment
 -> filter_preview) so it runs without the UI, from a script or a worker.
 The reference outputs of tests/regression check it is the same computation.
 
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 
@@ -84,7 +84,7 @@ def detect_candidates(
     params:      dict,
     progress_cb: "Optional[Callable[[int, str], None]]" = None,
 ) -> dict:
-    """Pure computation — no access to *self*, no Tkinter calls.
+    """Pure computation — no access to *self*, no widget calls.
 
     Filters, normalises, fixes polarity, and finds all R-peak candidates.
     Returns a plain dict that ``SignalController.on_preview_done`` writes

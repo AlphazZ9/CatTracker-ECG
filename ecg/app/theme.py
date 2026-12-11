@@ -8,9 +8,8 @@ This module owns the mutable colour globals (BG, PANEL, BLUE, ...) and the
 PLOT dict the figure code reads. After a theme change, apply_theme_config(tc)
 updates every global in place and then _sync_to_submodules() pushes the new
 values into the already-imported modules that copied them at import time.
-Moved from the CustomTkinter interface's ecg.ui.theme: the widget styles it
-also held (button_style...) are plain dicts, and no Tk window is opened
-(the system font is looked up in matplotlib's font list).
+toggle_style() gives the colours of an on/off button as a plain dict; the
+system font is looked up in matplotlib's font list.
 """
 from __future__ import annotations
 
@@ -127,8 +126,8 @@ class ThemeConfig:
         self.is_dark     = preset["is_dark"]
 
     def font(self, size: int, bold: "bool | str" = False) -> "tuple[str, int, str]":
-        """bold: False, True, or "semibold" (the mockup's weight 600: Tk
-        has no numeric weights, so it is the family's Semibold face)."""
+        """bold: False, True, or "semibold" (the mockup's weight 600: the
+        family's Semibold face)."""
         scaled = max(8, int(round(size * self.font_scale)))
         if bold == "semibold":
             semi = _semibold_family(self.font_family)
@@ -206,7 +205,7 @@ class ThemeConfig:
 
 @functools.lru_cache(maxsize=1)
 def _font_families() -> "set[str]":
-    """The font families matplotlib can draw with (was Tk's list)."""
+    """The font families matplotlib can draw with."""
     from matplotlib import font_manager
     return {f.name for f in font_manager.fontManager.ttflist}
 
@@ -218,9 +217,7 @@ def _detect_system_font() -> str:
     Memoized: font_family is deliberately NOT persisted to THEME_PATH (see
     the comment in ThemeConfig.load()), so without this cache every
     ThemeConfig() -- including one built fresh each time the Theme dialog
-    opens (dialogs.py's `self._working = ThemeConfig.load()`) -- spins up
-    and tears down a whole second Tk() interpreter purely to enumerate
-    fonts again. Caching in-process (not on disk) keeps the "always
+    opens -- would enumerate the fonts again. Caching in-process (not on disk) keeps the "always
     re-detect, never carry forward a stale value" intent while paying the
     cost once per run instead of once per ThemeConfig().
     """
@@ -444,114 +441,11 @@ COLOR_SECONDARY       = BORDER
 COLOR_SECONDARY_HOVER = BORDER2
 
 # ── Layout spacing tokens (single source of truth) ────────────────────────
-# Previously duplicated byte-for-byte in app.py (twice) and re-derived with
-# a `_`-prefixed local copy in analysis_controller.py/plots.py/sidebar.py to
-# work around an imagined circular import -- theme.py is a leaf module (it
-# imports nothing from ecg.ui.*), so every one of those modules can import
-# these directly instead.
 SPACE_XS = 2
 SPACE_S  = 4
 SPACE_M  = 8
 SPACE_L  = 12
 SPACE_XL = 16
-
-# ── Control and surface sizes, from the mockup ───────────────────────────
-BTN_H       = 36    # every button
-BTN_H_LG    = 40    # header commands, mode pills
-TAB_H       = 44    # tab heads
-RADIUS      = 6     # buttons, entries, chips, plot frames, stat cells
-CARD_RADIUS = 8     # cards
-CARD_PAD    = 16    # inside a card (the mockup's padding)
-PAGE_PAD_X  = 24    # page margin left / right of the cards
-PAGE_PAD_Y  = 16    # above the first card (the mockup's 20, less on a laptop)
-PAGE_GAP    = 12    # between cards (the mockup's 16, less on a laptop)
-
-
-def button_style(kind: str = "secondary", *, large: bool = False, **overrides) -> "dict":
-    """CTkButton keyword arguments for the mockup's button kinds, read from
-    the live palette (call it at build time, after any theme change):
-
-    - "primary":   blue fill, white text (one per area: the main action);
-    - "secondary": white with a 1 px #C7CDD4 border, dark text;
-    - "pill_on" / "pill_off": a selected / unselected segment (rounded ends);
-    - "link":      no fill, blue text (inline actions);
-    - "danger":    red fill, white text.
-
-    Height is BTN_H (BTN_H_LG with large=True or for pills), scaled with the
-    fonts. Callers pass width/command/text beside it; any key given in
-    *overrides* (a taller height, another font) replaces the style's.
-    """
-    h = int(round((BTN_H_LG if large or kind.startswith("pill") else BTN_H)
-                  * THEME.font_scale))
-    base = dict(height=h, corner_radius=RADIUS, border_width=0, font=FONT_BTN_SEC,
-                text_color_disabled=LIGHT)
-    if kind == "primary":
-        base.update(fg_color=BLUE, hover_color=BLUE_HOVER, text_color="white",
-                    font=FONT_BTN_PRIMARY)
-    elif kind == "danger":
-        base.update(fg_color=RED, hover_color=RED_DARK, text_color="white")
-    elif kind == "pill_on":
-        base.update(fg_color=BLUE, hover_color=BLUE_HOVER, text_color="white",
-                    border_width=1, border_color=BLUE, corner_radius=h // 2,
-                    font=FONT_CARD_TITLE)
-    elif kind == "pill_off":
-        base.update(fg_color=CARD, hover_color=BG, text_color=TEXT, border_width=1,
-                    border_color=BORDER2, corner_radius=h // 2, font=FONT_BODY)
-    elif kind == "link":
-        base.update(fg_color="transparent", hover_color=BG, text_color=BLUE)
-    else:
-        base.update(fg_color=CARD, hover_color=BG, text_color=TEXT, border_width=1,
-                    border_color=BORDER2)
-    base.update(overrides)
-    return base
-
-
-def disabled_style() -> "dict":
-    """The look of a disabled button of any kind: no fill colour that reads
-    as clickable, a light border, light text."""
-    return dict(fg_color=BG, hover_color=BG, text_color=LIGHT, text_color_disabled=LIGHT,
-                border_width=1, border_color=BORDER)
-
-
-def input_style(*, strip: bool = False, **overrides) -> "dict":
-    """CTkEntry / CTkComboBox / CTkOptionMenu-compatible keyword arguments for
-    an input: white, 1 px #C7CDD4 border, 6 px corners, BTN_H tall. With
-    strip=True, the context strip's compact bold entry (28 px, blue edge)."""
-    if strip:
-        return dict(height=int(round(28 * THEME.font_scale)), corner_radius=4,
-                    border_width=1, border_color=STRIP_EDGE, fg_color=CARD,
-                    text_color=TEXT, placeholder_text_color=MUTED, font=THEME.font(12, True))
-    base = dict(height=int(round(BTN_H * THEME.font_scale)), corner_radius=RADIUS,
-                border_width=1, border_color=BORDER2, fg_color=CARD, text_color=TEXT,
-                placeholder_text_color=LIGHT, font=FONT_BODY)
-    base.update(overrides)
-    return base
-
-
-def combo_style(**overrides) -> "dict":
-    """CTkComboBox keyword arguments: the mockup's white select, its list in
-    the same colours."""
-    base = input_style()
-    base.pop("placeholder_text_color")     # an entry's option, not a combobox's
-    # CTkComboBox paints its arrow area over the border: a light grey tab
-    # keeps the outline whole and the arrow visible.
-    base.update(button_color=BORDER, button_hover_color=BORDER2, dropdown_fg_color=CARD,
-                dropdown_hover_color=BG, dropdown_text_color=TEXT, dropdown_font=FONT_BODY)
-    base.update(overrides)
-    return base
-
-
-def chip_style(active: bool = False) -> "dict":
-    """A rounded chip of the detection bar (Filters, Annotations, Noise):
-    white bordered, or the strip blue with a blue edge while it is open /
-    applies something."""
-    h = int(round(BTN_H * THEME.font_scale))
-    if active:
-        return dict(height=h, corner_radius=h // 2, border_width=1, border_color=BLUE,
-                    fg_color=STRIP_BG, hover_color=STRIP_BG, text_color=ACCENT_TEXT,
-                    font=FONT_BTN_SEC)
-    return dict(height=h, corner_radius=h // 2, border_width=1, border_color=BORDER2,
-                fg_color=CARD, hover_color=BG, text_color=TEXT, font=FONT_BODY)
 
 
 def toggle_style(on: bool, *, warn: bool = False) -> "dict":
@@ -568,14 +462,8 @@ def toggle_style(on: bool, *, warn: bool = False) -> "dict":
                 border_color=BORDER2)
 
 
-def card_style() -> "dict":
-    """CTkFrame keyword arguments for a card: white, 1 px border, 8 px corners."""
-    return dict(fg_color=CARD, corner_radius=CARD_RADIUS, border_width=1, border_color=BORDER)
 
 
-def cell_style() -> "dict":
-    """A stat cell inside a card: the page grey, 6 px corners, no border."""
-    return dict(fg_color=BG, corner_radius=RADIUS, border_width=0)
 
 
 def _make_plot_theme(tc: "ThemeConfig") -> "dict[str, str]":

@@ -6,7 +6,7 @@ HRV over successive time windows: Epochs (fixed windows, with overlap) and
 Sliding (a window of win_s seconds every step_s seconds), the two modes of
 the Time course tab.
 
-Moved unchanged from ecg.ui.analysis_controller (the workers of
+Moved unchanged from the Tk interface's analysis_controller (the workers of
 AnalysisController.compute_epochs and compute_rolling_hrv, and
 _window_lf_hf) so they run without the UI. The reference outputs of
 tests/regression check it is the same computation.
@@ -18,7 +18,7 @@ differs. Merging them would be a scientific change, to be decided and
 validated on its own.
 
 Times are in seconds, peaks are sample indices, RR in ms.
-Nothing here may import from ecg.ui.
+Nothing here may import the interface (ecg.app, ecg.qt).
 """
 from __future__ import annotations
 

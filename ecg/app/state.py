@@ -8,7 +8,7 @@ UIState and SessionState, the interface's own, stay here.
 
 These dataclasses hold every piece of non-widget instance state that used to
 live as scattered ``self._xxx`` attributes directly on ``ECGApp``. Widgets
-(CTk entries, buttons, labels, canvases, ...) stay directly on ``ECGApp`` --
+(entries, buttons, labels, canvases, ...) stay directly on ``ECGApp`` --
 they are the GUI, not application state.
 
 ECGApp keeps backward-compatible ``@property`` shims (see app.py) for every

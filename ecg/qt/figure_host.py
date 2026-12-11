@@ -2,21 +2,16 @@
 """
 ecg.qt.figure_host
 ------------------
-Lets the Qt interface draw with the Tk interface's own figure code
-(ecg.app.plot_controller.PlotController), so a figure is the same in both
-interfaces and in the exports, without a second copy of 2,700 lines of
-drawing code.
+Lets the Qt interface draw with the application layer's figure code
+(ecg.app.plot_controller.PlotController), so a figure is the same on screen
+and in the exports, without a second copy of 2,700 lines of drawing code.
 
 PlotController reads a handful of attributes of its "app": the recording's
 state, figure slots (``_slots[name].update(draw_fn)``), result text boxes,
-two status labels, the detail window width and Tk timers. ``FigureHost``
-provides them on top of Qt widgets: a slot is an MplCanvas, a text box a
-QPlainTextEdit, a timer a QTimer. No Tk window is ever created (the Tk-side
-modules are imported, not run).
-
-Transitional: before the CustomTkinter interface is removed (phase 4), the
-figure code moves out of ecg.ui into a UI-free package; this host then
-points at it.
+two status labels, the detail window width and timers (``after``), the
+names the controllers were written with in the former Tk interface.
+``FigureHost`` provides them on top of Qt widgets: a slot is an MplCanvas, a
+text box a QPlainTextEdit, a timer a QTimer.
 """
 from __future__ import annotations
 
@@ -735,13 +730,13 @@ def _safe_float(widget: Any, default: float) -> float:
 def sync_figure_theme(is_dark: bool) -> None:
     """Give the shared figure code the Qt theme (Light / Dark preset of the
     Tk ThemeConfig: the same colours)."""
-    from ecg.app import theme as tk_theme
+    from ecg.app import theme as fig_theme
     from ecg.qt import theme as qt_theme
     # The chart colour theme chosen in Settings: the figures' hues too.
-    tk_theme.set_chart_theme(qt_theme.chart_theme())
+    fig_theme.set_chart_theme(qt_theme.chart_theme())
     # THEME itself (in memory only, never saved from here): some figures read
     # THEME.is_dark (e.g. the PSD band transparency).
-    tk_theme.THEME.apply_preset("Dark" if is_dark else "Light")
+    fig_theme.THEME.apply_preset("Dark" if is_dark else "Light")
     # The surfaces and the text of the Qt palette: the Tk dark preset is
     # bluish (#1B1F26), the Qt one neutral (#1C1C1E), and the figures sat on
     # the cards as darker blue blocks. The data colours stay the preset's.
@@ -749,8 +744,8 @@ def sync_figure_theme(is_dark: bool) -> None:
     if is_dark:
         for key in ("BG", "PANEL", "CARD", "BORDER", "BORDER2", "TEXT", "MUTED", "LIGHT",
                     "HAIRLINE"):
-            tk_theme.THEME._colors[key] = getattr(qt_theme.DARK, key)
-    tk_theme.apply_theme_config(tk_theme.THEME)
+            fig_theme.THEME._colors[key] = getattr(qt_theme.DARK, key)
+    fig_theme.apply_theme_config(fig_theme.THEME)
     _figures_in_app_font()
 
 
