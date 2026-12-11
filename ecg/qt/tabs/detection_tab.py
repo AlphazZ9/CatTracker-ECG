@@ -52,16 +52,22 @@ class DetectionTab(QtWidgets.QWidget):
     def __init__(self, window: "MainWindow") -> None:
         super().__init__(window)
         self.win = window
-        from ecg.qt.widgets.shell import Segmented
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(24, 16, 24, 10)
         lay.setSpacing(12)
+        self._build_view_controls()
+        self._build_detection_bar(lay)
+        tools, more, left, body = self._build_ecg_card(lay)
+        self._build_more_menu(tools, more)
+        self._build_heart_rate_card(left, body)
+        self._build_status_row(lay)
+        self._connect_state()
 
-        # ── title: the page, what it shows, and the view's length ──
-        top = QtWidgets.QHBoxLayout()
-        top.setSpacing(12)
-        titles = QtWidgets.QVBoxLayout()
-        titles.setSpacing(0)
+    def _build_view_controls(self) -> None:
+        """The view's controls (placed in the ECG card's navigation row): its
+        length, the trace shown (filtered / raw); the summary line and the
+        Detection… menu, kept hidden for the context strip and the search."""
+        from ecg.qt.widgets.shell import Segmented
         self.lbl_summary = QtWidgets.QLabel("Open a recording, then detect its peaks.")
         self.lbl_summary.setProperty("muted", True)
         self.lbl_summary.hide()                  # the context strip says it (as Tk)
@@ -85,6 +91,9 @@ class DetectionTab(QtWidgets.QWidget):
         self.btn_detection.setMenu(det_menu)
         self.btn_detection.hide()
 
+    def _build_detection_bar(self, lay: QtWidgets.QVBoxLayout) -> None:
+        """The detection bar: method, filtering, threshold, RR bounds (and,
+        added later, polarity, annotations, noisy regions)."""
         # ── detection bar (as Tk): method, threshold, RR bounds, filtering,
         #    annotations, noisy regions ──
         bar = QtWidgets.QFrame(objectName="Card")
@@ -160,6 +169,10 @@ class DetectionTab(QtWidgets.QWidget):
         # the cards at the foot of the page.
         self.lbl_agreement = autohide(QtWidgets.QLabel(""))
 
+    def _build_ecg_card(self, lay: QtWidgets.QVBoxLayout) -> tuple:
+        """The ECG card: navigation row, tools row and the trace. Returns
+        (tools row, More menu, left column, body row) for the next steps."""
+        from ecg.qt.widgets.shell import Segmented
         # ── the ECG, with its tools ──
         ecg_card = QtWidgets.QFrame(objectName="Card")
         ecg_lay = QtWidgets.QVBoxLayout(ecg_card)
@@ -290,7 +303,12 @@ class DetectionTab(QtWidgets.QWidget):
         left.addWidget(ecg_card, 1)
         body.addLayout(left, 1)
         lay.addLayout(body, 1)
+        return tools, more, left, body
 
+    def _build_more_menu(self, tools: QtWidgets.QHBoxLayout, more: QtWidgets.QMenu) -> None:
+        """Clear edits, Review artifacts, Annotations, Noisy regions (buttons
+        on the bar and the tools row, and entries of the More menu), the
+        polarity hint, and the menu's Go to."""
         # The menu's entries: kept as buttons too (the same commands).
         self.btn_clear_edits = QtWidgets.QPushButton("Clear edits")
         self.btn_clear_edits.setToolTip("Re-include every peak excluded by hand and remove every "
@@ -349,6 +367,10 @@ class DetectionTab(QtWidgets.QWidget):
         more.addAction(wa)
         more.aboutToShow.connect(self._sync_more_menu)
 
+    def _build_heart_rate_card(self, left: QtWidgets.QVBoxLayout,
+                               body: QtWidgets.QHBoxLayout) -> None:
+        """The heart-rate card under the trace (the number, the analysis
+        window and the whole-recording navigator), and the quality panel."""
         # ── heart rate: the number, and the whole recording as navigator ──
         hr_card = QtWidgets.QFrame(objectName="Card")
         hr_lay = QtWidgets.QHBoxLayout(hr_card)
@@ -401,6 +423,9 @@ class DetectionTab(QtWidgets.QWidget):
         left.addWidget(hr_card)
         body.addWidget(self._build_quality_panel())
 
+    def _build_status_row(self, lay: QtWidgets.QVBoxLayout) -> None:
+        """The status row (agreement), the flagged-beat steps of the
+        navigation row and the analysis window's fields."""
         # ── status: flagged beats, the analysis window ──
         status = QtWidgets.QHBoxLayout()
         status.setSpacing(8)
@@ -484,9 +509,13 @@ class DetectionTab(QtWidgets.QWidget):
         self.lbl_window.setProperty("muted", True)
         row.addWidget(self.lbl_window)
         lay.addLayout(status)
+
+    def _connect_state(self) -> None:
+        """The initial state (undo buttons, RR · HR strip off, legend) and
+        the debounce timers of the beat quality and the threshold."""
         self._update_undo_buttons()
         # The heart rate has its own card now: the strip is there on demand.
-        window.figures.ui.rrhr_strip_visible = False
+        self.win.figures.ui.rrhr_strip_visible = False
         on = False
         self.btn_strip.setChecked(on)
         self.plot.set_strip_visible(on)
