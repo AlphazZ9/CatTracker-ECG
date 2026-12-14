@@ -12,7 +12,7 @@ import logging
 import math
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import numpy as np
 
@@ -1155,6 +1155,820 @@ def pr_baseline_level(
 # the T peak is not searched past the next beat's P start).
 NEXT_P_SPAN_MS = 25.0
 
+_LANDMARK_KEYS = ("P_onset", "P_peak", "QRS_onset", "Q_peak", "S_peak",
+                  "QRS_offset", "J_peak", "T_peak", "T_offset")
+
+
+class _Beat:
+    """A beat aligned on R = 0 (*bt*: ms from R, *mb*: the signal) and the
+    lookups every landmark search of ``detect_waves_on_beat`` shares."""
+
+    __slots__ = ("bt", "mb", "n", "dt_ms", "t0", "t1")
+
+    def __init__(self, bt: "np.ndarray", mb: "np.ndarray") -> None:
+        self.bt, self.mb, self.n = bt, mb, len(bt)
+        self.dt_ms = float(bt[1] - bt[0]) if self.n > 1 else 0.5
+        self.t0, self.t1 = float(bt[0]), float(bt[-1])
+
+    def idx(self, t_ms: float) -> int:
+        """Index of the sample nearest *t_ms*."""
+        return int(np.argmin(np.abs(self.bt - t_ms)))
+
+    def window(self, lo_ms: float, hi_ms: float) -> "tuple[int, int]":
+        """[start, end) indices of *lo_ms* .. *hi_ms*, within the beat."""
+        return max(0, self.idx(lo_ms)), min(self.n, self.idx(hi_ms) + 1)
+
+    def extremum(self, lo_ms: float, hi_ms: float,
+                 polarity: int = 1) -> "Optional[float]":
+        """Time of the maximum (polarity 1) or minimum (-1) in the window;
+        None when the window holds fewer than two samples."""
+        i0, i1 = self.window(lo_ms, hi_ms)
+        if i1 <= i0 + 1:
+            return None
+        seg = self.mb[i0:i1]
+        k   = int(np.argmax(seg) if polarity == 1 else np.argmin(seg))
+        return float(self.bt[i0 + k])
+
+    def abs_extremum(self, lo_ms: float, hi_ms: float) -> "tuple[float, int]":
+        """(time_ms, sign) of the largest-absolute-value sample."""
+        i0, i1 = self.window(lo_ms, hi_ms)
+        if i1 <= i0 + 1:
+            return float("nan"), 1
+        seg = self.mb[i0:i1]
+        k   = int(np.argmax(np.abs(seg)))
+        return float(self.bt[i0 + k]), (1 if seg[k] >= 0 else -1)
+
+    def baseline(self, lo_ms: float, hi_ms: float) -> float:
+        """Median of the window (0 when it is empty)."""
+        i0, i1 = self.window(lo_ms, hi_ms)
+        if i1 <= i0:
+            return 0.0
+        return float(np.median(self.mb[i0:i1]))
+
+    def smooth(self, width_ms: float) -> "np.ndarray":
+        """The whole beat's moving average over *width_ms*."""
+        return _moving_average(self.mb, max(1, int(round(width_ms / self.dt_ms))))
+
+
+def _p_onset(beat: _Beat, t_peak_ms: float, base: float, min_dev: float = 0.0,
+             biphasic: bool = False) -> float:
+    """P onset: the P leading edge (least-squares line through its
+    30-70 % band, ``edge_baseline_crossing``) meeting the isoelectric
+    level *base*, searched back at most P_ONSET_SPAN_MS from the P peak
+    -- not limited to the template's P_onset window. When the edge does
+    not come back to *base* in that span (P riding on the previous T
+    wave) the level of the T-P junction (the lowest point before the
+    P peak, on the P's side) selects the edge band instead, and the
+    line is still extended to *base*, but not before that junction: the
+    part of the edge above the junction is the P alone once the T has
+    ended (P onset hidden under the T end at RR ~100 ms), and the P
+    cannot start before the signal stops falling when the T is still
+    decaying under it. With *biphasic* (``p_onset_biphasic``), a biphasic
+    P (trough the other way first, at least *min_dev* -- the P detection
+    threshold -- below *base*) starts at the up-crossing after that trough
+    instead. NaN -- never a window-edge value -- when the
+    edge starts at the span / beat-window start or the line meets the
+    baseline outside the searched span."""
+    bt, mb, dt_ms = beat.bt, beat.mb, beat.dt_ms
+    nan_ = float("nan")
+    i_pk = beat.idx(t_peak_ms)
+    i_lo = beat.idx(max(beat.t0, t_peak_ms - P_ONSET_SPAN_MS))
+    if i_pk <= i_lo + 3 or not np.isfinite(base):
+        return nan_
+    seg = mb[i_lo:i_pk + 1]
+    sm  = _moving_average(seg, max(1, int(round(2.0 / dt_ms))))
+    ext = float(sm[-1] - base)
+    if ext == 0:
+        return nan_
+    frac = (sm - base) / ext
+    iso, t_jct = base, None
+    j = int(np.argmin(frac[:-1]))               # lowest point before the peak
+    # Biphasic / notched P (p_onset_biphasic): the initial deflection is
+    # opposite to the peak (and a wave: above the P detection threshold,
+    # not a noise dip), and a shoulder between it and the peak breaks
+    # the edge line (a flat fit through the shoulder, or the notch
+    # upstroke ~4 ms late). The onset is where the trace first comes
+    # back through the baseline after that trough, provided the P peak
+    # follows closely: a trough followed by a flat stretch and then the
+    # P is the end of the previous T, not the P's first phase. Not a
+    # test of the rise right after the crossing, which a small shoulder
+    # fails on one median and passes on the next (rows flipping by 4 ms).
+    if (biphasic and frac[j] <= -P_BIPHASIC_TROUGH_FRAC
+            and -frac[j] * abs(ext) >= min_dev):
+        up = np.flatnonzero((frac[j:-1] < 0) & (frac[j + 1:] >= 0))
+        if len(up):
+            q = j + int(up[0])
+            t_up = float(bt[i_lo + q]) + dt_ms * (-frac[q]) / (frac[q + 1] - frac[q])
+            if t_peak_ms - P_BIPHASIC_SPAN_MS <= t_up < t_peak_ms - 1.0:
+                return t_up
+    # A band-pass leaves the PR segment below the level the P starts from
+    # (undershoot before the QRS), so the lowest point is a slow ramp far
+    # before the P: its real foot is where the steep edge begins.
+    w = max(1, int(round(1.5 / dt_ms)))
+    if (frac[j] < 0.3 or j <= 1) and len(sm) > 2 * w + 1:
+        slope = np.zeros(len(sm))
+        slope[w:-w] = sm[2 * w:] - sm[:-2 * w]
+        slope *= np.sign(ext)
+        k = int(np.argmax(slope))
+        while k > w and slope[k - 1] > 0.25 * slope[int(np.argmax(slope))]:
+            k -= 1
+        if k > w and frac[k] >= 0.3:
+            j = k
+    if frac[j] >= 0.3:                          # T-P junction
+        if j <= 1:                              # still rising at the span start
+            return nan_
+        base, i_lo, seg = float(sm[j]), i_lo + j, seg[j:]
+        t_jct = float(bt[i_lo])
+        ext = float(sm[-1] - base)
+        if ext == 0:
+            return nan_
+    else:
+        # The edge starts on the flat stretch that ends at that lowest
+        # point: an earlier, larger wave (the previous T within the span
+        # at RR ~110 ms) is not part of it.
+        hi_before = np.flatnonzero(frac[:j] >= 0.3)
+        if len(hi_before):
+            k = int(hi_before[-1]) + 1
+            i_lo, seg = i_lo + k, seg[k:]
+    t_on = edge_baseline_crossing(bt[i_lo:i_pk + 1], seg, base, ext,
+                                  dt_ms, smooth_ms=2.0, meet=iso)
+    if t_jct is not None and np.isfinite(t_on):
+        t_on = max(t_on, t_jct)
+    if (not np.isfinite(t_on) or t_on < float(bt[i_lo]) - dt_ms
+            or t_on >= t_peak_ms - 1.0):
+        return nan_
+    return float(t_on)
+
+
+def _t_edge(tt: "np.ndarray", yy: "np.ndarray", amp: float,
+            t_from: float, t_to: float) -> "Optional[np.ndarray]":
+    """Times at which the trailing edge of yy (the phase made positive)
+    falls through T_PLAN_LEVELS of *amp*: the first falls after its
+    last sample at or above T_PLAN_EDGE_TOP of *amp* in t_from..t_to
+    (so a noise wiggle in the trough or near the baseline is not the
+    edge); linear between samples. None when there is no such edge."""
+    k0 = int(np.searchsorted(tt, t_from, side="left"))
+    k1 = int(np.searchsorted(tt, t_to, side="right"))
+    y = yy[k0:k1]
+    top = np.flatnonzero(y >= T_PLAN_EDGE_TOP * amp)
+    if not len(top):
+        return None
+    out = []
+    for lv in T_PLAN_LEVELS:
+        below = np.flatnonzero(y[top[-1]:] < lv * amp)
+        if not len(below):
+            return None
+        m = k0 + top[-1] + int(below[0])
+        y0, y1 = yy[m - 1], yy[m]
+        out.append(tt[m - 1] + (y0 - lv * amp) / (y0 - y1) * (tt[m] - tt[m - 1]))
+    return np.asarray(out)
+
+
+def _t_offset(beat: _Beat, t_peak_ms: float, end_ms: float,
+              base: "Optional[float]", noise_sd: float, fit_smoothed: bool = False,
+              stop_ms: "Optional[float]" = None,
+              line_tol: "Optional[float]" = None) -> float:
+    """T end: the T-wave trailing edge (least-squares line through its
+    30-70 % amplitude band, see ``edge_baseline_crossing``) meeting the
+    isoelectric level *base* (the PR-segment baseline; the last 20 ms
+    before *end_ms* when there is none). NaN when that line meets the
+    baseline before the T peak or past *end_ms* (the T end is not inside
+    the searched span) -- never a value clamped onto an edge. *noise_sd*
+    is the beat's noise (``_find_p_wave``). With
+    *fit_smoothed* the line is fitted on the 4 ms moving average rather
+    than on the samples: the edge of a small T phase holds only ~3
+    samples in its 30-70 % band, too few for a line through noise; with
+    *stop_ms* the edge ends there at the latest (the phase's first
+    return through the baseline, see ``_t_phases``); with *line_tol*
+    (a phase plan's median, ``t_plan_out``) NaN when a crossing time is
+    more than *line_tol* ms off that line: the edge is two edges, that
+    median blending beats before and after a QT change (the line from
+    the early 70 % and the late 30 % crossings ended 10-25 ms late)."""
+    bt, mb, n, dt_ms = beat.bt, beat.mb, beat.n, beat.dt_ms
+    i_pk = beat.idx(t_peak_ms)
+    i_hi = min(n - 1, beat.idx(end_ms))
+    if i_hi <= i_pk + 2:
+        return float("nan")
+    if base is None or not np.isfinite(base):
+        base = beat.baseline(end_ms - 20.0, end_ms)
+    seg  = mb[i_pk:i_hi + 1]
+    sm   = _moving_average(seg, max(1, int(round(4.0 / dt_ms))))
+    ext  = float(sm[0] - base)
+    i_end = i_hi
+    if ext != 0:
+        # The edge stops where the trace turns back up towards the T
+        # peak's side: that is the next beat's P wave, possibly larger
+        # than the T, which the line must not be fitted on. The line may
+        # still meet the baseline up to *end_ms* (P starting before the
+        # T has ended).
+        frac = (sm - base) / ext
+        lows = np.minimum.accumulate(frac)
+        up   = np.flatnonzero(frac - lows > max(0.1, 3.0 * noise_sd / abs(ext)))
+        if len(up):
+            i_end = i_pk + int(np.argmin(frac[:int(up[0]) + 1]))
+            if i_end <= i_pk + 2:
+                i_end = i_hi
+    if stop_ms is not None and np.isfinite(stop_ms) and i_pk + 2 < beat.idx(stop_ms) < i_end:
+        i_end = beat.idx(stop_ms)
+    if fit_smoothed:
+        # The line through the times the 4 ms moving average first falls
+        # through each T_PLAN_LEVELS fraction of the phase (see _t_edge):
+        # a line fitted on the samples of the 30-70 % band took a small
+        # plateau in it for the slope (T end 25 ms late on 248).
+        # The phase amplitude is that moving average's at the peak: sm,
+        # edge-padded at the peak, weighs the peak sample alone, and a
+        # noise spike there put 85 % of it out of the trace's reach (no
+        # T end on a tenth of the 248 medians).
+        sg = np.sign(ext)
+        ma = sg * (beat.smooth(4.0)[i_pk:i_end + 1] - base)
+        e = (_t_edge(bt[i_pk:i_end + 1], ma, float(ma[0]), float(bt[i_pk]),
+                     float(bt[i_end])) if ma[0] > 0 else None)
+        t_off = float("nan")
+        if e is not None:
+            fit = np.polyfit(np.asarray(T_PLAN_LEVELS), e, 1)
+            bent = np.max(np.abs(np.polyval(fit, np.asarray(T_PLAN_LEVELS)) - e))
+            if line_tol is None or bent <= line_tol:
+                t_off = float(fit[1])
+    else:
+        t_off = edge_baseline_crossing(bt[i_pk:i_end + 1], mb[i_pk:i_end + 1],
+                                       base, ext, dt_ms, smooth_ms=4.0)
+    if not np.isfinite(t_off) or t_off <= t_peak_ms or t_off > float(bt[i_hi]):
+        return float("nan")
+    return float(t_off)
+
+
+def _t_runs(beat: _Beat, v: "np.ndarray", lo_ms: float, hi_ms: float,
+            t_peak_ms: float) -> tuple:
+    """Sign runs of *v* (the 4 ms moving average against the baseline):
+    (positive?, start, end [exclusive], amplitude, peak index) of each.
+    A run whose peak is outside the T search span *lo_ms* -
+    T_PHASE_EDGE_MS .. *hi_ms* is no T phase (amplitude 0), except the
+    one holding the T peak *t_peak_ms*, whose amplitude and peak are the
+    T peak's: a J/ST dip of the same sign with no zero crossing before a
+    - then + T shares its run, and the second phase was compared with
+    the dip."""
+    bt = beat.bt
+    pos = v > 0
+    cut = np.flatnonzero(pos[1:] != pos[:-1]) + 1
+    starts, ends = np.r_[0, cut], np.r_[cut, beat.n]       # [start, end)
+    peaks = np.array([a + int(np.argmax(np.abs(v[a:b])))
+                      for a, b in zip(starts, ends)])
+    amps = np.abs(v[peaks])
+    amps[(bt[peaks] < lo_ms - T_PHASE_EDGE_MS) | (bt[peaks] > hi_ms)] = 0.0
+    k = int(np.searchsorted(ends, beat.idx(t_peak_ms), side="right"))
+    peaks[k] = beat.idx(t_peak_ms)
+    amps[k] = abs(v[peaks[k]])
+    return pos, starts, ends, amps, peaks, k
+
+
+def _t_phases(beat: _Beat, t_peak_ms: float, lo_ms: float, hi_ms: float,
+              base: float, noise: float) -> "tuple[float, float, float, bool]":
+    """(first phase peak, last phase peak, end of the last phase's run,
+    small phase?) in ms of the T wave whose largest phase peaks at
+    *t_peak_ms*, phases searched between *lo_ms* and *hi_ms* (the T search
+    span), *noise* the SD of the 4 ms moving average; NaN when the T end
+    is ambiguous, with *small phase* True when that is because of the
+    other phase's size (between T_PHASE_ABSENT_FRAC and T_PHASE_FRAC of
+    the largest), not only of the noise.
+    At most two phases: the largest one, and the run of the other sign
+    right before it or, failing that, right after it (see T_PHASE_FRAC).
+    The one before is tried first, so a T whose two phases are of
+    similar size gives the same pair whichever of them is the larger.
+    The run ends at the trace's first return through the baseline: the
+    last phase's edge stops there, not on a later noise trough of the
+    same sign (which, deeper than a low phase, took the edge line)."""
+    bt, n, dt_ms = beat.bt, beat.n, beat.dt_ms
+    nan_ = float("nan")
+    small_phase = False
+    v = beat.smooth(4.0) - base
+    pos, starts, ends, amps, peaks, k = _t_runs(beat, v, lo_ms, hi_ms, t_peak_ms)
+    a_main = float(amps[k])
+    if a_main <= 0:
+        return t_peak_ms, t_peak_ms, nan_, small_phase
+
+    def _end(j: int) -> float:
+        return float(bt[min(n - 1, int(ends[j]))])
+    is_phase = max(T_PHASE_FRAC * a_main, T_PHASE_NOISE_X * noise)
+    # A run too small to be told from noise is no phase only when a
+    # phase big enough to count would have been told from it: under more
+    # noise it may be a phase the noise hides (ambiguous), and calling it
+    # absent made the T monophasic on some medians, biphasic on others.
+    keep = amps >= (max(T_PHASE_ABSENT_FRAC * a_main, T_PHASE_ABSENT_NOISE_X * noise)
+                    if T_PHASE_FRAC * a_main >= T_PHASE_NOISE_X * noise
+                    else T_PHASE_ABSENT_FRAC * a_main)
+
+    def _side(step: int) -> str:
+        nonlocal small_phase
+        j = k + step
+        while 0 <= j < len(amps) and not keep[j]:
+            j += step
+        if not 0 <= j < len(amps) or pos[starts[j]] == pos[starts[k]]:
+            return "none"
+        gap = (starts[k] - ends[j]) if step < 0 else (starts[j] - ends[k])
+        if (gap * dt_ms > T_PHASE_GAP_MS
+                or not lo_ms - T_PHASE_EDGE_MS <= bt[peaks[j]] <= hi_ms):
+            return "none"
+        if amps[j] >= is_phase:
+            return "phase"
+        # Ambiguous by its size (not only hidden by the noise).
+        small_phase = small_phase or bool(amps[j] < T_PHASE_FRAC * a_main)
+        return "ambiguous"
+
+    def _next(step: int) -> int:
+        j = k + step
+        while not keep[j]:
+            j += step
+        return j
+
+    before = _side(-1)
+    if before == "phase":
+        return float(bt[peaks[_next(-1)]]), t_peak_ms, _end(k), small_phase
+    if before == "ambiguous":
+        return nan_, nan_, nan_, small_phase
+    after = _side(+1)
+    if after == "phase":
+        j = _next(+1)
+        return t_peak_ms, float(bt[peaks[j]]), _end(j), small_phase
+    if after == "ambiguous":
+        return nan_, nan_, nan_, small_phase
+    return t_peak_ms, t_peak_ms, _end(k), small_phase
+
+
+def _t_plan_of(beat: _Beat, t_first: float, t_last: float, base: float,
+               small_phase: bool) -> dict:
+    """The phase plan (``t_plan_out``) of the T phases _t_phases found:
+    peak time and sign of the first and the last phase, and how many
+    phases (1 or 2); ``{"ambiguous": True}`` when the T end was, with
+    ``"small_phase": True`` when a second phase is there but between
+    T_PHASE_ABSENT_FRAC and T_PHASE_FRAC of the first (*small_phase*)."""
+    if not (np.isfinite(t_first) and np.isfinite(t_last)):
+        return ({"ambiguous": True, "small_phase": True} if small_phase
+                else {"ambiguous": True})
+    v = beat.smooth(4.0) - base
+    return {"phases": 1 if t_last == t_first else 2,
+            "first_ms": float(t_first), "first_sign": 1 if v[beat.idx(t_first)] >= 0 else -1,
+            "last_ms": float(t_last), "last_sign": 1 if v[beat.idx(t_last)] >= 0 else -1}
+
+
+def _plan_run(g_t: "np.ndarray", g_v: "np.ndarray", t_ref: float,
+              sign: int) -> "Optional[tuple[int, int]]":
+    """First and last index of the run of sign *sign* of the plan trace
+    *g_v* holding *t_ref* (a phase peak); None when there is none."""
+    sg = sign * g_v
+    j = int(np.argmin(np.abs(g_t - t_ref)))
+    if sg[j] <= 0:
+        return None
+    ja, jb = j, j
+    while ja > 0 and sg[ja - 1] > 0:
+        ja -= 1
+    while jb < len(sg) - 1 and sg[jb + 1] > 0:
+        jb += 1
+    return (ja, jb) if jb - ja >= 2 else None
+
+
+def _fit_lag(beat: _Beat, v: "np.ndarray", tt: "np.ndarray", gg: "np.ndarray",
+             noise: float, lags: "np.ndarray") -> "tuple[Optional[float], float, float]":
+    """(lag, gain, gain SD): the lag among *lags* (ms) at which the plan
+    segment *gg* (times *tt*) moved fits this beat's moving average *v*
+    best in least squares, at the plan's own amplitude (with a free gain
+    the fit went to the flat baseline after the T, gain ~0; by
+    correlation alone onto the R wave), and this beat's least-squares
+    gain on the segment so moved, with its SD from *noise* (the SD of a
+    4 ms moving average). Lag None when it is at the edge of a span of
+    lags (the fit lies outside it) or the gain is under T_PLAN_SNR
+    times its SD."""
+    nan_ = float("nan")
+    x = np.interp(tt[None, :] + lags[:, None], beat.bt, v, left=np.nan, right=np.nan)
+    res = np.sum((x - gg[None, :]) ** 2, axis=1)
+    e = float(gg @ gg)
+    if not np.isfinite(res).any() or e <= 0:
+        return None, nan_, nan_
+    k = int(np.nanargmin(res))
+    # The moving average's noise is correlated over its w samples
+    # (triangular autocorrelation).
+    w = max(1, int(round(4.0 / beat.dt_ms)))
+    ac = np.correlate(gg, gg, "full")
+    rho = np.clip(1.0 - np.abs(np.arange(-(len(gg) - 1), len(gg))) / w, 0.0, None)
+    sd = noise * np.sqrt(max(float(ac @ rho), 0.0)) / e
+    gain = float(x[k] @ gg) / e
+    if (len(lags) > 1 and k in (0, len(lags) - 1)) or not gain >= T_PLAN_SNR * sd:
+        return None, gain, sd
+    return float(lags[k]), gain, sd
+
+
+def _t_from_plan(beat: _Beat, plan: dict, lo_ms: float, hi_ms: float,
+                 base: float, noise: float) -> "tuple[float, float]":
+    """(T peak, T end) in ms of a beat whose T phases follow *plan* (that
+    of the median of the beats around it, ``t_plan``), found on this
+    beat's 4 ms moving average by least squares (``_fit_lag``): first
+    the lag of the plan's whole T (its phases together, within
+    +-T_PLAN_SHIFT_MS), then that of each phase alone within
+    T_PLAN_REFINE_MS of it. The T end is the plan's (its last-phase edge
+    line meeting the baseline) moved by the lag of the last phase, or
+    of the whole T when the last phase alone is not told from noise; the
+    T peak is this beat's extremum inside the first phase so moved.
+    Fitted on every sample of the T, the lag does not take the slope of
+    a 3-8-sample edge from the noise (a line through the 30-70 % band
+    spread the T end over 15 ms on a low T; an edge read at fixed
+    levels lost most rows of a low phase once the noise reached ~1.7 x
+    that of 248). A T that widens faster than the plan follows is read
+    at ~3/4 of its line-end change, a shift in full. NaN for both when
+    the plan is ambiguous or the whole T is not told from noise; NaN T
+    end when this beat clearly lacks the last phase (T_PLAN_ABSENT_GAIN)
+    or past *hi_ms*."""
+    nan_ = float("nan")
+    if plan.get("ambiguous") or not plan.get("phases"):
+        return nan_, nan_
+    v = beat.smooth(4.0) - base
+    g_t, g_v = (np.asarray(plan[k], dtype=float) for k in ("edge_t", "edge_v"))
+    runs = [_plan_run(g_t, g_v, float(plan[k + "_ms"]), int(plan[k + "_sign"]))
+            for k in ("first", "last")]
+    if runs[0] is None or runs[1] is None:
+        return nan_, nan_
+    span = np.arange(-T_PLAN_SHIFT_MS, T_PLAN_SHIFT_MS + 1e-9, T_PLAN_LAG_STEP_MS)
+    whole = _fit_lag(beat, v, g_t[runs[0][0]:runs[1][1] + 1],
+                     g_v[runs[0][0]:runs[1][1] + 1], noise, span)[0]
+    if whole is None:
+        return nan_, nan_
+    # Each phase alone within T_PLAN_REFINE_MS of the whole T's lag: the
+    # first one for the T peak, the last one for the T end.
+    span_r = whole + span[np.abs(span) <= T_PLAN_REFINE_MS]
+    ja, jb = runs[0]
+    one = _fit_lag(beat, v, g_t[ja:jb + 1], g_v[ja:jb + 1], noise, span_r)[0]
+    lag_first = whole if one is None else one
+    ja, jb = runs[1]
+    seg = g_t[ja:jb + 1], g_v[ja:jb + 1]
+    one, gain, sd = _fit_lag(beat, v, *seg, noise, span_r)
+    absent = False
+    if one is None:
+        # Not told from noise alone: the whole T's lag, unless this beat
+        # clearly lacks the phase (its gain there under
+        # T_PLAN_ABSENT_GAIN by 2 SD): no T end then.
+        _l, gain, sd = _fit_lag(beat, v, *seg, noise, np.array([whole]))
+        absent = bool(gain + 2.0 * sd < T_PLAN_ABSENT_GAIN)
+    lags = [lag_first, whole if one is None else one]
+    f_sign = int(plan["first_sign"])
+    i0 = beat.idx(float(g_t[runs[0][0]]) + lags[0])
+    i1 = beat.idx(float(g_t[runs[0][1]]) + lags[0])
+    t_pk = (float(beat.bt[i0 + int(np.argmax(f_sign * v[i0:i1 + 1]))])
+            if i1 >= i0 else float(plan["first_ms"]) + lags[0])
+    t_end = float(plan["end_ms"]) + lags[1]
+    return t_pk, (t_end if t_pk < t_end <= hi_ms and not absent else nan_)
+
+
+def _descend(beat: _Beat, t0: "Optional[float]", edge_ms: float,
+             step: int) -> "Optional[float]":
+    """*t0* moved downhill (on a ~1 ms moving average) in direction
+    *step* while it sits on the window edge *edge_ms*, at most
+    _QRS_MAX_WALK_MS; unchanged otherwise."""
+    if t0 is None or abs(t0 - edge_ms) > beat.dt_ms:
+        return t0
+    sm = beat.smooth(1.0)
+    k = beat.idx(t0)
+    stop = k + step * int(round(_QRS_MAX_WALK_MS / beat.dt_ms))
+    while 0 < k < beat.n - 1 and k != stop and sm[k + step] < sm[k]:
+        k += step
+    return float(beat.bt[k])
+
+
+def _clamp(v: "Optional[float]", lo: float, hi: float) -> float:
+    if v is None or not np.isfinite(v):
+        return float("nan")
+    return float(np.clip(v, lo, hi))
+
+
+def _template_window(template: "WaveTemplate", key: str) -> "tuple[float, float]":
+    """(start, end) in ms of the template's search window for *key*."""
+    c, h = template.landmarks.get(key, WaveTemplate.DEFAULTS[key])
+    return c - h, c + h
+
+
+class _PWave(NamedTuple):
+    """What the P search (``_find_p_wave``) found and measured, which the
+    T search and T end read too."""
+    p_t: "Optional[float]"      # P peak (ms), None when there is no P
+    p_lo: float                 # start of the P window as searched
+    pre_baseline: float         # reference level (PR segment, else TP)
+    tp_rms: float               # SD of that reference segment
+    noise_sd: float             # noise SD of the whole beat
+    snr_thresh: float           # minimum P amplitude above the reference
+    seg_smooth: "np.ndarray"    # SG-smoothed P search segment
+    i_p0: int                   # its first index in the beat
+
+
+def _beat_noise_sd(beat: _Beat) -> float:
+    """Noise SD of the whole beat window from its high-frequency residual
+    (robust MAD, so the QRS does not count; / 0.89 = the residual's share
+    of white noise for an 11-sample cubic SG): the PR segment is only
+    6 ms, chosen as the flattest, so its SD alone underestimates noise and
+    let noise wiggles pass for a P wave."""
+    from ecg.core.filtering import savgol_smooth as _sg_filt
+    noise_sd = 0.0
+    if beat.n >= 15:
+        try:
+            resid = beat.mb - _sg_filt(beat.mb, window_length=11, polyorder=3, mode="interp")
+            noise_sd = 1.4826 * float(np.median(np.abs(resid - np.median(resid)))) / 0.89
+        except Exception:
+            noise_sd = 0.0
+    return noise_sd
+
+
+def _find_p_wave(beat: _Beat, p_lo: float, p_hi: float, pr_lo: float, pr_hi: float,
+                 p_search_from_ms: "Optional[float]") -> _PWave:
+    """The P peak between *p_lo* and *p_hi* (the template's P window, ended
+    before the QRS onset), against the PR-segment baseline *pr_lo* ..
+    *pr_hi* (NaN: none).
+
+    Mouse P waves are small, often only 5–20 % of R amplitude, and sit on
+    top of the decaying T wave (TP segment is short at high heart rates).
+    Strategy:
+     1. Reference level: the PR-segment baseline (pr_baseline_window, found
+        from the QRS side), noise from that segment's residual. A
+        "TP segment" 3-35 ms before the P window was used before: at RR
+        <= ~120 ms it lies on the previous beat's T wave (the beat window
+        reaches 70 % of the RR back), so the T level was subtracted, the
+        flat TP stretch read as a negative P and its slope as noise (PR
+        60 ms instead of 42 at RR 120). The TP segment is kept only as
+        the fallback when the beat has no PR baseline.
+     2. Search from the previous beat's T peak (*p_search_from_ms*) at the
+        earliest: at RR <= ~100 ms that T peak is inside the P window.
+     3. SG-smooth the P search segment to suppress high-frequency noise
+        before peak picking.
+     4. scipy find_peaks, both polarities, minimum prominence; keep the
+        candidate of largest prominence among those whose amplitude above
+        the reference exceeds the noise threshold. Prominence, not
+        amplitude: a P riding on the previous T's tail stands out of it,
+        while a noise wiggle on that tail is high but not prominent.
+        None in the P window: a stricter search before it (very long PR).
+     5. No candidate: NaN. The former fallbacks (the corrected extremum
+        with a 1.2 x local-SD threshold, then the plain window maximum)
+        only ever returned a window edge or a noise wiggle -- a real P is
+        a find_peaks candidate -- and turned a T tail or noise into a P,
+        hence a false PR (and AV-delay events) at high heart rates.
+    """
+    from scipy.signal import find_peaks as _fp
+
+    # savgol_filter(mode="interp") without recomputing its coefficients and
+    # edge fits on each of the three calls per beat (half of the time).
+    from ecg.core.filtering import savgol_smooth as _sg_filt
+
+    mb, bt, dt_ms = beat.mb, beat.bt, beat.dt_ms
+    # Peaks are picked on the whole stretch from the previous T peak (or the
+    # beat-window start) to p_hi, then kept inside the P window: a P peak on
+    # the window's edge is still a local maximum, a wave only entering the
+    # window across its edge is not.
+    ctx_lo = beat.t0
+    if p_search_from_ms is not None and np.isfinite(p_search_from_ms):
+        ctx_lo = max(ctx_lo, float(p_search_from_ms))
+    p_lo = max(p_lo, ctx_lo)
+
+    # 1. Reference level and noise: PR segment, else the old TP segment.
+    if np.isfinite(pr_lo):
+        i_b0, i_b1 = beat.idx(pr_lo), beat.idx(pr_hi) + 1
+        pre_baseline = float(np.median(mb[i_b0:i_b1]))
+        tp_rms = float(np.std(mb[i_b0:i_b1]))
+    else:
+        tp_lo = max(beat.t0, p_lo - 35.0)
+        tp_hi = p_lo - 3.0
+        pre_baseline = beat.baseline(tp_lo, tp_hi)
+        tp_rms = float(np.std(mb[max(0, beat.idx(tp_lo)): max(1, beat.idx(tp_hi))]))
+    noise_sd = _beat_noise_sd(beat)
+    # minimum P amplitude above baseline
+    snr_thresh = max(tp_rms * 1.8, noise_sd * 3.0, 0.008)
+
+    # 3. SG-smooth the P search segment (reduce noise sensitivity)
+    i_p0, i_p1 = beat.window(ctx_lo, p_hi)
+    i_lo_p     = beat.idx(p_lo)
+    seg_raw = mb[i_p0:i_p1] - pre_baseline
+    n_seg = len(seg_raw)
+
+    if n_seg >= 9:
+        win_sg = min(n_seg if n_seg % 2 == 1 else n_seg - 1, 11)
+        win_sg = max(win_sg, 5)
+        try:
+            seg_smooth = _sg_filt(seg_raw, window_length=win_sg,
+                                  polyorder=3, mode="interp")
+        except Exception:
+            seg_smooth = seg_raw
+    else:
+        seg_smooth = seg_raw
+
+    # 4. Both polarities; the most prominent candidate above the noise
+    p_t: "Optional[float]" = None
+
+    if n_seg >= 3 and p_hi > p_lo:
+        prom_min = max(snr_thresh * 0.6, 0.003)
+        min_dist_samples = max(1, int(4.0 / dt_ms))  # 4 ms min peak separation
+
+        best_prom = 0.0
+        for sign in (1, -1):
+            peaks, props = _fp(sign * seg_smooth, prominence=prom_min,
+                               distance=min_dist_samples)
+            for pk_idx, prom in zip(peaks, props.get("prominences", [])):
+                if i_p0 + pk_idx < i_lo_p:          # before the P window
+                    continue
+                # A negative candidate must clearly beat the upright one: the
+                # trough between T and P (band-pass undershoot) is as
+                # prominent as the P itself.
+                if sign < 0 and p_t is not None and prom < 2.0 * best_prom:
+                    continue
+                if abs(float(seg_smooth[pk_idx])) >= snr_thresh and prom > best_prom:
+                    best_prom = float(prom)
+                    p_t = float(bt[i_p0 + pk_idx])
+
+        # A very long PR (> ~70 ms: first-degree AV block) puts the P peak
+        # before the template window. Only with the previous T peak known, so
+        # that it cannot be taken for the P, and upright and well above the
+        # noise, since a false long PR raises a false AV-delay event.
+        if p_t is None and ctx_lo > beat.t0 - 1.0 and p_search_from_ms is not None:
+            peaks, props = _fp(seg_smooth, prominence=2.0 * prom_min,
+                               distance=min_dist_samples)
+            for pk_idx, prom in zip(peaks, props.get("prominences", [])):
+                if (i_p0 + pk_idx < i_lo_p and prom > best_prom
+                        and float(seg_smooth[pk_idx]) >= snr_thresh):
+                    best_prom = float(prom)
+                    p_t = float(bt[i_p0 + pk_idx])
+            if p_t is not None:
+                p_lo = min(p_lo, p_t)
+    # 5. No candidate: no P wave (NaN P peak, P onset and PR).
+    return _PWave(p_t, p_lo, pre_baseline, tp_rms, noise_sd, snr_thresh,
+                  seg_smooth, i_p0)
+
+
+def _next_p_cap(beat: _Beat, p: _PWave, next_r_ms: "Optional[float]") -> float:
+    """Where the next beat's P wave starts (ms from R; inf when unknown).
+
+    At mouse heart rates above ~450 bpm the template's T-peak window (to
+    ~78 ms) reaches the next beat's P wave, and that P's first deflection
+    was taken as the T (T peak ~70 ms, QT ~85 ms at RR 120 ms). The next P
+    has this beat's P shape: it starts at the next R plus this beat's P
+    start -- the first sample, within NEXT_P_SPAN_MS before the P peak,
+    where the 2 ms average departs from the reference by a quarter of the P
+    amplitude (a biphasic P's leading trough included). The T PEAK is not
+    searched past it; the T end is left to the trailing-edge rules
+    (a T that ends after the next P has started keeps its QT)."""
+    t_peak_cap = float("inf")
+    if next_r_ms is not None and np.isfinite(next_r_ms) and p.p_t is not None:
+        dev = beat.smooth(2.0) - p.pre_baseline
+        i_pk = beat.idx(p.p_t)
+        amp = abs(float(dev[i_pk]))
+        i0 = beat.idx(p.p_t - NEXT_P_SPAN_MS)
+        if amp > 0 and i_pk > i0:
+            over = np.flatnonzero(np.abs(dev[i0:i_pk + 1]) >= 0.25 * amp)
+            p_start = float(beat.bt[i0 + int(over[0])]) if len(over) else float(p.p_t)
+            t_peak_cap = float(next_r_ms) + p_start
+    return t_peak_cap
+
+
+class _TPeak(NamedTuple):
+    """What the T-peak search (``_find_t_peak``) found."""
+    t_t: float          # T peak (ms), NaN when none stands out of the noise
+    t_lo: float         # the T-peak window as searched (moved by the next P)
+    t_hi: float
+    t_lo_eff: float     # where the T search starts (after the J wave)
+    t_stop: float       # foot of the next beat's P wave (past the beat: none)
+
+
+def _find_t_peak(beat: _Beat, template: "WaveTemplate", t_lo: float, t_hi: float,
+                 j_t: "Optional[float]", p: _PWave, next_r_ms: "Optional[float]",
+                 t_peak_cap: float) -> _TPeak:
+    """The T peak: starts after J, or after S + gap (starting after J
+    prevents the J hump from being selected as T), and stops at the foot
+    of the next beat's P wave."""
+    from scipy.signal import find_peaks as _fp
+    from ecg.core.filtering import savgol_smooth as _sg_filt
+
+    bt, mb, dt_ms = beat.bt, beat.mb, beat.dt_ms
+    p_t, pre_baseline = p.p_t, p.pre_baseline
+    # A T-peak window cut short by the next P slides earlier by as much: at
+    # RR ~85 ms the T peaks before the template window even starts (~26 ms).
+    if t_peak_cap < t_hi:
+        t_lo = max(5.0, t_lo - (t_hi - t_peak_cap))
+        t_hi = t_peak_cap
+    t_lo_eff = max(t_lo, (j_t + 5.0) if j_t is not None else t_lo)
+    # Local extrema from there to the end of the beat window, against the
+    # PR-segment reference. Extrema, not the largest sample: a T smaller than
+    # the next beat's P wave lost to it, and to the J tail at the window start.
+    i_t0   = beat.idx(min(t_lo_eff, (j_t + 5.0) if j_t is not None else t_lo_eff))
+    t_seg  = mb[i_t0:] - pre_baseline
+    t_sm   = t_seg
+    t_cand: "list[tuple[float, int, float, int]]" = []     # time, sign, prom, i
+    t_stop = beat.t1 + 1.0
+    if len(t_seg) >= 5:
+        w_t = max(5, int(round(5.0 / dt_ms)) | 1)
+        if len(t_seg) >= w_t:
+            t_sm = _sg_filt(t_seg, window_length=w_t, polyorder=3, mode="interp")
+        prom_t = max(p.snr_thresh * 0.6, 0.003)
+        for sign in (1, -1):
+            peaks, props = _fp(sign * t_sm, prominence=prom_t)
+            t_cand += [(float(bt[i_t0 + k]), sign, float(pr), int(k))
+                       for k, pr in zip(peaks, props["prominences"])
+                       if sign * t_sm[k] > 0]
+        t_cand.sort()
+        # The next beat's P wave: the latest extremum of this beat's P
+        # polarity inside the next beat's P window (the largest one there may
+        # be this beat's T at RR <= ~100 ms; noise wiggles are much smaller).
+        # Alone, it is that P only in the second half of the RR, else it is
+        # the T. The T search stops at the foot of that P.
+        if next_r_ms is not None and np.isfinite(next_r_ms):
+            p_lo0, p_hi0 = _template_window(template, "P_peak")
+            if p_t is not None:                 # this beat's own long PR
+                p_lo0 = min(p_lo0, p_t - 5.0)
+            p_sign = (-1 if p_t is not None and p.seg_smooth[beat.idx(p_t) - p.i_p0] < 0
+                      else 1)
+            in_p = [c for c in t_cand if c[1] == p_sign
+                    and next_r_ms + p_lo0 <= c[0] <= next_r_ms + p_hi0]
+            if in_p:
+                top = max(c[2] for c in in_p)
+                nxt = [c for c in in_p if c[2] >= 0.5 * top][-1]
+                if nxt[0] >= 0.5 * next_r_ms or any(c[0] < nxt[0] for c in t_cand):
+                    v = p_sign * t_sm
+                    k = low = nxt[3]
+                    while (k > 0 and v[k - 1] < v[low] + p.noise_sd
+                           and v[k - 1] > 0.1 * v[nxt[3]]):
+                        k -= 1
+                        if v[k] < v[low]:
+                            low = k
+                    t_stop = float(bt[i_t0 + low])
+    t_cand = [c for c in t_cand if t_lo_eff <= c[0] < t_stop and c[0] <= t_hi]
+    # The largest sample unless an extremum comes close to it: alone it is a
+    # wave's flank on the window edge, against which a noise wiggle is no T.
+    t_t, _ = beat.abs_extremum(t_lo_eff, min(t_hi, t_stop))
+    if t_cand and np.isfinite(t_t):
+        best = max(t_cand, key=lambda c: abs(t_sm[c[3]]))
+        if abs(t_sm[best[3]]) >= 0.5 * abs(mb[beat.idx(t_t)] - pre_baseline):
+            t_t = best[0]
+    # Noise-floor gate: abs_extremum always returns the largest-magnitude
+    # sample in its window, even on a flat/noisy segment with no real T
+    # wave -- unlike the P-wave detector, which rejects a candidate below
+    # its local SNR threshold. Reuses the same reference level / noise
+    # estimate (pre_baseline, tp_rms: the PR segment) computed for the P
+    # wave, since both represent this beat's general baseline noise level.
+    # A rejected T-peak surfaces as NaN in QT/QTc rather than a spurious value.
+    if np.isfinite(t_t):
+        t_amp = float(mb[beat.idx(t_t)] - pre_baseline)
+        t_noise_floor = max(p.tp_rms * 1.5, 0.006)
+        if abs(t_amp) < t_noise_floor:
+            t_t = float("nan")
+    return _TPeak(t_t, t_lo, t_hi, t_lo_eff, t_stop)
+
+
+def _find_t_end(beat: _Beat, tp: _TPeak, to_end: float, t_peak_cap: float,
+                pr_base: "Optional[float]", q_t: "Optional[float]", noise_sd: float,
+                t_phase_noise: "Optional[float]", t_plan: "Optional[dict]",
+                t_plan_out: "Optional[dict]") -> "tuple[float, float]":
+    """(T peak, T end) in ms: the T end against the PR-segment baseline
+    *pr_base*, searched up to *to_end*; on a rolling median
+    (*t_phase_noise*) that of the last phase of a biphasic T, whose T peak
+    is then the first phase's, and with *t_plan* the phase plan of a wider
+    median read on the beat. Fills *t_plan_out* (see ``detect_waves_on_beat``)."""
+    t_t = tp.t_t
+    # Reference level: the PR-segment baseline (pr_base). The end of
+    # the beat window is still inside the T wave at high mouse heart rates,
+    # so a baseline taken there moved the T end.
+    t_last, t_stop_edge = t_t, None
+    # No T phase in the next beat's P wave either (t_peak_cap): its leading
+    # trough is not the T's second phase.
+    phase_hi = t_peak_cap
+    biphasic = t_phase_noise is not None
+    t_noise_ = max(0.0, float(t_phase_noise)) if biphasic else 0.0
+    t_base = pr_base
+    if biphasic and pr_base is not None:
+        # On a rolling median, the flatness-weighted PR level: the T end of
+        # a low phase moves ~1.7 ms per 0.03 of baseline (pr_baseline_level).
+        lvl = pr_baseline_level(beat.bt, beat.mb, q_t)
+        t_base = lvl if np.isfinite(lvl) else pr_base
+    if biphasic and t_plan is not None and t_base is not None:
+        # The phase plan of the beats around: the same phase ends the T on
+        # neighbouring rows, whatever the noise of the row (_t_from_plan).
+        return _t_from_plan(beat, t_plan, tp.t_lo_eff,
+                            min(to_end, tp.t_stop, phase_hi), t_base, t_noise_)
+    if biphasic and np.isfinite(t_t) and t_base is not None:
+        # Biphasic T: its peak is that of the first phase and its end that
+        # of the last one, so that two phases of similar size do not take
+        # turns at being the T (T end jumping by one phase between rows).
+        t_first, t_last, t_stop_edge, small_phase = _t_phases(
+            beat, t_t, tp.t_lo_eff, min(to_end, tp.t_stop, phase_hi), t_base, t_noise_)
+        if t_plan_out is not None:
+            t_plan_out.update(_t_plan_of(beat, t_first, t_last, t_base, small_phase))
+        t_t = t_first if np.isfinite(t_first) else t_t
+    to_t   = (_t_offset(beat, t_last, to_end, t_base, noise_sd, fit_smoothed=biphasic,
+                        stop_ms=t_stop_edge,
+                        line_tol=T_PLAN_LINE_TOL_MS if biphasic else None)
+              if np.isfinite(t_last) and to_end > t_last else float("nan"))
+    if t_plan_out is not None and t_plan_out.get("phases"):
+        if np.isfinite(to_t):
+            # The T phases on this beat, which each row's are fitted to
+            # (_t_from_plan).
+            v_e = beat.smooth(4.0) - t_base
+            e0 = beat.idx(min(t_t, t_last) - 2.0 * T_PLAN_TOL_MS)
+            e1 = beat.idx(to_t + 2.0 * T_PLAN_TOL_MS) + 1
+            t_plan_out.update(end_ms=float(to_t), edge_t=beat.bt[e0:e1].copy(),
+                              edge_v=v_e[e0:e1].copy())
+        else:
+            t_plan_out.clear()
+    return t_t, to_t
+
 
 def detect_waves_on_beat(
     beat:      "np.ndarray",
@@ -1271,479 +2085,32 @@ def detect_waves_on_beat(
     """
     bt = np.asarray(beat_time, dtype=float)
     mb = np.asarray(beat,      dtype=float)
-    n  = len(bt)
-
-    if n < 10:
-        return {k: float("nan")
-                for k in ("P_onset", "P_peak", "QRS_onset", "Q_peak", "S_peak",
-                          "QRS_offset", "J_peak",  "T_peak",  "T_offset")}
-
-    dt_ms = float(bt[1] - bt[0]) if n > 1 else 0.5
-
-    # ── Helpers ─────────────────────────────────────────────────────────
-    def _idx(t_ms: float) -> int:
-        return int(np.argmin(np.abs(bt - t_ms)))
-
-    def _window(lo_ms: float, hi_ms: float) -> "tuple[int, int]":
-        return max(0, _idx(lo_ms)), min(n, _idx(hi_ms) + 1)
-
-    def _extremum(lo_ms: float, hi_ms: float,
-                  polarity: int = 1) -> "Optional[float]":
-        i0, i1 = _window(lo_ms, hi_ms)
-        if i1 <= i0 + 1:
-            return None
-        seg = mb[i0:i1]
-        k   = int(np.argmax(seg) if polarity == 1 else np.argmin(seg))
-        return float(bt[i0 + k])
-
-    def _abs_extremum(lo_ms: float, hi_ms: float) -> "tuple[float, int]":
-        """(time_ms, sign) of the largest-absolute-value sample."""
-        i0, i1 = _window(lo_ms, hi_ms)
-        if i1 <= i0 + 1:
-            return float("nan"), 1
-        seg = mb[i0:i1]
-        k   = int(np.argmax(np.abs(seg)))
-        return float(bt[i0 + k]), (1 if seg[k] >= 0 else -1)
-
-    def _baseline(lo_ms: float, hi_ms: float) -> float:
-        i0, i1 = _window(lo_ms, hi_ms)
-        if i1 <= i0:
-            return 0.0
-        return float(np.median(mb[i0:i1]))
-
-    def _p_onset(t_peak_ms: float, base: float, min_dev: float = 0.0) -> float:
-        """P onset: the P leading edge (least-squares line through its
-        30-70 % band, ``edge_baseline_crossing``) meeting the isoelectric
-        level *base*, searched back at most P_ONSET_SPAN_MS from the P peak
-        -- not limited to the template's P_onset window. When the edge does
-        not come back to *base* in that span (P riding on the previous T
-        wave) the level of the T-P junction (the lowest point before the
-        P peak, on the P's side) selects the edge band instead, and the
-        line is still extended to *base*, but not before that junction: the
-        part of the edge above the junction is the P alone once the T has
-        ended (P onset hidden under the T end at RR ~100 ms), and the P
-        cannot start before the signal stops falling when the T is still
-        decaying under it. With *p_onset_biphasic*, a biphasic P (trough the
-        other way first, at least *min_dev* -- the P detection threshold --
-        below *base*) starts at the up-crossing after that trough instead.
-        NaN -- never a window-edge value -- when the
-        edge starts at the span / beat-window start or the line meets the
-        baseline outside the searched span."""
-        nan_ = float("nan")
-        i_pk = _idx(t_peak_ms)
-        i_lo = _idx(max(bt0, t_peak_ms - P_ONSET_SPAN_MS))
-        if i_pk <= i_lo + 3 or not np.isfinite(base):
-            return nan_
-        seg = mb[i_lo:i_pk + 1]
-        sm  = _moving_average(seg, max(1, int(round(2.0 / dt_ms))))
-        ext = float(sm[-1] - base)
-        if ext == 0:
-            return nan_
-        frac = (sm - base) / ext
-        iso, t_jct = base, None
-        j = int(np.argmin(frac[:-1]))               # lowest point before the peak
-        # Biphasic / notched P (p_onset_biphasic): the initial deflection is
-        # opposite to the peak (and a wave: above the P detection threshold,
-        # not a noise dip), and a shoulder between it and the peak breaks
-        # the edge line (a flat fit through the shoulder, or the notch
-        # upstroke ~4 ms late). The onset is where the trace first comes
-        # back through the baseline after that trough, provided the P peak
-        # follows closely: a trough followed by a flat stretch and then the
-        # P is the end of the previous T, not the P's first phase. Not a
-        # test of the rise right after the crossing, which a small shoulder
-        # fails on one median and passes on the next (rows flipping by 4 ms).
-        if (p_onset_biphasic and frac[j] <= -P_BIPHASIC_TROUGH_FRAC
-                and -frac[j] * abs(ext) >= min_dev):
-            up = np.flatnonzero((frac[j:-1] < 0) & (frac[j + 1:] >= 0))
-            if len(up):
-                q = j + int(up[0])
-                t_up = float(bt[i_lo + q]) + dt_ms * (-frac[q]) / (frac[q + 1] - frac[q])
-                if t_peak_ms - P_BIPHASIC_SPAN_MS <= t_up < t_peak_ms - 1.0:
-                    return t_up
-        # A band-pass leaves the PR segment below the level the P starts from
-        # (undershoot before the QRS), so the lowest point is a slow ramp far
-        # before the P: its real foot is where the steep edge begins.
-        w = max(1, int(round(1.5 / dt_ms)))
-        if (frac[j] < 0.3 or j <= 1) and len(sm) > 2 * w + 1:
-            slope = np.zeros(len(sm))
-            slope[w:-w] = sm[2 * w:] - sm[:-2 * w]
-            slope *= np.sign(ext)
-            k = int(np.argmax(slope))
-            while k > w and slope[k - 1] > 0.25 * slope[int(np.argmax(slope))]:
-                k -= 1
-            if k > w and frac[k] >= 0.3:
-                j = k
-        if frac[j] >= 0.3:                          # T-P junction
-            if j <= 1:                              # still rising at the span start
-                return nan_
-            base, i_lo, seg = float(sm[j]), i_lo + j, seg[j:]
-            t_jct = float(bt[i_lo])
-            ext = float(sm[-1] - base)
-            if ext == 0:
-                return nan_
-        else:
-            # The edge starts on the flat stretch that ends at that lowest
-            # point: an earlier, larger wave (the previous T within the span
-            # at RR ~110 ms) is not part of it.
-            hi_before = np.flatnonzero(frac[:j] >= 0.3)
-            if len(hi_before):
-                k = int(hi_before[-1]) + 1
-                i_lo, seg = i_lo + k, seg[k:]
-        t_on = edge_baseline_crossing(bt[i_lo:i_pk + 1], seg, base, ext,
-                                      dt_ms, smooth_ms=2.0, meet=iso)
-        if t_jct is not None and np.isfinite(t_on):
-            t_on = max(t_on, t_jct)
-        if (not np.isfinite(t_on) or t_on < float(bt[i_lo]) - dt_ms
-                or t_on >= t_peak_ms - 1.0):
-            return nan_
-        return float(t_on)
-
-    def _edge(tt: "np.ndarray", yy: "np.ndarray", amp: float,
-              t_from: float, t_to: float) -> "Optional[np.ndarray]":
-        """Times at which the trailing edge of yy (the phase made positive)
-        falls through T_PLAN_LEVELS of *amp*: the first falls after its
-        last sample at or above T_PLAN_EDGE_TOP of *amp* in t_from..t_to
-        (so a noise wiggle in the trough or near the baseline is not the
-        edge); linear between samples. None when there is no such edge."""
-        k0 = int(np.searchsorted(tt, t_from, side="left"))
-        k1 = int(np.searchsorted(tt, t_to, side="right"))
-        y = yy[k0:k1]
-        top = np.flatnonzero(y >= T_PLAN_EDGE_TOP * amp)
-        if not len(top):
-            return None
-        out = []
-        for lv in T_PLAN_LEVELS:
-            below = np.flatnonzero(y[top[-1]:] < lv * amp)
-            if not len(below):
-                return None
-            m = k0 + top[-1] + int(below[0])
-            y0, y1 = yy[m - 1], yy[m]
-            out.append(tt[m - 1] + (y0 - lv * amp) / (y0 - y1) * (tt[m] - tt[m - 1]))
-        return np.asarray(out)
-
-    def _slope_offset(t_peak_ms: float, end_ms: float,
-                      base: "Optional[float]", fit_smoothed: bool = False,
-                      stop_ms: "Optional[float]" = None,
-                      line_tol: "Optional[float]" = None) -> float:
-        """T end: the T-wave trailing edge (least-squares line through its
-        30-70 % amplitude band, see ``edge_baseline_crossing``) meeting the
-        isoelectric level *base* (the PR-segment baseline; the last 20 ms
-        before *end_ms* when there is none). NaN when that line meets the
-        baseline before the T peak or past *end_ms* (the T end is not inside
-        the searched span) -- never a value clamped onto an edge. With
-        *fit_smoothed* the line is fitted on the 4 ms moving average rather
-        than on the samples: the edge of a small T phase holds only ~3
-        samples in its 30-70 % band, too few for a line through noise; with
-        *stop_ms* the edge ends there at the latest (the phase's first
-        return through the baseline, see ``_t_phases``); with *line_tol*
-        (a phase plan's median, ``t_plan_out``) NaN when a crossing time is
-        more than *line_tol* ms off that line: the edge is two edges, that
-        median blending beats before and after a QT change (the line from
-        the early 70 % and the late 30 % crossings ended 10-25 ms late)."""
-        i_pk = _idx(t_peak_ms)
-        i_hi = min(n - 1, _idx(end_ms))
-        if i_hi <= i_pk + 2:
-            return float("nan")
-        if base is None or not np.isfinite(base):
-            base = _baseline(end_ms - 20.0, end_ms)
-        seg  = mb[i_pk:i_hi + 1]
-        sm   = _moving_average(seg, max(1, int(round(4.0 / dt_ms))))
-        ext  = float(sm[0] - base)
-        i_end = i_hi
-        if ext != 0:
-            # The edge stops where the trace turns back up towards the T
-            # peak's side: that is the next beat's P wave, possibly larger
-            # than the T, which the line must not be fitted on. The line may
-            # still meet the baseline up to *end_ms* (P starting before the
-            # T has ended).
-            frac = (sm - base) / ext
-            lows = np.minimum.accumulate(frac)
-            up   = np.flatnonzero(frac - lows > max(0.1, 3.0 * noise_sd / abs(ext)))
-            if len(up):
-                i_end = i_pk + int(np.argmin(frac[:int(up[0]) + 1]))
-                if i_end <= i_pk + 2:
-                    i_end = i_hi
-        if stop_ms is not None and np.isfinite(stop_ms) and i_pk + 2 < _idx(stop_ms) < i_end:
-            i_end = _idx(stop_ms)
-        if fit_smoothed:
-            # The line through the times the 4 ms moving average first falls
-            # through each T_PLAN_LEVELS fraction of the phase (see _edge):
-            # a line fitted on the samples of the 30-70 % band took a small
-            # plateau in it for the slope (T end 25 ms late on 248).
-            # The phase amplitude is that moving average's at the peak: sm,
-            # edge-padded at the peak, weighs the peak sample alone, and a
-            # noise spike there put 85 % of it out of the trace's reach (no
-            # T end on a tenth of the 248 medians).
-            sg = np.sign(ext)
-            ma = sg * (_moving_average(mb, max(1, int(round(4.0 / dt_ms))))[i_pk:i_end + 1]
-                       - base)
-            e = (_edge(bt[i_pk:i_end + 1], ma, float(ma[0]), float(bt[i_pk]),
-                       float(bt[i_end])) if ma[0] > 0 else None)
-            t_off = float("nan")
-            if e is not None:
-                fit = np.polyfit(np.asarray(T_PLAN_LEVELS), e, 1)
-                bent = np.max(np.abs(np.polyval(fit, np.asarray(T_PLAN_LEVELS)) - e))
-                if line_tol is None or bent <= line_tol:
-                    t_off = float(fit[1])
-        else:
-            t_off = edge_baseline_crossing(bt[i_pk:i_end + 1], mb[i_pk:i_end + 1],
-                                           base, ext, dt_ms, smooth_ms=4.0)
-        if not np.isfinite(t_off) or t_off <= t_peak_ms or t_off > float(bt[i_hi]):
-            return float("nan")
-        return float(t_off)
-
-    small_phase = [False]      # set by _t_phases, read by _t_plan_of
-
-    def _t_phases(t_peak_ms: float, lo_ms: float, hi_ms: float,
-                  base: float, noise: float) -> "tuple[float, float, float]":
-        """(first phase peak, last phase peak, end of the last phase's run)
-        in ms of the T wave whose largest phase peaks at *t_peak_ms*, phases
-        searched between *lo_ms* and *hi_ms* (the T search span), *noise*
-        the SD of the 4 ms moving average; NaN when the T end is ambiguous.
-        At most two phases: the largest one, and the run of the other sign
-        right before it or, failing that, right after it (see T_PHASE_FRAC).
-        The one before is tried first, so a T whose two phases are of
-        similar size gives the same pair whichever of them is the larger.
-        The run ends at the trace's first return through the baseline: the
-        last phase's edge stops there, not on a later noise trough of the
-        same sign (which, deeper than a low phase, took the edge line)."""
-        nan_ = float("nan")
-        v = _moving_average(mb, max(1, int(round(4.0 / dt_ms)))) - base
-        pos, starts, ends, amps, peaks, k = _t_runs(v, lo_ms, hi_ms, t_peak_ms)
-        a_main = float(amps[k])
-        if a_main <= 0:
-            return t_peak_ms, t_peak_ms, nan_
-
-        def _end(j: int) -> float:
-            return float(bt[min(n - 1, int(ends[j]))])
-        is_phase = max(T_PHASE_FRAC * a_main, T_PHASE_NOISE_X * noise)
-        # A run too small to be told from noise is no phase only when a
-        # phase big enough to count would have been told from it: under more
-        # noise it may be a phase the noise hides (ambiguous), and calling it
-        # absent made the T monophasic on some medians, biphasic on others.
-        keep = amps >= (max(T_PHASE_ABSENT_FRAC * a_main, T_PHASE_ABSENT_NOISE_X * noise)
-                        if T_PHASE_FRAC * a_main >= T_PHASE_NOISE_X * noise
-                        else T_PHASE_ABSENT_FRAC * a_main)
-
-        def _side(step: int) -> str:
-            j = k + step
-            while 0 <= j < len(amps) and not keep[j]:
-                j += step
-            if not 0 <= j < len(amps) or pos[starts[j]] == pos[starts[k]]:
-                return "none"
-            gap = (starts[k] - ends[j]) if step < 0 else (starts[j] - ends[k])
-            if (gap * dt_ms > T_PHASE_GAP_MS
-                    or not lo_ms - T_PHASE_EDGE_MS <= bt[peaks[j]] <= hi_ms):
-                return "none"
-            if amps[j] >= is_phase:
-                return "phase"
-            # Ambiguous by its size (not only hidden by the noise).
-            small_phase[0] = small_phase[0] or bool(amps[j] < T_PHASE_FRAC * a_main)
-            return "ambiguous"
-
-        def _next(step: int) -> int:
-            j = k + step
-            while not keep[j]:
-                j += step
-            return j
-
-        before = _side(-1)
-        if before == "phase":
-            return float(bt[peaks[_next(-1)]]), t_peak_ms, _end(k)
-        if before == "ambiguous":
-            return nan_, nan_, nan_
-        after = _side(+1)
-        if after == "phase":
-            j = _next(+1)
-            return t_peak_ms, float(bt[peaks[j]]), _end(j)
-        if after == "ambiguous":
-            return nan_, nan_, nan_
-        return t_peak_ms, t_peak_ms, _end(k)
-
-    def _t_runs(v: "np.ndarray", lo_ms: float, hi_ms: float,
-                t_peak_ms: float) -> tuple:
-        """Sign runs of *v* (the 4 ms moving average against the baseline):
-        (positive?, start, end [exclusive], amplitude, peak index) of each.
-        A run whose peak is outside the T search span *lo_ms* -
-        T_PHASE_EDGE_MS .. *hi_ms* is no T phase (amplitude 0), except the
-        one holding the T peak *t_peak_ms*, whose amplitude and peak are the
-        T peak's: a J/ST dip of the same sign with no zero crossing before a
-        - then + T shares its run, and the second phase was compared with
-        the dip."""
-        pos = v > 0
-        cut = np.flatnonzero(pos[1:] != pos[:-1]) + 1
-        starts, ends = np.r_[0, cut], np.r_[cut, n]          # [start, end)
-        peaks = np.array([a + int(np.argmax(np.abs(v[a:b])))
-                          for a, b in zip(starts, ends)])
-        amps = np.abs(v[peaks])
-        amps[(bt[peaks] < lo_ms - T_PHASE_EDGE_MS) | (bt[peaks] > hi_ms)] = 0.0
-        k = int(np.searchsorted(ends, _idx(t_peak_ms), side="right"))
-        peaks[k] = _idx(t_peak_ms)
-        amps[k] = abs(v[peaks[k]])
-        return pos, starts, ends, amps, peaks, k
-
-    def _t_plan_of(t_first: float, t_last: float, base: float) -> dict:
-        """The phase plan (``t_plan_out``) of the T phases _t_phases found:
-        peak time and sign of the first and the last phase, and how many
-        phases (1 or 2); ``{"ambiguous": True}`` when the T end was, with
-        ``"small_phase": True`` when a second phase is there but between
-        T_PHASE_ABSENT_FRAC and T_PHASE_FRAC of the first."""
-        if not (np.isfinite(t_first) and np.isfinite(t_last)):
-            return ({"ambiguous": True, "small_phase": True} if small_phase[0]
-                    else {"ambiguous": True})
-        v = _moving_average(mb, max(1, int(round(4.0 / dt_ms)))) - base
-        return {"phases": 1 if t_last == t_first else 2,
-                "first_ms": float(t_first), "first_sign": 1 if v[_idx(t_first)] >= 0 else -1,
-                "last_ms": float(t_last), "last_sign": 1 if v[_idx(t_last)] >= 0 else -1}
-
-    def _t_from_plan(plan: dict, lo_ms: float, hi_ms: float,
-                     base: float, noise: float) -> "tuple[float, float]":
-        """(T peak, T end) in ms of a beat whose T phases follow *plan* (that
-        of the median of the beats around it, ``t_plan``), found on this
-        beat's 4 ms moving average by least squares (``_fit_lag``): first
-        the lag of the plan's whole T (its phases together, within
-        +-T_PLAN_SHIFT_MS), then that of each phase alone within
-        T_PLAN_REFINE_MS of it. The T end is the plan's (its last-phase edge
-        line meeting the baseline) moved by the lag of the last phase, or
-        of the whole T when the last phase alone is not told from noise; the
-        T peak is this beat's extremum inside the first phase so moved.
-        Fitted on every sample of the T, the lag does not take the slope of
-        a 3-8-sample edge from the noise (a line through the 30-70 % band
-        spread the T end over 15 ms on a low T; an edge read at fixed
-        levels lost most rows of a low phase once the noise reached ~1.7 x
-        that of 248). A T that widens faster than the plan follows is read
-        at ~3/4 of its line-end change, a shift in full. NaN for both when
-        the plan is ambiguous or the whole T is not told from noise; NaN T
-        end when this beat clearly lacks the last phase (T_PLAN_ABSENT_GAIN)
-        or past *hi_ms*."""
-        nan_ = float("nan")
-        if plan.get("ambiguous") or not plan.get("phases"):
-            return nan_, nan_
-        v = _moving_average(mb, max(1, int(round(4.0 / dt_ms)))) - base
-        g_t, g_v = (np.asarray(plan[k], dtype=float) for k in ("edge_t", "edge_v"))
-        runs = [_plan_run(g_t, g_v, float(plan[k + "_ms"]), int(plan[k + "_sign"]))
-                for k in ("first", "last")]
-        if runs[0] is None or runs[1] is None:
-            return nan_, nan_
-        span = np.arange(-T_PLAN_SHIFT_MS, T_PLAN_SHIFT_MS + 1e-9, T_PLAN_LAG_STEP_MS)
-        whole = _fit_lag(v, g_t[runs[0][0]:runs[1][1] + 1],
-                         g_v[runs[0][0]:runs[1][1] + 1], noise, span)[0]
-        if whole is None:
-            return nan_, nan_
-        # Each phase alone within T_PLAN_REFINE_MS of the whole T's lag: the
-        # first one for the T peak, the last one for the T end.
-        span_r = whole + span[np.abs(span) <= T_PLAN_REFINE_MS]
-        ja, jb = runs[0]
-        one = _fit_lag(v, g_t[ja:jb + 1], g_v[ja:jb + 1], noise, span_r)[0]
-        lag_first = whole if one is None else one
-        ja, jb = runs[1]
-        seg = g_t[ja:jb + 1], g_v[ja:jb + 1]
-        one, gain, sd = _fit_lag(v, *seg, noise, span_r)
-        absent = False
-        if one is None:
-            # Not told from noise alone: the whole T's lag, unless this beat
-            # clearly lacks the phase (its gain there under
-            # T_PLAN_ABSENT_GAIN by 2 SD): no T end then.
-            _l, gain, sd = _fit_lag(v, *seg, noise, np.array([whole]))
-            absent = bool(gain + 2.0 * sd < T_PLAN_ABSENT_GAIN)
-        lags = [lag_first, whole if one is None else one]
-        f_sign = int(plan["first_sign"])
-        i0 = _idx(float(g_t[runs[0][0]]) + lags[0])
-        i1 = _idx(float(g_t[runs[0][1]]) + lags[0])
-        t_pk = (float(bt[i0 + int(np.argmax(f_sign * v[i0:i1 + 1]))])
-                if i1 >= i0 else float(plan["first_ms"]) + lags[0])
-        t_end = float(plan["end_ms"]) + lags[1]
-        return t_pk, (t_end if t_pk < t_end <= hi_ms and not absent else nan_)
-
-    def _plan_run(g_t: "np.ndarray", g_v: "np.ndarray", t_ref: float,
-                  sign: int) -> "Optional[tuple[int, int]]":
-        """First and last index of the run of sign *sign* of the plan trace
-        *g_v* holding *t_ref* (a phase peak); None when there is none."""
-        sg = sign * g_v
-        j = int(np.argmin(np.abs(g_t - t_ref)))
-        if sg[j] <= 0:
-            return None
-        ja, jb = j, j
-        while ja > 0 and sg[ja - 1] > 0:
-            ja -= 1
-        while jb < len(sg) - 1 and sg[jb + 1] > 0:
-            jb += 1
-        return (ja, jb) if jb - ja >= 2 else None
-
-    def _fit_lag(v: "np.ndarray", tt: "np.ndarray", gg: "np.ndarray", noise: float,
-                 lags: "np.ndarray") -> "tuple[Optional[float], float, float]":
-        """(lag, gain, gain SD): the lag among *lags* (ms) at which the plan
-        segment *gg* (times *tt*) moved fits this beat's moving average *v*
-        best in least squares, at the plan's own amplitude (with a free gain
-        the fit went to the flat baseline after the T, gain ~0; by
-        correlation alone onto the R wave), and this beat's least-squares
-        gain on the segment so moved, with its SD from *noise* (the SD of a
-        4 ms moving average). Lag None when it is at the edge of a span of
-        lags (the fit lies outside it) or the gain is under T_PLAN_SNR
-        times its SD."""
-        nan_ = float("nan")
-        x = np.interp(tt[None, :] + lags[:, None], bt, v, left=np.nan, right=np.nan)
-        res = np.sum((x - gg[None, :]) ** 2, axis=1)
-        e = float(gg @ gg)
-        if not np.isfinite(res).any() or e <= 0:
-            return None, nan_, nan_
-        k = int(np.nanargmin(res))
-        # The moving average's noise is correlated over its w samples
-        # (triangular autocorrelation).
-        w = max(1, int(round(4.0 / dt_ms)))
-        ac = np.correlate(gg, gg, "full")
-        rho = np.clip(1.0 - np.abs(np.arange(-(len(gg) - 1), len(gg))) / w, 0.0, None)
-        sd = noise * np.sqrt(max(float(ac @ rho), 0.0)) / e
-        gain = float(x[k] @ gg) / e
-        if (len(lags) > 1 and k in (0, len(lags) - 1)) or not gain >= T_PLAN_SNR * sd:
-            return None, gain, sd
-        return float(lags[k]), gain, sd
-
-    def _descend(t0: "Optional[float]", edge_ms: float, step: int) -> "Optional[float]":
-        """*t0* moved downhill (on a ~1 ms moving average) in direction
-        *step* while it sits on the window edge *edge_ms*, at most
-        _QRS_MAX_WALK_MS; unchanged otherwise."""
-        if t0 is None or abs(t0 - edge_ms) > dt_ms:
-            return t0
-        sm = _moving_average(mb, max(1, int(round(1.0 / dt_ms))))
-        k = _idx(t0)
-        stop = k + step * int(round(_QRS_MAX_WALK_MS / dt_ms))
-        while 0 < k < n - 1 and k != stop and sm[k + step] < sm[k]:
-            k += step
-        return float(bt[k])
-
-    def _clamp(v: "Optional[float]", lo: float, hi: float) -> float:
-        if v is None or not np.isfinite(v):
-            return float("nan")
-        return float(np.clip(v, lo, hi))
+    if len(bt) < 10:
+        return {k: float("nan") for k in _LANDMARK_KEYS}
+    bw = _Beat(bt, mb)
+    bt0, bt1 = bw.t0, bw.t1
 
     # ── Template search windows ──────────────────────────────────────────
-    def _win(key: str) -> "tuple[float, float]":
-        c, h = template.landmarks.get(key, WaveTemplate.DEFAULTS[key])
-        return c - h, c + h
-
-    q_lo, q_hi   = _win("Q_peak")
-    s_lo, s_hi   = _win("S_peak")
-    p_lo, p_hi   = _win("P_peak")
-    j_lo, j_hi   = _win("J_peak")
-    t_lo, t_hi   = _win("T_peak")
-    _,     to_hi = _win("T_offset")
+    q_lo, q_hi   = _template_window(template, "Q_peak")
+    s_lo, s_hi   = _template_window(template, "S_peak")
+    p_lo, p_hi   = _template_window(template, "P_peak")
+    j_lo, j_hi   = _template_window(template, "J_peak")
+    t_lo, t_hi   = _template_window(template, "T_peak")
+    _,     to_hi = _template_window(template, "T_offset")
 
     # ── Detect Q and S (minima near R) ────────────────────────────────────
-    bt0, bt1 = float(bt[0]), float(bt[-1])
-
     # Q is searched strictly before R and S strictly after it: the default
     # windows straddle R (so a narrow Q/S is not missed) and, unrestricted,
     # the Q minimum could land on the S trough (or vice versa) and be
     # clamped onto R, which collapsed QRS and the QRS onset onto R.
-    q_t = _extremum(q_lo, min(q_hi, -0.5), polarity=-1)
-    s_t = _extremum(max(s_lo, 0.5), s_hi, polarity=-1)
+    q_t = bw.extremum(q_lo, min(q_hi, -0.5), polarity=-1)
+    s_t = bw.extremum(max(s_lo, 0.5), s_hi, polarity=-1)
     # A minimum on the OUTER edge of its window is a wave still falling
     # beyond it (a wide QRS, or a window narrowed to another recording by
     # "Refine from delineation"): follow it down to its real nadir, else
     # the QRS onset / J point are walked from a point on the wrong edge.
-    q_t = _descend(q_t, q_lo, -1)
-    s_t = _descend(s_t, s_hi, +1)
+    q_t = _descend(bw, q_t, q_lo, -1)
+    s_t = _descend(bw, s_t, s_hi, +1)
 
     # ── Detect J wave (positive hump right after S, before T) ────────────
     # J wave is the early-repolarization hump common in mouse ECG.
@@ -1753,7 +2120,7 @@ def detect_waves_on_beat(
     j_search_hi = min(j_hi, t_lo - 2.0)   # never overlap T search
     j_t: "Optional[float]" = None
     if j_search_hi > j_search_lo + 2:
-        j_t = _extremum(j_search_lo, j_search_hi, polarity=1)
+        j_t = bw.extremum(j_search_lo, j_search_hi, polarity=1)
 
     # ── QRS onset / offset (J point) ──────────────────────────────────────
     # PR-segment baseline found on the beat itself (pr_baseline_window), not
@@ -1783,287 +2150,35 @@ def detect_waves_on_beat(
     if np.isfinite(qon_t):
         p_hi = min(p_hi, qon_t - 2.0)
 
-    # ── Detect P wave (robust multi-step) ────────────────────────────────
-    #
-    # Mouse P waves are small, often only 5–20 % of R amplitude, and sit on
-    # top of the decaying T wave (TP segment is short at high heart rates).
-    # Strategy:
-    #  1. Reference level: the PR-segment baseline (pr_baseline_window, found
-    #     above from the QRS side), noise from that segment's residual. A
-    #     "TP segment" 3-35 ms before the P window was used before: at RR
-    #     <= ~120 ms it lies on the previous beat's T wave (the beat window
-    #     reaches 70 % of the RR back), so the T level was subtracted, the
-    #     flat TP stretch read as a negative P and its slope as noise (PR
-    #     60 ms instead of 42 at RR 120). The TP segment is kept only as
-    #     the fallback when the beat has no PR baseline.
-    #  2. Search from the previous beat's T peak (*p_search_from_ms*) at the
-    #     earliest: at RR <= ~100 ms that T peak is inside the P window.
-    #  3. SG-smooth the P search segment to suppress high-frequency noise
-    #     before peak picking.
-    #  4. scipy find_peaks, both polarities, minimum prominence; keep the
-    #     candidate of largest prominence among those whose amplitude above
-    #     the reference exceeds the noise threshold. Prominence, not
-    #     amplitude: a P riding on the previous T's tail stands out of it,
-    #     while a noise wiggle on that tail is high but not prominent.
-    #     None in the P window: a stricter search before it (very long PR).
-    #  5. No candidate: NaN. The former fallbacks (the corrected extremum
-    #     with a 1.2 x local-SD threshold, then the plain window maximum)
-    #     only ever returned a window edge or a noise wiggle -- a real P is
-    #     a find_peaks candidate -- and turned a T tail or noise into a P,
-    #     hence a false PR (and AV-delay events) at high heart rates.
-
-    from scipy.signal import find_peaks as _fp
-
-    # savgol_filter(mode="interp") without recomputing its coefficients and
-    # edge fits on each of the three calls per beat (half of the time).
-    from ecg.core.filtering import savgol_smooth as _sg_filt
-
-    # Peaks are picked on the whole stretch from the previous T peak (or the
-    # beat-window start) to p_hi, then kept inside the P window: a P peak on
-    # the window's edge is still a local maximum, a wave only entering the
-    # window across its edge is not.
-    ctx_lo = bt0
-    if p_search_from_ms is not None and np.isfinite(p_search_from_ms):
-        ctx_lo = max(ctx_lo, float(p_search_from_ms))
-    p_lo = max(p_lo, ctx_lo)
-
-    # 1. Reference level and noise: PR segment, else the old TP segment.
-    if np.isfinite(pr_lo):
-        i_b0, i_b1 = _idx(pr_lo), _idx(pr_hi) + 1
-        pre_baseline = float(np.median(mb[i_b0:i_b1]))
-        tp_rms = float(np.std(mb[i_b0:i_b1]))
-    else:
-        tp_lo = max(bt0, p_lo - 35.0)
-        tp_hi = p_lo - 3.0
-        pre_baseline = _baseline(tp_lo, tp_hi)
-        tp_rms = float(np.std(mb[max(0, _idx(tp_lo)): max(1, _idx(tp_hi))]))
-    # Noise SD of the whole beat window from its high-frequency residual
-    # (robust MAD, so the QRS does not count; / 0.89 = the residual's share
-    # of white noise for an 11-sample cubic SG): the PR segment is only
-    # 6 ms, chosen as the flattest, so its SD alone underestimates noise and
-    # let noise wiggles pass for a P wave.
-    noise_sd = 0.0
-    if n >= 15:
-        try:
-            resid = mb - _sg_filt(mb, window_length=11, polyorder=3, mode="interp")
-            noise_sd = 1.4826 * float(np.median(np.abs(resid - np.median(resid)))) / 0.89
-        except Exception:
-            noise_sd = 0.0
-    # minimum P amplitude above baseline
-    snr_thresh = max(tp_rms * 1.8, noise_sd * 3.0, 0.008)
-
-    # 3. SG-smooth the P search segment (reduce noise sensitivity)
-    i_p0, i_p1 = _window(ctx_lo, p_hi)
-    i_lo_p     = _idx(p_lo)
-    seg_raw = mb[i_p0:i_p1] - pre_baseline
-    n_seg = len(seg_raw)
-
-    if n_seg >= 9:
-        win_sg = min(n_seg if n_seg % 2 == 1 else n_seg - 1, 11)
-        win_sg = max(win_sg, 5)
-        try:
-            seg_smooth = _sg_filt(seg_raw, window_length=win_sg,
-                                   polyorder=3, mode="interp")
-        except Exception:
-            seg_smooth = seg_raw
-    else:
-        seg_smooth = seg_raw
-
-    # 4. Both polarities; the most prominent candidate above the noise
-    p_t: "Optional[float]" = None
-
-    if n_seg >= 3 and p_hi > p_lo:
-        prom_min = max(snr_thresh * 0.6, 0.003)
-        min_dist_samples = max(1, int(4.0 / dt_ms))  # 4 ms min peak separation
-
-        best_prom = 0.0
-        for sign in (1, -1):
-            peaks, props = _fp(sign * seg_smooth, prominence=prom_min,
-                               distance=min_dist_samples)
-            for pk_idx, prom in zip(peaks, props.get("prominences", [])):
-                if i_p0 + pk_idx < i_lo_p:          # before the P window
-                    continue
-                # A negative candidate must clearly beat the upright one: the
-                # trough between T and P (band-pass undershoot) is as
-                # prominent as the P itself.
-                if sign < 0 and p_t is not None and prom < 2.0 * best_prom:
-                    continue
-                if abs(float(seg_smooth[pk_idx])) >= snr_thresh and prom > best_prom:
-                    best_prom = float(prom)
-                    p_t = float(bt[i_p0 + pk_idx])
-
-        # A very long PR (> ~70 ms: first-degree AV block) puts the P peak
-        # before the template window. Only with the previous T peak known, so
-        # that it cannot be taken for the P, and upright and well above the
-        # noise, since a false long PR raises a false AV-delay event.
-        if p_t is None and ctx_lo > bt0 - 1.0 and p_search_from_ms is not None:
-            peaks, props = _fp(seg_smooth, prominence=2.0 * prom_min,
-                               distance=min_dist_samples)
-            for pk_idx, prom in zip(peaks, props.get("prominences", [])):
-                if (i_p0 + pk_idx < i_lo_p and prom > best_prom
-                        and float(seg_smooth[pk_idx]) >= snr_thresh):
-                    best_prom = float(prom)
-                    p_t = float(bt[i_p0 + pk_idx])
-            if p_t is not None:
-                p_lo = min(p_lo, p_t)
-    # 5. No candidate: no P wave (NaN P peak, P onset and PR).
+    # ── P wave ────────────────────────────────────────────────────────────
+    p = _find_p_wave(bw, p_lo, p_hi, pr_lo, pr_hi, p_search_from_ms)
+    p_t, p_lo = p.p_t, p.p_lo
 
     # Reference level for P onset and T end: the PR-segment baseline, the
     # one QRS onset and the J point are measured against.
-    pr_base = (float(np.median(mb[_idx(pr_lo):_idx(pr_hi) + 1]))
+    pr_base = (float(np.median(mb[bw.idx(pr_lo):bw.idx(pr_hi) + 1]))
                if np.isfinite(pr_lo) else None)
 
     # ── P onset ───────────────────────────────────────────────────────────
     # An interval end point like QRS onset and T end: not clamped to the
     # P_onset template window (which capped it ~9 ms before the P peak with
     # the defaults and cut long PRs short), NaN when it cannot be placed.
-    po_t = (_p_onset(p_t, pr_base if pr_base is not None else pre_baseline,
-                     snr_thresh)
+    po_t = (_p_onset(bw, p_t, pr_base if pr_base is not None else p.pre_baseline,
+                     p.snr_thresh, p_onset_biphasic)
             if p_t is not None else float("nan"))
 
-    # ── Where the next beat's P wave starts ───────────────────────────────
-    # At mouse heart rates above ~450 bpm the template's T-peak window (to
-    # ~78 ms) reaches the next beat's P wave, and that P's first deflection
-    # was taken as the T (T peak ~70 ms, QT ~85 ms at RR 120 ms). The next P
-    # has this beat's P shape: it starts at the next R plus this beat's P
-    # start -- the first sample, within NEXT_P_SPAN_MS before the P peak,
-    # where the 2 ms average departs from the reference by a quarter of the P
-    # amplitude (a biphasic P's leading trough included). The T PEAK is not
-    # searched past it; the T end is left to the trailing-edge rules below
-    # (a T that ends after the next P has started keeps its QT).
-    t_peak_cap = float("inf")
-    if next_r_ms is not None and np.isfinite(next_r_ms) and p_t is not None:
-        dev = _moving_average(mb, max(1, int(round(2.0 / dt_ms)))) - pre_baseline
-        i_pk = _idx(p_t)
-        amp = abs(float(dev[i_pk]))
-        i0 = _idx(p_t - NEXT_P_SPAN_MS)
-        if amp > 0 and i_pk > i0:
-            over = np.flatnonzero(np.abs(dev[i0:i_pk + 1]) >= 0.25 * amp)
-            p_start = float(bt[i0 + int(over[0])]) if len(over) else float(p_t)
-            t_peak_cap = float(next_r_ms) + p_start
-
-    # ── Detect T wave (starts after J, or after S + gap) ─────────────────
-    # Starting after J prevents the J hump from being selected as T.
-    # A T-peak window cut short by the next P slides earlier by as much: at
-    # RR ~85 ms the T peaks before the template window even starts (~26 ms).
-    if t_peak_cap < t_hi:
-        t_lo = max(5.0, t_lo - (t_hi - t_peak_cap))
-        t_hi = t_peak_cap
-    t_lo_eff = max(t_lo, (j_t + 5.0) if j_t is not None else t_lo)
-    # Local extrema from there to the end of the beat window, against the
-    # PR-segment reference. Extrema, not the largest sample: a T smaller than
-    # the next beat's P wave lost to it, and to the J tail at the window start.
-    i_t0   = _idx(min(t_lo_eff, (j_t + 5.0) if j_t is not None else t_lo_eff))
-    t_seg  = mb[i_t0:] - pre_baseline
-    t_sm   = t_seg
-    t_cand: "list[tuple[float, int, float, int]]" = []     # time, sign, prom, i
-    t_stop = bt1 + 1.0
-    if len(t_seg) >= 5:
-        w_t = max(5, int(round(5.0 / dt_ms)) | 1)
-        if len(t_seg) >= w_t:
-            t_sm = _sg_filt(t_seg, window_length=w_t, polyorder=3, mode="interp")
-        prom_t = max(snr_thresh * 0.6, 0.003)
-        for sign in (1, -1):
-            peaks, props = _fp(sign * t_sm, prominence=prom_t)
-            t_cand += [(float(bt[i_t0 + k]), sign, float(pr), int(k))
-                       for k, pr in zip(peaks, props["prominences"])
-                       if sign * t_sm[k] > 0]
-        t_cand.sort()
-        # The next beat's P wave: the latest extremum of this beat's P
-        # polarity inside the next beat's P window (the largest one there may
-        # be this beat's T at RR <= ~100 ms; noise wiggles are much smaller).
-        # Alone, it is that P only in the second half of the RR, else it is
-        # the T. The T search stops at the foot of that P.
-        if next_r_ms is not None and np.isfinite(next_r_ms):
-            p_lo0, p_hi0 = _win("P_peak")
-            if p_t is not None:                 # this beat's own long PR
-                p_lo0 = min(p_lo0, p_t - 5.0)
-            p_sign = -1 if p_t is not None and seg_smooth[_idx(p_t) - i_p0] < 0 else 1
-            in_p = [c for c in t_cand if c[1] == p_sign
-                    and next_r_ms + p_lo0 <= c[0] <= next_r_ms + p_hi0]
-            if in_p:
-                top = max(c[2] for c in in_p)
-                nxt = [c for c in in_p if c[2] >= 0.5 * top][-1]
-                if nxt[0] >= 0.5 * next_r_ms or any(c[0] < nxt[0] for c in t_cand):
-                    v = p_sign * t_sm
-                    k = low = nxt[3]
-                    while (k > 0 and v[k - 1] < v[low] + noise_sd
-                           and v[k - 1] > 0.1 * v[nxt[3]]):
-                        k -= 1
-                        if v[k] < v[low]:
-                            low = k
-                    t_stop = float(bt[i_t0 + low])
-    t_cand = [c for c in t_cand if t_lo_eff <= c[0] < t_stop and c[0] <= t_hi]
-    # The largest sample unless an extremum comes close to it: alone it is a
-    # wave's flank on the window edge, against which a noise wiggle is no T.
-    t_t, _ = _abs_extremum(t_lo_eff, min(t_hi, t_stop))
-    if t_cand and np.isfinite(t_t):
-        best = max(t_cand, key=lambda c: abs(t_sm[c[3]]))
-        if abs(t_sm[best[3]]) >= 0.5 * abs(mb[_idx(t_t)] - pre_baseline):
-            t_t = best[0]
-    # Noise-floor gate: _abs_extremum always returns the largest-magnitude
-    # sample in its window, even on a flat/noisy segment with no real T
-    # wave -- unlike the P-wave detector above, which rejects a candidate
-    # below its local SNR threshold. Reuses the same reference level / noise
-    # estimate (pre_baseline, tp_rms: the PR segment) computed for the P
-    # wave, since both represent this beat's general baseline noise level. A rejected
-    # T-peak surfaces as NaN in QT/QTc rather than a spurious value.
-    if np.isfinite(t_t):
-        t_amp = float(mb[_idx(t_t)] - pre_baseline)
-        t_noise_floor = max(tp_rms * 1.5, 0.006)
-        if abs(t_amp) < t_noise_floor:
-            t_t = float("nan")
+    # ── T peak, up to where the next beat's P wave starts ────────────────
+    t_peak_cap = _next_p_cap(bw, p, next_r_ms)
+    tp = _find_t_peak(bw, template, t_lo, t_hi, j_t, p, next_r_ms, t_peak_cap)
+    t_lo, t_hi = tp.t_lo, tp.t_hi
 
     # ── T offset ──────────────────────────────────────────────────────────
     # Searched up to the later of the template's and the default T-end
     # window ends (within the beat): a refined template, narrowed to one
     # recording's spread, must not cut a longer QT short in another.
     to_end = min(bt1, max(to_hi, sum(WaveTemplate.DEFAULTS["T_offset"])))
-    # Reference level: the PR-segment baseline (pr_base, above). The end of
-    # the beat window is still inside the T wave at high mouse heart rates,
-    # so a baseline taken there moved the T end.
-    t_last, t_stop_edge = t_t, None
-    # No T phase in the next beat's P wave either (t_peak_cap): its leading
-    # trough is not the T's second phase.
-    phase_hi = t_peak_cap
-    biphasic = t_phase_noise is not None
-    t_noise_ = max(0.0, float(t_phase_noise)) if biphasic else 0.0
-    t_base = pr_base
-    if biphasic and pr_base is not None:
-        # On a rolling median, the flatness-weighted PR level: the T end of
-        # a low phase moves ~1.7 ms per 0.03 of baseline (pr_baseline_level).
-        lvl = pr_baseline_level(bt, mb, q_t)
-        t_base = lvl if np.isfinite(lvl) else pr_base
-    if biphasic and t_plan is not None and t_base is not None:
-        # The phase plan of the beats around: the same phase ends the T on
-        # neighbouring rows, whatever the noise of the row (_t_from_plan).
-        t_t, to_t = _t_from_plan(t_plan, t_lo_eff, min(to_end, t_stop, phase_hi),
-                                 t_base, t_noise_)
-    else:
-        if biphasic and np.isfinite(t_t) and t_base is not None:
-            # Biphasic T: its peak is that of the first phase and its end that
-            # of the last one, so that two phases of similar size do not take
-            # turns at being the T (T end jumping by one phase between rows).
-            t_first, t_last, t_stop_edge = _t_phases(
-                t_t, t_lo_eff, min(to_end, t_stop, phase_hi), t_base, t_noise_)
-            if t_plan_out is not None:
-                t_plan_out.update(_t_plan_of(t_first, t_last, t_base))
-            t_t = t_first if np.isfinite(t_first) else t_t
-        to_t   = (_slope_offset(t_last, to_end, t_base, fit_smoothed=biphasic,
-                                stop_ms=t_stop_edge,
-                                line_tol=T_PLAN_LINE_TOL_MS if biphasic else None)
-                  if np.isfinite(t_last) and to_end > t_last else float("nan"))
-        if t_plan_out is not None and t_plan_out.get("phases"):
-            if np.isfinite(to_t):
-                # The T phases on this beat, which each row's are fitted to
-                # (_t_from_plan).
-                v_e = _moving_average(mb, max(1, int(round(4.0 / dt_ms)))) - t_base
-                e0 = _idx(min(t_t, t_last) - 2.0 * T_PLAN_TOL_MS)
-                e1 = _idx(to_t + 2.0 * T_PLAN_TOL_MS) + 1
-                t_plan_out.update(end_ms=float(to_t), edge_t=bt[e0:e1].copy(),
-                                  edge_v=v_e[e0:e1].copy())
-            else:
-                t_plan_out.clear()
+    t_t, to_t = _find_t_end(bw, tp, to_end, t_peak_cap, pr_base, q_t, p.noise_sd,
+                            t_phase_noise, t_plan, t_plan_out)
 
     # Ordering with the P and T peaks (see above).
     if np.isfinite(qon_t) and (qon_t <= ((p_t + 1.0) if p_t is not None else bt0)):
