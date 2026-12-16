@@ -1022,6 +1022,371 @@ def metric_table_prism_frame(table: Any) -> "pd.DataFrame":
     return pd.DataFrame({"Value": values, "Basis n": basis}, index=pd.Index(titles))
 
 
+# ── Prism export: the tables and the project notes ─────────────────────────
+# PrismExporter.build_and_write assembles these, in this order; each builder
+# adds its tables only when its data exists.
+
+class _PrismTables:
+    """The tables of one .pzfx, in order, with each one's X column and
+    whether its index holds row titles (write_pzfx's parallel lists)."""
+
+    def __init__(self) -> None:
+        self.tables:    "dict[str, pd.DataFrame]" = {}
+        self.row_names: "list[bool]"              = []
+        self.x_cols:    "list[str | int]"         = []
+
+    def add(self, name: str, df: "pd.DataFrame",
+            x_col: "str | int" = 0, row_name: bool = False) -> None:
+        self.tables[name] = df
+        self.x_cols.append(x_col)
+        self.row_names.append(row_name)
+
+    def add_counts(self, name: str, t: "pd.Series", df_src: "pd.DataFrame",
+                   cols: "list[str]") -> None:
+        """Per-window / per-epoch bookkeeping counts: kept out of the metric
+        XY tables (Prism would plot them as data sets next to HR/SDNN...)
+        and written to a counts table of their own."""
+        present = [c for c in cols if c in df_src.columns]
+        if present:
+            self.add(name, pd.DataFrame({"Time (s)": np.asarray(t, dtype=float),
+                                         **{c: df_src[c].to_numpy() for c in present}}),
+                     x_col="Time (s)")
+
+
+def _prism_rr(out: _PrismTables, results: "AnalysisResults") -> None:
+    """1. RR intervals & HR tachogram (XY).
+
+    Every interval. The RR/HR of an interval excluded from HRV (outside
+    the RR bounds, or spanning a removed beat) is written as a Prism
+    *excluded* value (pzfx's "*" suffix), so Prism shows it but leaves it
+    out of its analyses -- consistent with the app's HRV. The explicit 0/1
+    validity flag goes in its own table: as a Y column here Prism would
+    plot it as a data set next to RR and HR. (pzfx writes every value as
+    str(value) whatever n_digits, which only sets the displayed decimals,
+    so the "*" strings carry the same precision as the plain floats.)"""
+    rr_ts = rr_timeseries(cast(dict, results))
+    rr_df = results.get("rr_df")
+    if not rr_ts.empty:
+        ok = rr_ts["valid"].to_numpy(dtype=bool)
+        t_rr = rr_ts["Time_s"].to_numpy(dtype=float)
+
+        def _mark(values: "pd.Series") -> "list":
+            return [float(v) if keep or not np.isfinite(v) else f"{float(v)!r}*"
+                    for v, keep in zip(values.to_numpy(dtype=float), ok)]
+
+        df = pd.DataFrame({
+            "Time (s)": t_rr,
+            "RR (ms)":  _mark(rr_ts["RR_ms"]),
+            "HR (bpm)": _mark(rr_ts["HR_bpm"]),
+        })
+        out.add("RR Intervals & HR", df, x_col="Time (s)")
+        out.add("RR Intervals — HRV Validity",
+                pd.DataFrame({"Time (s)": t_rr,
+                              "Valid (1 = used for HRV)": ok.astype(int)}),
+                x_col="Time (s)")
+    elif rr_df is not None and not rr_df.empty:
+        df = rr_df[["Time_s", "RR_ms", "HR_bpm"]].copy()
+        df.columns = pd.Index(["Time (s)", "RR (ms)", "HR (bpm)"])
+        out.add("RR Intervals & HR", df, x_col="Time (s)")  # type: ignore[arg-type]
+
+
+def _add_value_table(out: _PrismTables, name: str, rows: "dict[str, float]") -> None:
+    """A Column table of one value per row title, when there is any."""
+    if rows:
+        df = pd.DataFrame({"Value": rows.values()},
+                          index=pd.Index(list(rows.keys())))
+        out.add(name, df, x_col=0, row_name=True)
+
+
+def _prism_hrv_time(out: _PrismTables, results: "AnalysisResults") -> None:
+    """2. HRV time-domain summary (Column with row titles)."""
+    hrv_t = results.get("hrv_time")
+    if hrv_t is None or hrv_t.empty:
+        return
+    key_map = [
+        ("HRV_MeanNN",   "MeanNN (ms)"),
+        ("HRV_SDNN",     "SDNN (ms)"),
+        ("HRV_RMSSD",    "RMSSD (ms)"),
+        ("HRV_pNN6",     "pNN6 (%)"),
+        ("HRV_pNN50",    "pNN50 (%)"),
+        ("HRV_CVNN",     "CVNN"),
+        ("HRV_MedianNN", "MedianNN (ms)"),
+        ("HRV_MadNN",    "MadNN (ms)"),
+        ("HRV_IQRNN",    "IQRNN (ms)"),
+    ]
+    _add_value_table(out, "HRV — Time Domain", {
+        label: float(hrv_t[col].values[0])
+        for col, label in key_map
+        if col in hrv_t.columns
+        and pd.notna(hrv_t[col].values[0])
+        and pd.api.types.is_float_dtype(hrv_t[col])
+    })
+
+
+def _prism_hrv_freq(out: _PrismTables, results: "AnalysisResults") -> None:
+    """3. HRV frequency-domain summary (Column)."""
+    hrv_f = results.get("hrv_freq")
+    if hrv_f is None or hrv_f.empty:
+        return
+    if hrv_freq_is_legacy(cast(dict, results)):
+        # Older session (nk.hrv_frequency): arbitrary units, LFn = LF / TP.
+        key_map_f = [
+            ("HRV_LF",    "LF (a.u., legacy)"),
+            ("HRV_HF",    "HF (a.u., legacy)"),
+            ("HRV_VLF",   "VLF (a.u., legacy)"),
+            ("HRV_TP",    "Total Power (a.u., legacy)"),
+            ("HRV_LFn",   "LF (% of TP, legacy)"),
+            ("HRV_HFn",   "HF (% of TP, legacy)"),
+            ("HRV_LFHF",  "LF/HF ratio"),
+        ]
+    else:
+        key_map_f = [
+            ("HRV_LF",    "LF (ms²)"),
+            ("HRV_HF",    "HF (ms²)"),
+            ("HRV_VLF",   "VLF (ms²)"),
+            ("HRV_TP",    "Total Power (ms²)"),
+            ("HRV_LFn",   "LF (n.u., %)"),
+            ("HRV_HFn",   "HF (n.u., %)"),
+            ("HRV_LFHF",  "LF/HF ratio"),
+            ("HRV_LFpeak","LF peak (Hz)"),
+            ("HRV_HFpeak","HF peak (Hz)"),
+        ]
+    # LFn / HFn are fractions LF or HF / (LF + HF): shown ×100 (n.u.)
+    _add_value_table(out, "HRV — Frequency Domain", {
+        label: float(hrv_f[col].values[0]) * (100.0 if col in ("HRV_LFn", "HRV_HFn") else 1.0)
+        for col, label in key_map_f
+        if col in hrv_f.columns and pd.notna(hrv_f[col].values[0])
+    })
+
+
+def _prism_hrv_nonlin(out: _PrismTables, results: "AnalysisResults") -> None:
+    """4. HRV non-linear summary (Column)."""
+    hrv_nl = results.get("hrv_nonlin")
+    if hrv_nl is None or hrv_nl.empty:
+        return
+    key_map_nl = [
+        ("HRV_SD1",        "SD1 (ms)"),
+        ("HRV_SD2",        "SD2 (ms)"),
+        ("HRV_SD1SD2",     "SD1/SD2"),
+        ("HRV_S",          "S (ms²)"),
+        ("HRV_SampEn",     "SampEn"),
+        ("HRV_ApEn",       "ApEn"),
+        ("HRV_DFA_alpha1", "DFA α1"),
+        ("HRV_DFA_alpha2", "DFA α2"),
+        ("HRV_PI",         "Porta Index PI (%)"),
+        ("HRV_GI",         "Guzik Index GI (%)"),
+    ]
+    _add_value_table(out, "HRV — Non-Linear", {
+        label: float(hrv_nl[col].values[0])
+        for col, label in key_map_nl
+        if col in hrv_nl.columns and pd.notna(hrv_nl[col].values[0])
+    })
+
+
+_PRISM_INTERVAL_COLS = [
+    ("PR_ms",  "PR (ms)"),
+    ("QRS_ms", "QRS (ms)"),
+    ("QT_ms",  "QT (ms)"),
+    ("QTc_ms", "QTc (ms)"),
+]
+
+
+def _prism_intervals(out: _PrismTables, results: "AnalysisResults") -> None:
+    """5. ECG intervals per beat (OneWay — distributions) and
+    6. their timeline (XY)."""
+    ivl = reported_intervals(results.get("intervals"))
+    if ivl is None or ivl.empty:
+        return
+    ivl_cols = {
+        label: ivl[col].dropna().values
+        for col, label in _PRISM_INTERVAL_COLS
+        if col in ivl.columns and ivl[col].notna().sum() > 0
+    }
+    if ivl_cols:
+        # OneWay: pad shorter columns with NaN so DataFrame is rectangular
+        max_len = max(len(v) for v in ivl_cols.values())
+        df = pd.DataFrame({
+            k: pd.Series(
+                np.pad(np.asarray(v, dtype=float),
+                       (0, max_len - len(v)),
+                       constant_values=np.nan)
+            )
+            for k, v in ivl_cols.items()
+        })
+        # Rows of a rolling median are not one value per beat.
+        out.add("ECG Intervals (rolling median)" if ensemble_short_text(ivl)
+                else "ECG Intervals per Beat", df, x_col=0, row_name=False)
+
+    # analyse_intervals times each beat by its R peak (R_peak_s); it has
+    # no Time_s column, so keying on Time_s alone never wrote this table.
+    t_col = next((c for c in ("Time_s", "R_peak_s") if c in ivl.columns), None)
+    if t_col is None:
+        return
+    tl_cols = {
+        label: ivl[col].fillna(np.nan).values
+        for col, label in _PRISM_INTERVAL_COLS
+        if col in ivl.columns
+    }
+    if tl_cols:
+        tl_df = pd.DataFrame({"Time (s)": ivl[t_col].values, **tl_cols})
+        out.add("ECG Intervals — Timeline", tl_df, x_col="Time (s)")
+
+
+def _prism_rolling(out: _PrismTables,
+                   rolling_hrv_df: "Optional[pd.DataFrame]") -> None:
+    """7. Rolling HRV timeline (XY), its window counts apart."""
+    if rolling_hrv_df is None or rolling_hrv_df.empty:
+        return
+    roll_counts = ["n_beats", "n_valid", "n_excluded", "n_poincare_pairs"]
+    df_r = rolling_hrv_df.drop(
+        columns=[c for c in roll_counts + ["low_n"] if c in rolling_hrv_df.columns])
+    rename = {"t_mid": "Time (s)", "HR": "HR (bpm)",
+              "SDNN": "SDNN (ms)", "RMSSD": "RMSSD (ms)", "pNN6": "pNN6 (%)",
+              "CCD": "CCD (ms)", "SD1_LW": "SD1 robust (ms)",
+              "SD2_LW": "SD2 robust (ms)"}
+    df_r = df_r.rename(columns={k: v for k, v in rename.items()
+                                if k in df_r.columns})
+    out.add("Rolling HRV Timeline", df_r, x_col="Time (s)")
+    if "t_mid" in rolling_hrv_df.columns:
+        out.add_counts("Rolling HRV — Window Counts", rolling_hrv_df["t_mid"],
+                       rolling_hrv_df, roll_counts)
+
+
+def _prism_epochs(out: _PrismTables, epoch_df: "Optional[pd.DataFrame]") -> None:
+    """8. Epoch HRV (XY), its counts apart."""
+    if epoch_df is None or epoch_df.empty:
+        return
+    df_e = epoch_df.copy()
+    df_e.insert(0, "Time (s)",
+                ((df_e["Epoch_start_s"] + df_e["Epoch_end_s"]) / 2).round(2))
+    rename_e = {"HR_mean": "HR (bpm)", "MeanNN": "MeanNN (ms)",
+                "SDNN": "SDNN (ms)", "RMSSD": "RMSSD (ms)"}
+    df_e = df_e.rename(columns={k: v for k, v in rename_e.items()
+                                if k in df_e.columns})
+    # Keep only numeric columns
+    keep = ["Time (s)"] + [c for c in df_e.columns
+                           if c not in ("Epoch_start_s", "Epoch_end_s",
+                                        "N_beats", "N_valid", "N_excluded",
+                                        "Time (s)")
+                           and pd.api.types.is_numeric_dtype(df_e[c])]
+    out.add("Epoch HRV", df_e[keep], x_col="Time (s)")  # type: ignore[arg-type]
+    out.add_counts("Epoch HRV — Counts", df_e["Time (s)"], epoch_df,
+                   ["N_beats", "N_valid", "N_excluded"])
+
+
+def _spwvd_ok(autonomic: Any, autonomic_spwvd: "Optional[dict]") -> bool:
+    """True when the SPWVD LF / HF were computed (tables and notes)."""
+    return (autonomic is not None and isinstance(autonomic_spwvd, dict)
+            and "error" not in autonomic_spwvd
+            and len(np.asarray(autonomic_spwvd.get("t", ()))) > 0)
+
+
+def _has_events(autonomic: Any, event_table: "Optional[pd.DataFrame]") -> bool:
+    """True when event-locked pre / post values go out (tables and notes)."""
+    return (autonomic is not None and event_table is not None
+            and not event_table.empty)
+
+
+def _prism_autonomic(out: _PrismTables, autonomic: Any,
+                     autonomic_spwvd: "Optional[dict]",
+                     event_table: "Optional[pd.DataFrame]") -> None:
+    """9. Autonomic CSI / CPI (XY) and event-locked pre / post (Column)."""
+    if autonomic is not None and len(np.asarray(autonomic.t)):
+        t_a = np.asarray(autonomic.t, dtype=float)
+        step = _decimation_step(len(t_a), PRISM_MAX_SERIES_ROWS)
+        out.add("Autonomic — CSI / CPI", pd.DataFrame({
+            "Time (s)":   t_a[::step],
+            "CSI (a.u.)": np.asarray(autonomic.csi, dtype=float)[::step],
+            "CPI (a.u.)": np.asarray(autonomic.cpi, dtype=float)[::step],
+        }), x_col="Time (s)")
+        out.add("Autonomic — D / SD1 / SD2", pd.DataFrame({
+            "Time (s)": t_a[::step],
+            "D (ms)":   np.asarray(autonomic.d, dtype=float)[::step],
+            "SD1 (ms)": np.asarray(autonomic.sd1, dtype=float)[::step],
+            "SD2 (ms)": np.asarray(autonomic.sd2, dtype=float)[::step],
+        }), x_col="Time (s)")
+    if _spwvd_ok(autonomic, autonomic_spwvd):
+        t_s = np.asarray(autonomic_spwvd["t"], dtype=float)            # type: ignore[index]
+        step_s = _decimation_step(len(t_s), PRISM_MAX_SERIES_ROWS)
+        out.add("Autonomic — LF / HF (SPWVD)", pd.DataFrame({
+            "Time (s)":  t_s[::step_s],
+            "LF (a.u.)": np.asarray(autonomic_spwvd["lf"], dtype=float)[::step_s],  # type: ignore[index]
+            "HF (a.u.)": np.asarray(autonomic_spwvd["hf"], dtype=float)[::step_s],  # type: ignore[index]
+        }), x_col="Time (s)")
+    if not _has_events(autonomic, event_table):
+        return
+    ev = event_table[event_table["valid"].astype(bool)] if "valid" in event_table else event_table  # type: ignore[index, operator]
+    cols_ev: "dict[str, np.ndarray]" = {}
+    for key, label in (("csi", "CSI"), ("cpi", "CPI"), ("hr", "HR (bpm)"),
+                       ("d", "D (ms)"), ("sd1", "SD1 (ms)"), ("sd2", "SD2 (ms)"),
+                       ("lf", "LF"), ("hf", "HF")):
+        if f"{key}_pre" in ev.columns and f"{key}_post" in ev.columns:
+            cols_ev[f"{label} pre"] = ev[f"{key}_pre"].to_numpy(dtype=float)
+            cols_ev[f"{label} post"] = ev[f"{key}_post"].to_numpy(dtype=float)
+    if cols_ev and len(ev):
+        titles = [f"{(str(lab) or 'event')} @ {float(on):.1f} s"
+                  for lab, on in zip(ev.get("label", [""] * len(ev)),
+                                     ev.get("onset_s", np.full(len(ev), np.nan)))]
+        out.add("Event-locked — pre / post (valid events)",
+                pd.DataFrame(cols_ev, index=pd.Index(titles)), x_col=0, row_name=True)
+
+
+def _prism_notes(
+    results: "AnalysisResults", *, subject: str, context_label: str,
+    hrv_window: Any, signal_end_s: "Optional[float]",
+    artifact_report: "Optional[dict]", filter_text: "Optional[str]",
+    qtc_formula: "Optional[str]", signal_crop: "Optional[dict]",
+    premature_summary: "Optional[dict]", autonomic: Any,
+    autonomic_spwvd: "Optional[dict]", event_table: "Optional[pd.DataFrame]",
+    event_params: "Optional[dict]", comparison: Any, left_out: str,
+) -> "pd.DataFrame":
+    """The project notes (Name / Value): subject, context and what is
+    needed to reproduce the tables."""
+    rows: "list[tuple[str, str]]" = [
+        ("Notes", f"ECG Analysis TOM v6 — {subject}"),
+        ("Subject", subject),
+        ("Context", context_label),
+    ]
+    # Same provenance rows as the Excel Cover sheet: window, analysed
+    # duration, filters, RR bounds / exclusions (the HRV tables are
+    # computed on the valid intervals only), artifact correction, QTc
+    # formula, interval definitions / QT variability / wave template.
+    rows += analysis_provenance_rows(
+        cast(dict, results), window=hrv_window, signal_end_s=signal_end_s,
+        artifact_report=artifact_report, filter_text=filter_text,
+        qtc_formula=qtc_formula, signal_crop=signal_crop)
+    # A withheld spectrum leaves no frequency-domain table: say why.
+    freq_withheld = hrv_freq_withheld_reason(cast(dict, results))
+    if freq_withheld:
+        rows.append(("Frequency HRV", f"withheld — {freq_withheld}"))
+    else:
+        _seg = spectrum_segments_text(getattr(results.get("hrv_freq"), "attrs", None))
+        if _seg:
+            rows.append(("Frequency HRV", "spectrum " + _seg))
+    # Premature beats (RR-based): counts, per-hour rates, definition.
+    rows += [(label.strip(), value)
+             for label, value in premature_summary_rows(premature_summary)]
+    # Autonomic tables exported: method, window, ks / kp, rat caveat.
+    if autonomic is not None:
+        sp_params = (dict(autonomic_spwvd.get("params", {}) or {})       # type: ignore[union-attr]
+                     if _spwvd_ok(autonomic, autonomic_spwvd) else None)
+        rows += autonomic_disclosure_rows(
+            dict(autonomic.params), sp_params,
+            event_params if _has_events(autonomic, event_table) else None,
+            hrv_window)
+    if comparison is not None:
+        from ecg.io.segment_export import quality_frame, summary_rows
+        rows += [(f"Compare segments — {label}", value)
+                 for label, value in summary_rows(comparison)
+                 if label not in ("Subject", "File")]
+        rows += [(f"Compare segments — QC {q['Segment']}", str(q["QC"]))
+                 for _i, q in quality_frame(comparison).iterrows()]
+    if left_out:
+        rows.append(("Left out of this export", left_out))
+    return pd.DataFrame({"Name": [n for n, _v in rows],
+                         "Value": [v for _n, v in rows]})
+
+
 class PrismExporter:
     """Pure utility — exports ECG analysis results to GraphPad Prism .pzfx format.
 
@@ -1120,356 +1485,51 @@ class PrismExporter:
         cls._require_pzfx()
         from pzfx import write_pzfx
 
-        tables:    "dict[str, pd.DataFrame]" = {}
-        row_names: "list[bool]"              = []
-        x_cols:    "list[str | int]"         = []
-
-        def _add(name: str, df: "pd.DataFrame",
-                 x_col: "str | int" = 0,
-                 row_name: bool = False) -> None:
-            tables[name]    = df
-            x_cols.append(x_col)
-            row_names.append(row_name)
-
-        # ── 1. RR intervals & HR tachogram (XY) ─────────────────────────
-        # Every interval. The RR/HR of an interval excluded from HRV
-        # (outside the RR bounds, or spanning a removed beat) is written as
-        # a Prism *excluded* value (pzfx's "*" suffix), so Prism shows it
-        # but leaves it out of its analyses -- consistent with the app's
-        # HRV. The explicit 0/1 validity flag goes in its own table: as a Y
-        # column here Prism would plot it as a data set next to RR and HR.
-        # (pzfx writes every value as str(value) whatever n_digits, which
-        # only sets the displayed decimals, so the "*" strings carry the
-        # same precision as the plain floats.)
-        rr_ts = rr_timeseries(cast(dict, results))
-        rr_df = results.get("rr_df")
-        if not rr_ts.empty:
-            ok = rr_ts["valid"].to_numpy(dtype=bool)
-            t_rr = rr_ts["Time_s"].to_numpy(dtype=float)
-
-            def _mark(values: "pd.Series") -> "list":
-                return [float(v) if keep or not np.isfinite(v) else f"{float(v)!r}*"
-                        for v, keep in zip(values.to_numpy(dtype=float), ok)]
-
-            df = pd.DataFrame({
-                "Time (s)": t_rr,
-                "RR (ms)":  _mark(rr_ts["RR_ms"]),
-                "HR (bpm)": _mark(rr_ts["HR_bpm"]),
-            })
-            _add("RR Intervals & HR", df, x_col="Time (s)")
-            _add("RR Intervals — HRV Validity",
-                 pd.DataFrame({"Time (s)": t_rr,
-                               "Valid (1 = used for HRV)": ok.astype(int)}),
-                 x_col="Time (s)")
-        elif rr_df is not None and not rr_df.empty:
-            df = rr_df[["Time_s", "RR_ms", "HR_bpm"]].copy()
-            df.columns = pd.Index(["Time (s)", "RR (ms)", "HR (bpm)"])
-            _add("RR Intervals & HR", df, x_col="Time (s)")  # type: ignore[arg-type]
-
-        # ── 2. HRV time-domain summary (Column with row titles) ──────────
-        hrv_t = results.get("hrv_time")
-        if hrv_t is not None and not hrv_t.empty:
-            key_map = [
-                ("HRV_MeanNN",   "MeanNN (ms)"),
-                ("HRV_SDNN",     "SDNN (ms)"),
-                ("HRV_RMSSD",    "RMSSD (ms)"),
-                ("HRV_pNN6",     "pNN6 (%)"),
-                ("HRV_pNN50",    "pNN50 (%)"),
-                ("HRV_CVNN",     "CVNN"),
-                ("HRV_MedianNN", "MedianNN (ms)"),
-                ("HRV_MadNN",    "MadNN (ms)"),
-                ("HRV_IQRNN",    "IQRNN (ms)"),
-            ]
-            rows = {
-                label: float(hrv_t[col].values[0])
-                for col, label in key_map
-                if col in hrv_t.columns
-                and pd.notna(hrv_t[col].values[0])
-                and pd.api.types.is_float_dtype(hrv_t[col])
-            }
-            if rows:
-                df = pd.DataFrame({"Value": rows.values()},
-                                  index=pd.Index(list(rows.keys())))
-                _add("HRV — Time Domain", df, x_col=0, row_name=True)
-
-        # ── 3. HRV frequency-domain summary (Column) ────────────────────
-        hrv_f = results.get("hrv_freq")
-        if hrv_f is not None and not hrv_f.empty:
-            if hrv_freq_is_legacy(cast(dict, results)):
-                # Older session (nk.hrv_frequency): arbitrary units, LFn = LF / TP.
-                key_map_f = [
-                    ("HRV_LF",    "LF (a.u., legacy)"),
-                    ("HRV_HF",    "HF (a.u., legacy)"),
-                    ("HRV_VLF",   "VLF (a.u., legacy)"),
-                    ("HRV_TP",    "Total Power (a.u., legacy)"),
-                    ("HRV_LFn",   "LF (% of TP, legacy)"),
-                    ("HRV_HFn",   "HF (% of TP, legacy)"),
-                    ("HRV_LFHF",  "LF/HF ratio"),
-                ]
-            else:
-                key_map_f = [
-                    ("HRV_LF",    "LF (ms²)"),
-                    ("HRV_HF",    "HF (ms²)"),
-                    ("HRV_VLF",   "VLF (ms²)"),
-                    ("HRV_TP",    "Total Power (ms²)"),
-                    ("HRV_LFn",   "LF (n.u., %)"),
-                    ("HRV_HFn",   "HF (n.u., %)"),
-                    ("HRV_LFHF",  "LF/HF ratio"),
-                    ("HRV_LFpeak","LF peak (Hz)"),
-                    ("HRV_HFpeak","HF peak (Hz)"),
-                ]
-            # LFn / HFn are fractions LF or HF / (LF + HF): shown ×100 (n.u.)
-            rows_f = {
-                label: float(hrv_f[col].values[0]) * (100.0 if col in ("HRV_LFn", "HRV_HFn") else 1.0)
-                for col, label in key_map_f
-                if col in hrv_f.columns and pd.notna(hrv_f[col].values[0])
-            }
-            if rows_f:
-                df = pd.DataFrame({"Value": rows_f.values()},
-                                  index=pd.Index(list(rows_f.keys())))
-                _add("HRV — Frequency Domain", df, x_col=0, row_name=True)
-
-        # ── 4. HRV non-linear summary (Column) ──────────────────────────
-        hrv_nl = results.get("hrv_nonlin")
-        if hrv_nl is not None and not hrv_nl.empty:
-            key_map_nl = [
-                ("HRV_SD1",        "SD1 (ms)"),
-                ("HRV_SD2",        "SD2 (ms)"),
-                ("HRV_SD1SD2",     "SD1/SD2"),
-                ("HRV_S",          "S (ms²)"),
-                ("HRV_SampEn",     "SampEn"),
-                ("HRV_ApEn",       "ApEn"),
-                ("HRV_DFA_alpha1", "DFA α1"),
-                ("HRV_DFA_alpha2", "DFA α2"),
-                ("HRV_PI",         "Porta Index PI (%)"),
-                ("HRV_GI",         "Guzik Index GI (%)"),
-            ]
-            rows_nl = {
-                label: float(hrv_nl[col].values[0])
-                for col, label in key_map_nl
-                if col in hrv_nl.columns and pd.notna(hrv_nl[col].values[0])
-            }
-            if rows_nl:
-                df = pd.DataFrame({"Value": rows_nl.values()},
-                                  index=pd.Index(list(rows_nl.keys())))
-                _add("HRV — Non-Linear", df, x_col=0, row_name=True)
-
-        # ── 5. ECG intervals per beat (OneWay — distributions) ───────────
-        ivl = reported_intervals(results.get("intervals"))
-        if ivl is not None and not ivl.empty:
-            col_map = [
-                ("PR_ms",  "PR (ms)"),
-                ("QRS_ms", "QRS (ms)"),
-                ("QT_ms",  "QT (ms)"),
-                ("QTc_ms", "QTc (ms)"),
-            ]
-            ivl_cols = {
-                label: ivl[col].dropna().values
-                for col, label in col_map
-                if col in ivl.columns and ivl[col].notna().sum() > 0
-            }
-            if ivl_cols:
-                # OneWay: pad shorter columns with NaN so DataFrame is rectangular
-                max_len = max(len(v) for v in ivl_cols.values())
-                df = pd.DataFrame({
-                    k: pd.Series(
-                        np.pad(np.asarray(v, dtype=float),
-                               (0, max_len - len(v)),
-                               constant_values=np.nan)
-                    )
-                    for k, v in ivl_cols.items()
-                })
-                # Rows of a rolling median are not one value per beat.
-                _add("ECG Intervals (rolling median)" if ensemble_short_text(ivl)
-                     else "ECG Intervals per Beat", df, x_col=0, row_name=False)
-
-        # ── 6. ECG intervals timeline (XY) ──────────────────────────────
-        # analyse_intervals times each beat by its R peak (R_peak_s); it has
-        # no Time_s column, so keying on Time_s alone never wrote this table.
-        _ivl_t = next((c for c in ("Time_s", "R_peak_s")
-                       if ivl is not None and c in ivl.columns), None)
-        if ivl is not None and not ivl.empty and _ivl_t is not None:
-            tl_cols = {
-                label: ivl[col].fillna(np.nan).values
-                for col, label in [
-                    ("PR_ms",  "PR (ms)"), ("QRS_ms", "QRS (ms)"),
-                    ("QT_ms",  "QT (ms)"), ("QTc_ms", "QTc (ms)"),
-                ]
-                if col in ivl.columns
-            }
-            if tl_cols:
-                tl_df = pd.DataFrame({"Time (s)": ivl[_ivl_t].values, **tl_cols})
-                _add("ECG Intervals — Timeline", tl_df, x_col="Time (s)")
-
-        # Per-window / per-epoch bookkeeping counts: kept out of the metric
-        # XY tables (Prism would plot them as data sets next to HR/SDNN...)
-        # and written to a counts table of their own.
-        def _add_counts(name: str, t: "pd.Series", df_src: "pd.DataFrame",
-                        cols: "list[str]") -> None:
-            present = [c for c in cols if c in df_src.columns]
-            if present:
-                _add(name, pd.DataFrame({"Time (s)": np.asarray(t, dtype=float),
-                                         **{c: df_src[c].to_numpy() for c in present}}),
-                     x_col="Time (s)")
-
-        # ── 7. Rolling HRV timeline (XY) ────────────────────────────────
-        if rolling_hrv_df is not None and not rolling_hrv_df.empty:
-            roll_counts = ["n_beats", "n_valid", "n_excluded", "n_poincare_pairs"]
-            df_r = rolling_hrv_df.drop(
-                columns=[c for c in roll_counts + ["low_n"] if c in rolling_hrv_df.columns])
-            rename = {"t_mid": "Time (s)", "HR": "HR (bpm)",
-                      "SDNN": "SDNN (ms)", "RMSSD": "RMSSD (ms)", "pNN6": "pNN6 (%)",
-                      "CCD": "CCD (ms)", "SD1_LW": "SD1 robust (ms)",
-                      "SD2_LW": "SD2 robust (ms)"}
-            df_r = df_r.rename(columns={k: v for k, v in rename.items()
-                                        if k in df_r.columns})
-            _add("Rolling HRV Timeline", df_r, x_col="Time (s)")
-            if "t_mid" in rolling_hrv_df.columns:
-                _add_counts("Rolling HRV — Window Counts", rolling_hrv_df["t_mid"],
-                            rolling_hrv_df, roll_counts)
-
-        # ── 8. Epoch HRV (XY) ───────────────────────────────────────────
-        if epoch_df is not None and not epoch_df.empty:
-            df_e = epoch_df.copy()
-            df_e.insert(0, "Time (s)",
-                        ((df_e["Epoch_start_s"] + df_e["Epoch_end_s"]) / 2).round(2))
-            rename_e = {"HR_mean": "HR (bpm)", "MeanNN": "MeanNN (ms)",
-                        "SDNN": "SDNN (ms)", "RMSSD": "RMSSD (ms)"}
-            df_e = df_e.rename(columns={k: v for k, v in rename_e.items()
-                                        if k in df_e.columns})
-            # Keep only numeric columns
-            keep = ["Time (s)"] + [c for c in df_e.columns
-                                   if c not in ("Epoch_start_s", "Epoch_end_s",
-                                                "N_beats", "N_valid", "N_excluded",
-                                                "Time (s)")
-                                   and pd.api.types.is_numeric_dtype(df_e[c])]
-            _add("Epoch HRV", df_e[keep], x_col="Time (s)")  # type: ignore[arg-type]
-            _add_counts("Epoch HRV — Counts", df_e["Time (s)"], epoch_df,
-                        ["N_beats", "N_valid", "N_excluded"])
-
-        # ── 9. Autonomic CSI / CPI (XY) and event-locked pre / post (Column) ──
-        sp_ok = (autonomic is not None and isinstance(autonomic_spwvd, dict)
-                 and "error" not in autonomic_spwvd
-                 and len(np.asarray(autonomic_spwvd.get("t", ()))) > 0)
-        has_events = (autonomic is not None and event_table is not None
-                      and not event_table.empty)
-        if autonomic is not None and len(np.asarray(autonomic.t)):
-            t_a = np.asarray(autonomic.t, dtype=float)
-            step = _decimation_step(len(t_a), PRISM_MAX_SERIES_ROWS)
-            _add("Autonomic — CSI / CPI", pd.DataFrame({
-                "Time (s)":   t_a[::step],
-                "CSI (a.u.)": np.asarray(autonomic.csi, dtype=float)[::step],
-                "CPI (a.u.)": np.asarray(autonomic.cpi, dtype=float)[::step],
-            }), x_col="Time (s)")
-            _add("Autonomic — D / SD1 / SD2", pd.DataFrame({
-                "Time (s)": t_a[::step],
-                "D (ms)":   np.asarray(autonomic.d, dtype=float)[::step],
-                "SD1 (ms)": np.asarray(autonomic.sd1, dtype=float)[::step],
-                "SD2 (ms)": np.asarray(autonomic.sd2, dtype=float)[::step],
-            }), x_col="Time (s)")
-        if sp_ok:
-            t_s = np.asarray(autonomic_spwvd["t"], dtype=float)            # type: ignore[index]
-            step_s = _decimation_step(len(t_s), PRISM_MAX_SERIES_ROWS)
-            _add("Autonomic — LF / HF (SPWVD)", pd.DataFrame({
-                "Time (s)":  t_s[::step_s],
-                "LF (a.u.)": np.asarray(autonomic_spwvd["lf"], dtype=float)[::step_s],  # type: ignore[index]
-                "HF (a.u.)": np.asarray(autonomic_spwvd["hf"], dtype=float)[::step_s],  # type: ignore[index]
-            }), x_col="Time (s)")
-        if has_events:
-            ev = event_table[event_table["valid"].astype(bool)] if "valid" in event_table else event_table  # type: ignore[index, operator]
-            cols_ev: "dict[str, np.ndarray]" = {}
-            for key, label in (("csi", "CSI"), ("cpi", "CPI"), ("hr", "HR (bpm)"),
-                               ("d", "D (ms)"), ("sd1", "SD1 (ms)"), ("sd2", "SD2 (ms)"),
-                               ("lf", "LF"), ("hf", "HF")):
-                if f"{key}_pre" in ev.columns and f"{key}_post" in ev.columns:
-                    cols_ev[f"{label} pre"] = ev[f"{key}_pre"].to_numpy(dtype=float)
-                    cols_ev[f"{label} post"] = ev[f"{key}_post"].to_numpy(dtype=float)
-            if cols_ev and len(ev):
-                titles = [f"{(str(lab) or 'event')} @ {float(on):.1f} s"
-                          for lab, on in zip(ev.get("label", [""] * len(ev)),
-                                             ev.get("onset_s", np.full(len(ev), np.nan)))]
-                _add("Event-locked — pre / post (valid events)",
-                     pd.DataFrame(cols_ev, index=pd.Index(titles)), x_col=0, row_name=True)
-
-        # ── 10. The shared table: the same numbers as the screen ────────
+        out = _PrismTables()
+        _prism_rr(out, results)
+        _prism_hrv_time(out, results)
+        _prism_hrv_freq(out, results)
+        _prism_hrv_nonlin(out, results)
+        _prism_intervals(out, results)
+        _prism_rolling(out, rolling_hrv_df)
+        _prism_epochs(out, epoch_df)
+        _prism_autonomic(out, autonomic, autonomic_spwvd, event_table)
+        # 10. The shared table: the same numbers as the screen.
         if metrics is not None:
             df_m = metric_table_prism_frame(metrics)
             if not df_m.empty:
-                _add("Metrics — value and basis n", df_m, x_col=0, row_name=True)
-
-        # ── 11. Compare segments (the last run, when still current) ─────
+                out.add("Metrics — value and basis n", df_m, x_col=0, row_name=True)
+        # 11. Compare segments (the last run, when still current).
         if comparison is not None:
             from ecg.io.segment_export import prism_tables
             for name, df_s, xc, rn in prism_tables(comparison, prefix="Segments — "):
-                _add(name, df_s, x_col=xc, row_name=rn)
+                out.add(name, df_s, x_col=xc, row_name=rn)
 
-        if not tables:
+        if not out.tables:
             raise ValueError("No data available for Prism export. "
                              "Run the full analysis first.")
 
-        # Build notes info with subject/context metadata
-        note_names  = ["Notes", "Subject", "Context"]
-        note_values = [f"ECG Analysis TOM v6 — {subject}", subject, context_label]
-        # Same provenance rows as the Excel Cover sheet: window, analysed
-        # duration, filters, RR bounds / exclusions (the HRV tables are
-        # computed on the valid intervals only), artifact correction, QTc
-        # formula, interval definitions / QT variability / wave template.
-        for label, value in analysis_provenance_rows(
-                cast(dict, results), window=hrv_window, signal_end_s=signal_end_s,
-                artifact_report=artifact_report, filter_text=filter_text,
-                qtc_formula=qtc_formula, signal_crop=signal_crop):
-            note_names.append(label)
-            note_values.append(value)
-        # A withheld spectrum leaves no frequency-domain table: say why.
-        freq_withheld = hrv_freq_withheld_reason(cast(dict, results))
-        if freq_withheld:
-            note_names.append("Frequency HRV")
-            note_values.append(f"withheld — {freq_withheld}")
-        else:
-            _seg = spectrum_segments_text(getattr(results.get("hrv_freq"), "attrs", None))
-            if _seg:
-                note_names.append("Frequency HRV")
-                note_values.append("spectrum " + _seg)
-        # Premature beats (RR-based): counts, per-hour rates, definition.
-        for label, value in premature_summary_rows(premature_summary):
-            note_names.append(label.strip())
-            note_values.append(value)
-        # Autonomic tables exported: method, window, ks / kp, rat caveat.
-        if autonomic is not None:
-            sp_params = (dict(autonomic_spwvd.get("params", {}) or {})       # type: ignore[union-attr]
-                         if sp_ok else None)
-            for label, value in autonomic_disclosure_rows(
-                    dict(autonomic.params), sp_params,
-                    event_params if has_events else None, hrv_window):
-                note_names.append(label)
-                note_values.append(value)
-        if comparison is not None:
-            from ecg.io.segment_export import quality_frame, summary_rows
-            for label, value in summary_rows(comparison):
-                if label in ("Subject", "File"):
-                    continue
-                note_names.append(f"Compare segments — {label}")
-                note_values.append(value)
-            for _i, q in quality_frame(comparison).iterrows():
-                note_names.append(f"Compare segments — QC {q['Segment']}")
-                note_values.append(str(q["QC"]))
-        if left_out:
-            note_names.append("Left out of this export")
-            note_values.append(left_out)
-        notes = pd.DataFrame({"Name": note_names, "Value": note_values})
+        notes = _prism_notes(
+            results, subject=subject, context_label=context_label,
+            hrv_window=hrv_window, signal_end_s=signal_end_s,
+            artifact_report=artifact_report, filter_text=filter_text,
+            qtc_formula=qtc_formula, signal_crop=signal_crop,
+            premature_summary=premature_summary, autonomic=autonomic,
+            autonomic_spwvd=autonomic_spwvd, event_table=event_table,
+            event_params=event_params, comparison=comparison, left_out=left_out)
 
         with warnings.catch_warnings():
             # pzfx notes that the RR/HR columns hold "*"-suffixed (Prism-
-            # excluded) values -- intended, see table 1 above.
+            # excluded) values -- intended, see _prism_rr.
             warnings.filterwarnings(
                 "ignore", message=r".*Values ending with '\*' will be marked as excluded",
                 category=UserWarning)
             write_pzfx(
-                tables,
+                out.tables,
                 str(path),
-                row_names=row_names,
-                x_col=x_cols,
+                row_names=out.row_names,
+                x_col=out.x_cols,
                 n_digits=4,
                 notes={"Project Info": notes},
             )
-        return len(tables)
+        return len(out.tables)
