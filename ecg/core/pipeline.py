@@ -29,6 +29,10 @@ from ecg.core.detection import (
 from ecg.core.filtering import bandpass, filter_description, notch, normalize
 from ecg.core.gaps import drop_in_gaps
 from ecg.core.ml_detector import NO_MODEL_STATUS, MLPeakModel, NoModelError, detect_peaks_ml
+from ecg.core.ml_detector import (
+    list_training_files, out_of_range_status, rate_outside_training, recording_rate_bpm,
+    training_rate_range,
+)
 from ecg.core.models import FilterParams, MouseECG
 
 # neurokit2 is imported on first use (ecg.lazy_nk): see ecg.core.analysis.
@@ -302,6 +306,14 @@ def detect_candidates(
         try:
             model = MLPeakModel.load()
             peaks_ml, proms_ml, t_amp_ml = detect_peaks_ml(sig, fs, model, progress_cb=_ml_prog)
+            # A rate the model never saw in training: its peaks deserve a look.
+            if model is not None:
+                rate_range = (training_rate_range(model.meta)
+                              or training_rate_range(model.meta, list_training_files()))
+                rate = recording_rate_bpm(peaks_ml, fs)
+                if rate is not None and rate_range is not None \
+                        and rate_outside_training(rate, rate_range):
+                    detector_warning = out_of_range_status(rate, rate_range)
         except NoModelError as exc:
             # No trained model yet: the status bar points at the ML
             # detector… dialog, which says what to do (the whole

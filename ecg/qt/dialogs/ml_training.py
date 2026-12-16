@@ -98,9 +98,15 @@ class MLTrainingDialog(QtWidgets.QDialog):
                          f"R-peaks; {meta.get('holdout_precision', 0.0) * 100:.0f} % of the "
                          f"peaks it marked are yours (checked on "
                          f"{meta.get('holdout_n_test', 0):,} candidate peaks kept aside).")
+            from ecg.core.ml_detector import rate_range_text, training_rate_range
+            rate_range = training_rate_range(meta, examples)
+            rate_txt = (f" Heart rates it was trained on: {rate_range_text(rate_range)} — "
+                        "a recording far outside them gets a warning after detection."
+                        if rate_range is not None else "")
             self.lbl_model.setText(
                 f"Current model: trained {str(meta.get('trained_at', '?'))[:16].replace('T', ' ')}"
-                f" on {meta.get('n_training_files', '?')} training examples{acc_txt}.{check}")
+                f" on {meta.get('n_training_files', '?')} training examples{acc_txt}.{rate_txt}"
+                f"{check}")
         else:
             self.lbl_model.setText("")
         ok, gate = train_gate(len(examples))
