@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from typing import Callable, Iterable, Optional
+from typing import Callable, Iterable, NamedTuple, Optional
 
 import numpy as np
 from scipy.signal import find_peaks, savgol_filter, peak_prominences, peak_widths
@@ -3577,6 +3577,272 @@ def _centred_medians(rr: np.ndarray, half: int, exclude_centre: bool = False) ->
     return out
 
 
+# ── classify_arrhythmias, step by step ─────────────────────────────────────
+# Each step returns its events in the order classify_arrhythmias appends
+# them (the final sort by t_start is stable, so that order breaks ties).
+
+class _RateBaseline(NamedTuple):
+    """The individual baseline the bradycardia / tachycardia runs are
+    compared against (see classify_arrhythmias' *baseline_s*)."""
+    hr:       float
+    reliable: bool
+
+
+def _rate_baseline(t_peaks: np.ndarray, rr_ms: np.ndarray,
+                   baseline_s: float) -> _RateBaseline:
+    """Individual baseline HR -- window measured from the first analysed
+    peak, not from t=0 (see _baseline_rr_mask)."""
+    bl_mask, bl_len_s = _baseline_rr_mask(t_peaks, baseline_s)
+    baseline_rr_ms = float(np.median(rr_ms[bl_mask]))
+    baseline_hr    = 60_000.0 / max(baseline_rr_ms, 1.0)
+    span_s         = float(t_peaks[-1] - t_peaks[0])
+    # Same rule as arrhythmia_baseline_info() (see _BASELINE_MIN_SPAN_FACTOR).
+    reliable = span_s >= _BASELINE_MIN_SPAN_FACTOR * bl_len_s
+    log.info(
+        "classify_arrhythmias: baseline=%.1f bpm  (%.1f ms, %d beats, "
+        "%.0f s window from t=%.1f s)",
+        baseline_hr, baseline_rr_ms, int(bl_mask.sum()), bl_len_s,
+        float(t_peaks[0]),
+    )
+    if not reliable:
+        log.warning(
+            "classify_arrhythmias: baseline window (%.0f s) covers most of the "
+            "%.0f s analysed — bradycardia/tachycardia calls are unreliable",
+            bl_len_s, span_s)
+    return _RateBaseline(baseline_hr, reliable)
+
+
+def _mask_runs(mask: np.ndarray) -> "list[tuple[int, int]]":
+    """(start, end) of every run of True in *mask*, end exclusive."""
+    runs: "list[tuple[int, int]]" = []
+    in_run = False; run_start = 0
+    for i, cond in enumerate(mask):
+        if cond and not in_run:   in_run = True; run_start = i
+        elif not cond and in_run: runs.append((run_start, i)); in_run = False
+    if in_run:
+        runs.append((run_start, len(mask)))
+    return runs
+
+
+def _rate_events(rr_ms: np.ndarray, t_peaks: np.ndarray, bl: _RateBaseline,
+                 brady_pct: float, min_brady_beats: int) -> list[ArrhythmiaEvent]:
+    """Bradycardia then tachycardia runs: the rolling HR (median of 5
+    intervals) beyond ± *brady_pct* of the baseline for at least
+    *min_brady_beats* intervals."""
+    ROLL_HALF  = 2
+    rolling_rr = _centred_medians(rr_ms, ROLL_HALF)
+    rolling_hr = 60_000.0 / np.maximum(rolling_rr, 1.0)
+    baseline_hr = bl.hr
+    events: list[ArrhythmiaEvent] = []
+
+    def _emit(run_start: int, run_end: int, kind: str) -> None:
+        run_len = run_end - run_start
+        if run_len < min_brady_beats:
+            return
+        rr_seg = rr_ms[run_start:run_end]
+        hr_m   = float(60_000.0 / rr_seg.mean()) if len(rr_seg) else 0.0
+        delta  = (hr_m - baseline_hr) / max(baseline_hr, 1.0) * 100.0
+        arrow  = "↓" if delta < 0 else "↑"
+        events.append(ArrhythmiaEvent(
+            kind=kind,
+            label=f"{arrow}{abs(delta):.0f}% vs baseline "
+                  f"({baseline_hr:.0f}→{hr_m:.0f} bpm)  {run_len} beats",
+            t_start=float(t_peaks[run_start]),
+            t_end=float(t_peaks[min(run_end, len(t_peaks) - 1)]),
+            n_beats=run_len, hr_mean=hr_m, rr_mean=float(rr_seg.mean()),
+            severity="warning",
+            baseline_hr=round(baseline_hr, 1),
+            delta_pct=round(delta, 1),
+            baseline_reliable=bl.reliable,
+        ))
+
+    for kind, mask in (
+            ("bradycardia", rolling_hr < baseline_hr * (1.0 - brady_pct / 100.0)),
+            ("tachycardia", rolling_hr > baseline_hr * (1.0 + brady_pct / 100.0))):
+        for run_start, run_end in _mask_runs(mask):
+            _emit(run_start, run_end, kind)
+    return events
+
+
+def _removed_inside(removed_beats: "Optional[Iterable[int]]",
+                    rpeaks: np.ndarray) -> np.ndarray:
+    """Real beats removed by artifact correction, inside the analysed span
+    and not among *rpeaks*."""
+    if removed_beats is None:
+        return np.array([], dtype=np.int64)
+    rb = np.unique(np.asarray(list(removed_beats), dtype=np.int64).flatten())
+    rb = rb[(rb > rpeaks[0]) & (rb < rpeaks[-1])]
+    return rb[~np.isin(rb, rpeaks)]
+
+
+def _pause_events(rr_ms: np.ndarray, t_peaks: np.ndarray, rpeaks: np.ndarray,
+                  rb: np.ndarray) -> list[ArrhythmiaEvent]:
+    """Pauses: an interval over twice its local median and over 1.5 × the
+    longest normal RR; one spanning a removed beat is not one."""
+    # Exclude rr_ms[i] itself from its own reference window -- a centered
+    # slice rr_ms[i-half:i+half+1] always contains the tested interval,
+    # biasing the local reference toward the very value being judged
+    # against it (matches the self-excluding neighbor logic already used in
+    # detect_rr_artifacts's Pass 2 below).
+    WIN = 11; half = WIN // 2
+    local_med  = _centred_medians(rr_ms, half, exclude_centre=True)
+    rr_hi_ctx  = 60_000.0 / _BRADY_RR_HI_HR_LO_BPM
+    # Interval i of rpeaks spans a removed beat -> not a pause.
+    spans_removed = np.zeros(len(rr_ms), dtype=bool)
+    if len(rb):
+        spans_removed[np.searchsorted(rpeaks, rb) - 1] = True
+
+    events: list[ArrhythmiaEvent] = []
+    for i, rr in enumerate(rr_ms):
+        if spans_removed[i]:
+            continue
+        if rr > 2.0 * local_med[i] and rr > rr_hi_ctx * 1.5:
+            events.append(ArrhythmiaEvent(
+                kind="pause", label=f"Pause ({rr:.0f} ms)",
+                t_start=float(t_peaks[i]), t_end=float(t_peaks[i + 1]),
+                n_beats=2, hr_mean=60_000 / rr, rr_mean=rr, severity="alert",
+            ))
+    return events
+
+
+def _premature_events(rpeaks: np.ndarray, rb: np.ndarray, rr_ms: np.ndarray,
+                      fs: float) -> list[ArrhythmiaEvent]:
+    """Premature beats (RR-based), grouped into isolated beats, couplets and
+    runs. Classified on the peaks WITH the removed real beats *rb* put back
+    (see classify_arrhythmias' *removed_beats*), so auto-correction does not
+    make them vanish."""
+    if len(rb):
+        pb_peaks = np.sort(np.concatenate([rpeaks.astype(np.int64), rb]))
+        pb_removed = np.isin(pb_peaks, rb)
+        pb_rr = np.diff(pb_peaks).astype(float) / fs * 1000
+    else:
+        pb_peaks = rpeaks.astype(np.int64)
+        pb_removed = np.zeros(len(rpeaks), dtype=bool)
+        pb_rr = rr_ms
+    pb_t = pb_peaks / fs
+
+    events: list[ArrhythmiaEvent] = []
+    # Interval i short -> beat i+1 (the one ending it) is premature.
+    for run_start, run_end, ref_ms in _premature_runs(pb_rr):
+        rl = run_end - run_start                  # premature beats in the group
+        seg = pb_rr[run_start:run_end]
+        hr_m = float(60_000 / seg.mean())
+        n_rm = int(pb_removed[run_start + 1:run_end + 1].sum())
+        if rl == 1:
+            kind, sev = "premature_beat", "info"
+            label = (f"Isolated premature beat (RR-based) — RR {float(seg[0]):.0f} ms "
+                     f"vs local {ref_ms:.0f} ms")
+        elif rl == 2:
+            kind, sev = "premature_couplet", "warning"
+            label = f"Premature couplet (RR-based) — 2 beats ({hr_m:.0f} bpm)"
+        else:
+            kind, sev = "premature_run", "alert"
+            label = f"Premature run (RR-based) — {rl} beats ({hr_m:.0f} bpm)"
+        if n_rm:
+            label += f"  · {n_rm} removed by artifact correction"
+        events.append(ArrhythmiaEvent(
+            kind=kind, label=label,
+            t_start=float(pb_t[run_start]),
+            t_end=float(pb_t[min(run_end, len(pb_t) - 1)]),
+            n_beats=rl, hr_mean=hr_m, rr_mean=float(seg.mean()),
+            severity=sev, n_removed=n_rm,
+        ))
+    return events
+
+
+def _av_delay_events(pr_arr: np.ndarray, rr_ms: np.ndarray, t_peaks: np.ndarray,
+                     min_beats: int) -> list[ArrhythmiaEvent]:
+    """AV conduction delay: at least *min_beats* consecutive intervals whose
+    leading beat has a PR over _AV_DELAY_PR_HI_MS. *pr_arr* is indexed by
+    interval like every other run mask here; a NaN PR (beat not
+    delineated) never counts toward a run."""
+    pr_hi = _AV_DELAY_PR_HI_MS
+    events: list[ArrhythmiaEvent] = []
+    for run_start, run_end in _mask_runs(np.isfinite(pr_arr) & (pr_arr > pr_hi)):
+        run_len = run_end - run_start
+        if run_len < min_beats:
+            continue
+        pr_seg = pr_arr[run_start:run_end]
+        pr_seg = pr_seg[np.isfinite(pr_seg)]
+        if len(pr_seg) == 0:
+            continue
+        rr_seg = rr_ms[run_start:run_end]
+        events.append(ArrhythmiaEvent(
+            kind="av_delay",
+            label=(f"Sustained PR prolongation — {run_len} beats "
+                   f"(PR {float(pr_seg.mean()):.0f} ms, ref ≤{pr_hi:.0f} ms)"),
+            t_start=float(t_peaks[run_start]),
+            t_end=float(t_peaks[min(run_end, len(t_peaks) - 1)]),
+            n_beats=run_len,
+            hr_mean=float(60_000 / rr_seg.mean()) if len(rr_seg) else 0.0,
+            rr_mean=float(rr_seg.mean()) if len(rr_seg) else 0.0,
+            severity="warning",
+        ))
+    return events
+
+
+def _irregular_events(rr_ms: np.ndarray, t_peaks: np.ndarray,
+                      found: "list[ArrhythmiaEvent]") -> list[ArrhythmiaEvent]:
+    """RR irregularity: 7 intervals with a CV over 15 %, unless a rate run,
+    pause or premature event among *found* overlaps them (it explains the
+    irregularity)."""
+    WIN_CV = 7; i = 0
+    n = len(rr_ms)
+    explaining = [e for e in found
+                  if e.kind in ("bradycardia", "tachycardia", "pause", *PREMATURE_KINDS)]
+    events: list[ArrhythmiaEvent] = []
+    if n < WIN_CV:
+        return events
+    # Every window's CV at once, only to skip the windows far below the
+    # threshold: a window near or above it is computed exactly as before.
+    cv_win = np.lib.stride_tricks.sliding_window_view(np.asarray(rr_ms, dtype=float), WIN_CV)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cv_all = cv_win.std(axis=1, ddof=1) / (cv_win.mean(axis=1) + 1e-6)
+    far_below = np.isfinite(cv_all) & (cv_all < 0.15 * (1.0 - 1e-6))
+    while i <= n - WIN_CV:
+        if far_below[i]:
+            i += 1
+            continue
+        seg = rr_ms[i:i + WIN_CV]
+        cv  = seg.std(ddof=1) / (seg.mean() + 1e-6)
+        if cv > 0.15:
+            t0 = float(t_peaks[i])
+            t1 = float(t_peaks[min(i + WIN_CV, len(t_peaks) - 1)])
+            if not any(e.t_start <= t1 and e.t_end >= t0 for e in explaining):
+                events.append(ArrhythmiaEvent(
+                    kind="irregular_run",
+                    label=f"RR irregularity — {WIN_CV} beats (CV={cv:.0%})",
+                    t_start=t0, t_end=t1, n_beats=WIN_CV,
+                    hr_mean=float(60_000 / seg.mean()), rr_mean=float(seg.mean()),
+                    severity="info",
+                ))
+            i += WIN_CV
+        else:
+            i += 1
+    return events
+
+
+def _merge_events(events: "list[ArrhythmiaEvent]") -> list[ArrhythmiaEvent]:
+    """Sorted by start, with a run merged into the previous one of the same
+    kind starting within 0.5 s of its end."""
+    events = sorted(events, key=lambda e: e.t_start)
+    merged: list[ArrhythmiaEvent] = []
+    for ev in events:
+        # Premature groups are delimited beat by beat above: two of them
+        # half a second apart are two events, not one longer one.
+        if (merged and merged[-1].kind == ev.kind and ev.kind not in PREMATURE_KINDS
+                and ev.t_start <= merged[-1].t_end + 0.5):
+            p = merged[-1]
+            merged[-1] = dataclasses.replace(
+                p, t_end=max(p.t_end, ev.t_end),
+                n_beats=p.n_beats + ev.n_beats,
+                delta_pct=round((p.delta_pct + ev.delta_pct) / 2, 1),
+            )
+        else:
+            merged.append(ev)
+    return merged
+
+
 def classify_arrhythmias(
     rpeaks:          np.ndarray,
     fs:              float,
@@ -3671,146 +3937,16 @@ def classify_arrhythmias(
     t_peaks = rpeaks / fs
     rr_ms   = np.diff(rpeaks).astype(float) / fs * 1000
     n       = len(rr_ms)
-    events: list[ArrhythmiaEvent] = []
 
-    # Individual baseline HR -- window measured from the first analysed
-    # peak, not from t=0 (see _baseline_rr_mask).
-    bl_mask, bl_len_s = _baseline_rr_mask(t_peaks, baseline_s)
-    baseline_rr_ms = float(np.median(rr_ms[bl_mask]))
-    baseline_hr    = 60_000.0 / max(baseline_rr_ms, 1.0)
-    span_s         = float(t_peaks[-1] - t_peaks[0])
-    # Same rule as arrhythmia_baseline_info() (see _BASELINE_MIN_SPAN_FACTOR).
-    baseline_reliable = span_s >= _BASELINE_MIN_SPAN_FACTOR * bl_len_s
-    log.info(
-        "classify_arrhythmias: baseline=%.1f bpm  (%.1f ms, %d beats, "
-        "%.0f s window from t=%.1f s)",
-        baseline_hr, baseline_rr_ms, int(bl_mask.sum()), bl_len_s,
-        float(t_peaks[0]),
-    )
-    if not baseline_reliable:
-        log.warning(
-            "classify_arrhythmias: baseline window (%.0f s) covers most of the "
-            "%.0f s analysed — bradycardia/tachycardia calls are unreliable",
-            bl_len_s, span_s)
-
-    # HR glissant (médiane symétrique sur 5 battements)
-    ROLL_HALF  = 2
-    rolling_rr = _centred_medians(rr_ms, ROLL_HALF)
-    rolling_hr = 60_000.0 / np.maximum(rolling_rr, 1.0)
-
+    bl = _rate_baseline(t_peaks, rr_ms, baseline_s)
     _prog(10, "Baseline HR computed…")
 
-    brady_hr_thresh = baseline_hr * (1.0 - brady_pct / 100.0)
-    tachy_hr_thresh = baseline_hr * (1.0 + brady_pct / 100.0)
-    brady_ind = rolling_hr < brady_hr_thresh
-    tachy_ind = rolling_hr > tachy_hr_thresh
-
-    def _emit(run_start: int, run_end: int, kind: str, sev: str) -> None:
-        run_len = run_end - run_start
-        if run_len < min_brady_beats:
-            return
-        rr_seg = rr_ms[run_start:run_end]
-        hr_m   = float(60_000.0 / rr_seg.mean()) if len(rr_seg) else 0.0
-        delta  = (hr_m - baseline_hr) / max(baseline_hr, 1.0) * 100.0
-        arrow  = "\u2193" if delta < 0 else "\u2191"
-        events.append(ArrhythmiaEvent(
-            kind=kind,
-            label=f"{arrow}{abs(delta):.0f}% vs baseline "
-                  f"({baseline_hr:.0f}\u2192{hr_m:.0f} bpm)  {run_len} beats",
-            t_start=float(t_peaks[run_start]),
-            t_end=float(t_peaks[min(run_end, len(t_peaks) - 1)]),
-            n_beats=run_len, hr_mean=hr_m, rr_mean=float(rr_seg.mean()),
-            severity=sev,
-            baseline_hr=round(baseline_hr, 1),
-            delta_pct=round(delta, 1),
-            baseline_reliable=baseline_reliable,
-        ))
-
-    def _find_runs_ind(mask: np.ndarray, kind: str, sev: str) -> None:
-        in_run = False; run_start = 0
-        for i, cond in enumerate(mask):
-            if cond and not in_run:   in_run = True; run_start = i
-            elif not cond and in_run: _emit(run_start, i, kind, sev); in_run = False
-        if in_run: _emit(run_start, n, kind, sev)
-
-    _find_runs_ind(brady_ind, "bradycardia", "warning")
-    _find_runs_ind(tachy_ind, "tachycardia", "warning")
-
+    events = _rate_events(rr_ms, t_peaks, bl, brady_pct, min_brady_beats)
     _prog(30, "Bradycardia/tachycardia runs found…")
 
-    # Exclude rr_ms[i] itself from its own reference window -- a centered
-    # slice rr_ms[i-half:i+half+1] always contains the tested interval,
-    # biasing the local reference toward the very value being judged
-    # against it (matches the self-excluding neighbor logic already used in
-    # detect_rr_artifacts's Pass 2 below).
-    WIN = 11; half = WIN // 2
-    local_med  = _centred_medians(rr_ms, half, exclude_centre=True)
-    rr_hi_ctx  = 60_000.0 / _BRADY_RR_HI_HR_LO_BPM
-
-    # Real beats removed by artifact correction, inside the analysed span.
-    if removed_beats is not None:
-        rb = np.unique(np.asarray(list(removed_beats), dtype=np.int64).flatten())
-        rb = rb[(rb > rpeaks[0]) & (rb < rpeaks[-1])]
-        rb = rb[~np.isin(rb, rpeaks)]
-    else:
-        rb = np.array([], dtype=np.int64)
-    # Interval i of rpeaks spans a removed beat -> not a pause.
-    spans_removed = np.zeros(n, dtype=bool)
-    if len(rb):
-        spans_removed[np.searchsorted(rpeaks, rb) - 1] = True
-
-    for i, rr in enumerate(rr_ms):
-        if spans_removed[i]:
-            continue
-        if rr > 2.0 * local_med[i] and rr > rr_hi_ctx * 1.5:
-            events.append(ArrhythmiaEvent(
-                kind="pause", label=f"Pause ({rr:.0f} ms)",
-                t_start=float(t_peaks[i]), t_end=float(t_peaks[i + 1]),
-                n_beats=2, hr_mean=60_000 / rr, rr_mean=rr, severity="alert",
-            ))
-
-    # ── Premature beats (RR-based) ──
-    # Classified on the peaks WITH the removed real beats put back (see the
-    # docstring), so auto-correction does not make them vanish.
-    if len(rb):
-        pb_peaks = np.sort(np.concatenate([rpeaks.astype(np.int64), rb]))
-        pb_removed = np.isin(pb_peaks, rb)
-        pb_rr = np.diff(pb_peaks).astype(float) / fs * 1000
-    else:
-        pb_peaks = rpeaks.astype(np.int64)
-        pb_removed = np.zeros(len(rpeaks), dtype=bool)
-        pb_rr = rr_ms
-    pb_t = pb_peaks / fs
-
-    def _emit_premature(run_start: int, run_end: int, ref_ms: float) -> None:
-        rl = run_end - run_start                  # premature beats in the group
-        seg = pb_rr[run_start:run_end]
-        hr_m = float(60_000 / seg.mean())
-        n_rm = int(pb_removed[run_start + 1:run_end + 1].sum())
-        if rl == 1:
-            kind, sev = "premature_beat", "info"
-            label = (f"Isolated premature beat (RR-based) — RR {float(seg[0]):.0f} ms "
-                     f"vs local {ref_ms:.0f} ms")
-        elif rl == 2:
-            kind, sev = "premature_couplet", "warning"
-            label = f"Premature couplet (RR-based) — 2 beats ({hr_m:.0f} bpm)"
-        else:
-            kind, sev = "premature_run", "alert"
-            label = f"Premature run (RR-based) — {rl} beats ({hr_m:.0f} bpm)"
-        if n_rm:
-            label += f"  · {n_rm} removed by artifact correction"
-        events.append(ArrhythmiaEvent(
-            kind=kind, label=label,
-            t_start=float(pb_t[run_start]),
-            t_end=float(pb_t[min(run_end, len(pb_t) - 1)]),
-            n_beats=rl, hr_mean=hr_m, rr_mean=float(seg.mean()),
-            severity=sev, n_removed=n_rm,
-        ))
-
-    # Interval i short -> beat i+1 (the one ending it) is premature.
-    for run_start, run_end, ref_ms in _premature_runs(pb_rr):
-        _emit_premature(run_start, run_end, ref_ms)
-
+    rb = _removed_inside(removed_beats, rpeaks)
+    events += _pause_events(rr_ms, t_peaks, rpeaks, rb)
+    events += _premature_events(rpeaks, rb, rr_ms, fs)
     _prog(70, "Pauses/premature beats found…")
 
     # AV conduction delay -- only possible when per-beat PR data was passed
@@ -3818,96 +3954,18 @@ def classify_arrhythmias(
     # (length n+1; reordered with peak_order, a no-op for already-sorted
     # peaks); slice to n and treat pr_ms[i] as the PR measured at the
     # LEADING beat of RR-interval i, matching every other run-detection mask
-    # in this function (brady_ind, tachy_ind, the premature runs all index by interval,
-    # not by beat). NaN PR (beat not delineated) never counts toward a run.
+    # in this function (the rate and premature runs all index by interval,
+    # not by beat).
     if pr_ms is not None and len(pr_ms) == len(rpeaks):
         pr_arr = np.asarray(pr_ms, dtype=float)[peak_order][:n]
-        pr_hi  = _AV_DELAY_PR_HI_MS
-        av_mask = np.isfinite(pr_arr) & (pr_arr > pr_hi)
-
-        def _emit_av(run_start: int, run_end: int) -> None:
-            run_len = run_end - run_start
-            if run_len < max(min_brady_beats, min_av_beats):
-                return
-            pr_seg = pr_arr[run_start:run_end]
-            pr_seg = pr_seg[np.isfinite(pr_seg)]
-            if len(pr_seg) == 0:
-                return
-            rr_seg = rr_ms[run_start:run_end]
-            events.append(ArrhythmiaEvent(
-                kind="av_delay",
-                label=(f"Sustained PR prolongation — {run_len} beats "
-                       f"(PR {float(pr_seg.mean()):.0f} ms, ref ≤{pr_hi:.0f} ms)"),
-                t_start=float(t_peaks[run_start]),
-                t_end=float(t_peaks[min(run_end, len(t_peaks) - 1)]),
-                n_beats=run_len,
-                hr_mean=float(60_000 / rr_seg.mean()) if len(rr_seg) else 0.0,
-                rr_mean=float(rr_seg.mean()) if len(rr_seg) else 0.0,
-                severity="warning",
-            ))
-
-        in_run = False; run_start = 0
-        for i, cond in enumerate(av_mask):
-            if cond and not in_run:   in_run = True; run_start = i
-            elif not cond and in_run: _emit_av(run_start, i); in_run = False
-        if in_run:
-            _emit_av(run_start, n)
-
+        events += _av_delay_events(pr_arr, rr_ms, t_peaks,
+                                   max(min_brady_beats, min_av_beats))
         _prog(80, "AV conduction delay checked…")
 
-    WIN_CV = 7; i = 0
-    # Every window's CV at once, only to skip the windows far below the
-    # threshold: a window near or above it is computed exactly as before.
-    if n >= WIN_CV:
-        cv_win = np.lib.stride_tricks.sliding_window_view(np.asarray(rr_ms, dtype=float), WIN_CV)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            cv_all = cv_win.std(axis=1, ddof=1) / (cv_win.mean(axis=1) + 1e-6)
-        far_below = np.isfinite(cv_all) & (cv_all < 0.15 * (1.0 - 1e-6))
-    while i <= n - WIN_CV:
-        if far_below[i]:
-            i += 1
-            continue
-        seg = rr_ms[i:i + WIN_CV]
-        cv  = seg.std(ddof=1) / (seg.mean() + 1e-6)
-        if cv > 0.15:
-            t0 = float(t_peaks[i])
-            t1 = float(t_peaks[min(i + WIN_CV, len(t_peaks) - 1)])
-            overlap = any(
-                e.t_start <= t1 and e.t_end >= t0
-                for e in events
-                if e.kind in ("bradycardia", "tachycardia", "pause", *PREMATURE_KINDS)
-            )
-            if not overlap:
-                events.append(ArrhythmiaEvent(
-                    kind="irregular_run",
-                    label=f"RR irregularity — {WIN_CV} beats (CV={cv:.0%})",
-                    t_start=t0, t_end=t1, n_beats=WIN_CV,
-                    hr_mean=float(60_000 / seg.mean()), rr_mean=float(seg.mean()),
-                    severity="info",
-                ))
-            i += WIN_CV
-        else:
-            i += 1
-
+    events += _irregular_events(rr_ms, t_peaks, events)
     _prog(90, "Irregular-RR runs found…")
 
-    events.sort(key=lambda e: e.t_start)
-
-    merged: list[ArrhythmiaEvent] = []
-    for ev in events:
-        # Premature groups are delimited beat by beat above: two of them
-        # half a second apart are two events, not one longer one.
-        if (merged and merged[-1].kind == ev.kind and ev.kind not in PREMATURE_KINDS
-                and ev.t_start <= merged[-1].t_end + 0.5):
-            p = merged[-1]
-            merged[-1] = dataclasses.replace(
-                p, t_end=max(p.t_end, ev.t_end),
-                n_beats=p.n_beats + ev.n_beats,
-                delta_pct=round((p.delta_pct + ev.delta_pct) / 2, 1),
-            )
-        else:
-            merged.append(ev)
-
+    merged = _merge_events(events)
     log.info(
         "classify_arrhythmias: %d events (brady=%d tachy=%d pause=%d "
         "premature beat/couplet/run=%d/%d/%d irr=%d) "
@@ -3920,7 +3978,7 @@ def classify_arrhythmias(
         sum(1 for e in merged if e.kind == "premature_couplet"),
         sum(1 for e in merged if e.kind == "premature_run"),
         sum(1 for e in merged if e.kind == "irregular_run"),
-        baseline_hr,
+        bl.hr,
     )
     _prog(100, "Abnormal-event classification done")
     return merged
