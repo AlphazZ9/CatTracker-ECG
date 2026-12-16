@@ -186,10 +186,6 @@ class SettingsDialog(QtWidgets.QDialog):
                    "correction before it is applied. Auto-correct removes ectopic / "
                    "non-physiological beats without review.")
 
-        form = section("Time course")
-        self.chk_epochs = QtWidgets.QCheckBox("Compute epochs after Analyze")
-        form.addRow(self.chk_epochs)
-
         # Analyze all computes every module (ecg.qt.analyze_all); the two long
         # or experimental steps can be left out (~/.ecg_analyze_all.json).
         from ecg.io import analyze_all_prefs
@@ -253,7 +249,6 @@ class SettingsDialog(QtWidgets.QDialog):
         host.ent_maxrr = Field(self.sp_maxrr)
         host.sw_invert_signal = Field(self.chk_invert)
         host.sw_artifact = Field(self.chk_artifact)
-        host.sw_epoch = Field(self.chk_epochs)
         host.ent_sg_target_fs = Field(self.sp_sg_fs)
         host.ent_sg_window_ms = Field(self.sp_sg_win, text=True)
 

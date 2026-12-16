@@ -110,3 +110,30 @@ def test_out_of_date_banner_and_recompute(qtbot, analysed):
     w.events.refresh_banner()
     w.morphology.refresh_banner()
     assert w.morphology.banner.text() == ""
+
+
+def test_compute_automatically_fills_the_cheap_page_shown(qtbot, analysed):
+    """One compute rule (from Tom ECG Analysis 6.3): with Compute
+    automatically on, the Autonomic page shown is computed without a click;
+    off, it waits for its button. Each Compute button shows its state."""
+    w, a = analysed, analysed.recording.analysis
+    tc = w.time_course
+    w.jobs.wait(30000)                     # the epochs that follow Analyze
+    qtbot.wait(50)
+    assert a.epoch_df is not None
+    w.tabs.setCurrentWidget(tc)
+    tc.chk_auto.setChecked(False)
+    tc.setCurrentIndex(2)                                   # Autonomic
+    w.jobs.wait(10000)
+    qtbot.wait(50)
+    assert tc.auto_compute_mode() is None
+    assert a.autonomic_result is None
+    tc.refresh_states()
+    assert "not computed" in tc._state_labels["autonomic"].text()
+    tc.chk_auto.setChecked(True)
+    qtbot.waitUntil(lambda: a.autonomic_result is not None, timeout=60000)
+    w.jobs.wait(10000)
+    qtbot.wait(50)
+    tc.refresh_states()
+    assert "up to date" in tc._state_labels["autonomic"].text()
+    assert "○" in tc._state_labels["event_locked"].text()   # always waits for its button

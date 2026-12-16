@@ -501,8 +501,23 @@ click **Compute epochs**; the table of epochs (sortable; right click: *Copy as
 table*) is under the plot.
 Low-beat-count windows are visually flagged (hollow points) so
 a noisy stretch doesn't get read as a real physiological change. Annotations are
-drawn on every panel. **Compute epochs after Analyze** (in **Settings…**) runs
-them with every Analyze.
+drawn on every panel. With **Compute automatically** on (top right of the
+Time course page, on by default), the epochs follow every Analyze and the page
+shown is computed when it is missing or out of date (see below).
+
+### When a view computes itself (Time course and the Compute buttons)
+
+One rule across the page. What takes under a second is computed without a
+click: with **Compute automatically** on, showing **Epochs**, **Sliding** or
+**Autonomic** computes it when it is missing or out of date, once the core
+analysis is done (about 0.5 s and 0.2 s on 30 min of recording). Sliding waits
+for its button when LF / HF (n.u.) is ticked: a power spectrum per window is
+slow. A core analysis run alone is followed by the epochs; inside **Analyze
+all** its own Epochs step does it. **Compute event-locked** always waits for
+its button. Each Compute button of the page is followed by the state of what
+it computes, with the tab bar's signs: ● up to date, ◆ out of date, ○ not
+computed, ◐ computing. Switch Compute automatically off to compute only on a
+click; a session keeps the choice.
 
 Epochs and Sliding share their metrics, their low-confidence rule (hollow points) and
 their layout, but keep two separate compute loops: the mockup's "same engine" is not
