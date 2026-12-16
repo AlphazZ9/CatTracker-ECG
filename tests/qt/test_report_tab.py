@@ -26,7 +26,7 @@ def test_report_view_and_exports(qtbot, tmp_path, monkeypatch):
     w.detection.detect()
     qtbot.waitUntil(lambda: w.recording.detection.rpeaks_ok is not None, timeout=60000)
     w.analyze()
-    qtbot.waitUntil(lambda: w.statusBar().currentMessage() == "Analysis done", timeout=120000)
+    qtbot.waitUntil(lambda: w.analyses_done, timeout=120000)
 
     # Nothing left running in the background (a figure drawn late, a job
     # still landing) before the exports read the results.

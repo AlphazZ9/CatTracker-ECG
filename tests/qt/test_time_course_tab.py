@@ -31,7 +31,7 @@ def analysed(qtbot):
     w.detection.detect()
     qtbot.waitUntil(lambda: w.recording.detection.rpeaks_ok is not None, timeout=60000)
     w.analyze()
-    qtbot.waitUntil(lambda: w.statusBar().currentMessage() == "Analysis done", timeout=120000)
+    qtbot.waitUntil(lambda: w.analyses_done, timeout=120000)
     # Compute automatically (on by default) computes the epochs after
     # Analyze: let that job end, so that it does not land over a test's own.
     qtbot.waitUntil(lambda: not w._active and w.recording.analysis.epoch_df is not None,

@@ -28,7 +28,7 @@ def analysed(qapp):
     w.detection.detect()
     bot.waitUntil(lambda: w.recording.detection.rpeaks_ok is not None, timeout=60000)
     w.analyze()
-    bot.waitUntil(lambda: w.statusBar().currentMessage() == "Analysis done", timeout=120000)
+    bot.waitUntil(lambda: w.analyses_done, timeout=120000)
     w.tabs.setCurrentWidget(w.rhythm)
     bot.wait(300)
     yield w

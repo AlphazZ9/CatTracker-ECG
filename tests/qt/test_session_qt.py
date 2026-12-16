@@ -52,7 +52,7 @@ def test_save_then_restore_gives_the_same_state(qtbot, isolated_sessions):
     a.noise_regions.append({"t_start": 30.0, "t_end": 35.0, "note": "test"})
     a.annotations.append({"t_start": 50.0, "t_end": 60.0, "label": "drug", "color": "#E53935"})
     w.analyze()
-    qtbot.waitUntil(lambda: w.statusBar().currentMessage() == "Analysis done", timeout=180000)
+    qtbot.waitUntil(lambda: w.analyses_done, timeout=180000)
     before_peaks = d.rpeaks_ok.copy()
     before_excl = set(d.manual_excluded)
     before = {k: v.copy() for k, v in a.results.items() if isinstance(v, pd.DataFrame)}

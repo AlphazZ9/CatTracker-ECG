@@ -32,7 +32,7 @@ def analysed(qtbot):
         r = w.recording.analysis.results or {}
         return all(r.get(k) is not None and not r[k].empty for k in ("hrv_freq", "hrv_nonlin"))
     qtbot.waitUntil(_done, timeout=120000)
-    qtbot.waitUntil(lambda: w.statusBar().currentMessage() == "Analysis done", timeout=30000)
+    qtbot.waitUntil(lambda: w.analyses_done, timeout=30000)
     yield w
     w.jobs.cancel_all()
     w.jobs.wait(5000)

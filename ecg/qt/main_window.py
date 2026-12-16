@@ -408,6 +408,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_search.clicked.connect(self.open_palette)
         self.btn_search.hide()
         self._analyzing = False
+        self.analyses_done = 0              # Analyze runs ended (_analysis_chain_done)
         # Rarely used: reached from the menus, not the header.
         self.btn_recording = QtWidgets.QPushButton("Recording…", self)
         self.btn_recording.clicked.connect(self.show_recording_sheet)
@@ -1155,6 +1156,9 @@ class MainWindow(QtWidgets.QMainWindow):
         """The end of Analyze; the epochs last when asked (Time course:
         "Compute automatically", AnalysisController.on_analysis_done)."""
         self.set_status("Analysis done")
+        # Counted for the tests and the self-test: the status itself is soon
+        # replaced (the epochs computed automatically after Analyze).
+        self.analyses_done += 1
         chain = getattr(self, "_analyze_all", None)
         if chain is not None and chain.running:
             chain.core_ended = True             # the chain computes the epochs itself

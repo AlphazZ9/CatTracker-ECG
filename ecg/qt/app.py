@@ -122,7 +122,7 @@ def _self_test_recording(app, win, path: str) -> str:
     win.analyze()
     # Not the "Analysis done" status: the epochs computed automatically
     # after Analyze replace it before every job has ended.
-    wait(lambda: bool(r().get("hr")), "Analyze")
+    wait(lambda: win.analyses_done > 0, "Analyze")
     win.morphology.measure()
     wait(lambda: r().get("intervals") is not None and not r()["intervals"].empty, "Intervals")
     return (f" peaks {len(win.recording.detection.rpeaks_ok)}"
