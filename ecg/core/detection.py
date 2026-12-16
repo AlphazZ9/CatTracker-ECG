@@ -225,6 +225,7 @@ def _snap_to_r(
     pre_snap: int,
     post_snap: Optional[int] = None,
     deriv: Optional[np.ndarray] = None,
+    competitive_frac: float = 0.5,
 ) -> int:
     """Snap an approximate sample index to the best R-peak inside a window.
 
@@ -262,11 +263,11 @@ def _snap_to_r(
         # fallback
         return int(np.clip(approx_i, 0, n - 1))
 
-    return _pick_r(local_rel + lo, approx_i, signal, fs, deriv)
+    return _pick_r(local_rel + lo, approx_i, signal, fs, deriv, competitive_frac)
 
 
 def _pick_r(local_abs: np.ndarray, approx_i: int, signal: np.ndarray, fs: float,
-            deriv: Optional[np.ndarray] = None) -> int:
+            deriv: Optional[np.ndarray] = None, competitive_frac: float = 0.5) -> int:
     """_snap_to_r's choice among the local maxima *local_abs* of its window."""
     n = len(signal)
     if len(local_abs) == 1:
@@ -287,7 +288,7 @@ def _pick_r(local_abs: np.ndarray, approx_i: int, signal: np.ndarray, fs: float,
     amps_at = signal[local_abs]
     max_amp = float(np.max(amps_at))
     if max_amp > 0:
-        competitive = local_abs[amps_at >= 0.5 * max_amp]
+        competitive = local_abs[amps_at >= competitive_frac * max_amp]
     else:
         competitive = local_abs
     if len(competitive) == 0:
@@ -316,8 +317,10 @@ def _snap_to_r_many(
     pre_snap: int,
     post_snap: Optional[int] = None,
     deriv: Optional[np.ndarray] = None,
+    competitive_frac: float = 0.5,
 ) -> np.ndarray:
-    """[_snap_to_r(a, signal, fs, pre_snap, post_snap, deriv) for a in approx]
+    """[_snap_to_r(a, signal, fs, pre_snap, post_snap, deriv, competitive_frac)
+    for a in approx]
     with one find_peaks on the whole signal instead of one per window.
 
     A window's local maxima (find_peaks on the slice; prominence=0 keeps
@@ -342,7 +345,7 @@ def _snap_to_r_many(
     for j in np.flatnonzero(~one).tolist():
         a_i, l, h = int(approx_i[j]), int(lo[j]), int(hi[j])
         if count[j] > 1:
-            out[j] = _pick_r(pk[k0[j]:k1[j]], a_i, signal, fs, deriv)
+            out[j] = _pick_r(pk[k0[j]:k1[j]], a_i, signal, fs, deriv, competitive_frac)
         elif l >= h:
             out[j] = int(np.clip(a_i, 0, n - 1))
         else:
@@ -1554,6 +1557,54 @@ def _extended_morphology_descriptors(
     return out
 
 
+def _dominant_energy_peaks(peaks: np.ndarray, energy: np.ndarray, fs: float,
+                           min_rr_ms: float, ratio: float = 0.5) -> np.ndarray:
+    """Les pics d'énergie CWT qui ne sont pas écrasés par un voisin.
+
+    Un pic est retiré quand, à moins de *min_rr_ms* de lui, un autre pic a
+    une énergie plus de 1/*ratio* fois plus forte (ratio 0.5 sur l'énergie
+    ≈ 70 % en amplitude). Deux vrais battements ne sont jamais aussi
+    proches ; une onde P (≈ 40 ms avant R chez la souris), une onde T ou
+    une bosse de bruit ou de burst respiratoire collée à un QRS, si. Sans
+    ce tri, resolve_r_vs_j_peaks départageait ces doublets à la pente
+    montante, où un pic de bruit raide battait souvent le vrai R.
+    """
+    peaks = np.asarray(peaks, dtype=int)
+    if len(peaks) < 2 or ratio <= 0:
+        return peaks
+    e = energy[peaks]
+    w = max(1, int(round(min_rr_ms / 1000.0 * fs)))
+    lo = np.searchsorted(peaks, peaks - w, side="left")
+    hi = np.searchsorted(peaks, peaks + w, side="right")
+    keep = np.ones(len(peaks), dtype=bool)
+    for i in range(len(peaks)):
+        if e[i] < ratio * float(np.max(e[lo[i]:hi[i]])):
+            keep[i] = False
+    return peaks[keep]
+
+
+def _beat_energy(energy: np.ndarray, peaks: np.ndarray, accepted: np.ndarray,
+                 search: int, min_energy_frac: float = 0.25) -> np.ndarray:
+    """Candidats dont l'énergie CWT (max à ±*search*) atteint
+    *min_energy_frac* × la médiane de celle des candidats déjà acceptés.
+
+    Pas de critère de forme (corrélation au template QRS) : sur les
+    enregistrements réels, la corrélation des vrais battements est trop
+    dispersée (médiane 0,4 à 0,9 selon l'enregistrement) pour départager.
+    Le seuil d'amplitude appliqué ensuite (apply_threshold) écarte ce qui
+    n'a pas la taille d'un R."""
+    n = len(peaks)
+    if n == 0 or not np.any(accepted):
+        return np.zeros(n, dtype=bool)
+    e_at = np.empty(n)
+    for i, p in enumerate(peaks):
+        lo = max(0, int(p) - search)
+        hi = min(len(energy), int(p) + search + 1)
+        e_at[i] = float(np.max(energy[lo:hi]))
+    ref = float(np.median(e_at[accepted]))
+    return e_at >= min_energy_frac * ref
+
+
 def _composite_qrs_score(
     signal: np.ndarray,
     peaks: np.ndarray,
@@ -1653,6 +1704,13 @@ def _composite_qrs_score(
         in_block = np.where((block_ids == b) & strong)[0]
         if len(in_block):
             trusted.append(peaks[in_block[np.argmax(provisional[in_block])]])
+    if len(trusted) < 8:
+        # Enregistrement court (< ~80 candidats : 5 blocs seulement) : sans
+        # complément, jamais de template, donc pas de critère de forme. On
+        # complète avec les meilleurs candidats au-dessus de la médiane.
+        best = np.where(strong)[0]
+        best = best[np.argsort(provisional[best])[::-1]][:16]
+        trusted = sorted(set(trusted) | set(peaks[best].tolist()))
     trusted = np.array(trusted, dtype=int)
 
     template = _build_qrs_template(signal, trusted, template_half_win) if len(trusted) >= 8 else None
@@ -1713,8 +1771,11 @@ def detect_peaks_wavelet(
     threshold_k: float = 5.0,
     min_scale_persistence_frac: float = 0.35,
     snap_max_ms: float = 10.0,
+    snap_competitive_frac: float = 1.0,
     n_scales: int = 8,
     scales_qrs: "Optional[tuple[float, float]]" = None,
+    dominance_ratio: float = 0.5,
+    beat_energy_frac: float = 0.25,
 ) -> "tuple[np.ndarray, np.ndarray, float]":
     """Detect R-peaks via Continuous Wavelet Transform (CWT).
 
@@ -1750,7 +1811,10 @@ def detect_peaks_wavelet(
        propre seuil médiane+MAD) — utilisée comme UN des 8 descripteurs du
        score composite (étape 8), pas comme filtre dur isolé.
     5. Seuil robuste médiane + k×MAD (_robust_threshold) sur l'énergie —
-       funnel large, volontairement permissif (voir étape 6).
+       funnel large, volontairement permissif (voir étape 6). Puis, parmi
+       les pics à moins d'un RR minimal les uns des autres, seul le plus
+       énergique reste (_dominant_energy_peaks) : l'onde P, l'onde T ou un
+       burst respiratoire collé au QRS ne peut plus prendre sa place.
     6. find_peaks avec seulement height + distance — un funnel LÂCHE.
        Contrairement aux versions précédentes, prominence/largeur/persistance
        ne sont PLUS des seuils durs ici : c'est le score composite (étape 8),
@@ -1769,7 +1833,9 @@ def detect_peaks_wavelet(
        indépendants. Détails scientifiques complets dans la docstring de
        _composite_qrs_score et de ses sous-fonctions
        (_modulus_maxima_alignment, _build_qrs_template,
-       _extended_morphology_descriptors).
+       _extended_morphology_descriptors). Ce seuil relatif écarte toujours
+       la queue basse ; un candidat qui y tombe mais a une énergie de
+       battement est repêché (_beat_energy).
     9. Disambiguation R-vs-J (resolve_r_vs_j_peaks, partagée avec le
        détecteur SG-dérivée) sur les candidats ayant passé le score.
 
@@ -1826,6 +1892,16 @@ def detect_peaks_wavelet(
                       d'échelles CWT explicites, prioritaire sur
                       qrs_width_ms (ancien comportement, pour appelants
                       existants qui dépendent d'échelles fixées à la main).
+    dominance_ratio : un pic d'énergie est écarté si un voisin à moins de
+                      *min_rr_ms* a une énergie plus de 1/ratio fois plus
+                      forte (_dominant_energy_peaks). 0 désactive.
+    snap_competitive_frac : au snap, seuls les maxima locaux d'amplitude
+                      ≥ cette fraction du plus haut de la fenêtre sont
+                      départagés à la pente montante (cf. _snap_to_r). 1.0
+                      (défaut) : le plus haut maximum, c.-à-d. le R.
+    beat_energy_frac: un candidat sous le seuil du score composite est
+                      quand même gardé si son énergie CWT atteint cette
+                      fraction de la médiane des acceptés (_beat_energy).
 
     Returns
     -------
@@ -1901,15 +1977,36 @@ def detect_peaks_wavelet(
         log.warning("detect_peaks_wavelet: aucun pic trouvé (seuil trop élevé ?)")
         return np.array([], dtype=int), np.array([]), 0.0
 
+    # Un pic d'énergie nettement plus faible qu'un voisin à moins d'un RR
+    # minimal n'est pas un battement (onde P, onde T, bosse de bruit ou de
+    # burst respiratoire) : il est retiré ici. Laissé, il était souvent
+    # gardé à la place du R voisin -- cause n°1 des battements manqués par
+    # ce détecteur (6 à 20 % sur signaux synthétiques).
+    peaks_e = _dominant_energy_peaks(peaks_e, energy, fs, min_rr_ms,
+                                      ratio=dominance_ratio)
+
     # ── 7. Snap vers le maximum local du signal original ──────────────────
+    # Le plus haut maximum de la fenêtre (snap_competitive_frac=1.0), pas
+    # celui à la pente montante la plus raide parmi ceux ≥ 50 % : sur les
+    # enregistrements réels à 1 kHz, la remontée raide après l'onde S
+    # (~7 ms après R) battait le R ; le pic, décalé, avait une prominence
+    # faible et apply_threshold le rejetait (jusqu'à 28 % des battements).
     half_snap = max(1, int(snap_max_ms / 1000.0 * fs))
-    peaks_out = _snap_to_r_many([int(p) for p in peaks_e], signal, fs, half_snap)
-    peaks_out = np.unique(peaks_out)
+    peaks_out = _snap_to_r_many([int(p) for p in peaks_e], signal, fs, half_snap,
+                                competitive_frac=snap_competitive_frac)
+    e_snap = energy[peaks_e]
+    order = np.argsort(peaks_out, kind="stable")
+    peaks_out, e_snap = peaks_out[order], e_snap[order]
     if len(peaks_out) > 1:
+        # Deux candidats ramenés à moins de min_dist l'un de l'autre : on
+        # garde celui dont l'énergie est la plus forte (avant : toujours le
+        # premier, qui pouvait être l'onde P).
         keep = [0]
         for j in range(1, len(peaks_out)):
             if peaks_out[j] - peaks_out[keep[-1]] >= min_dist:
                 keep.append(j)
+            elif e_snap[j] > e_snap[keep[-1]]:
+                keep[-1] = j
         peaks_out = peaks_out[keep]
 
     # ── 8. Score composite (fusion) ────────────────────────────────────────
@@ -1934,6 +2031,14 @@ def detect_peaks_wavelet(
     # respiratoire n'en domine généralement qu'une ou deux.
     score_floor = _robust_threshold(score, k=-1.25, positive_only=False)
     accept = score >= score_floor
+    # Le seuil médiane − k×MAD est relatif : il écarte toujours la queue
+    # basse, même quand TOUS les candidats sont de vrais battements (le cas
+    # normal une fois les pics non dominants retirés) -- d'où 6 à 20 % de
+    # battements perdus (jusqu'à 25 % sur les enregistrements réels). Un
+    # candidat sous ce seuil est gardé s'il a une énergie de battement : le
+    # score ne rejette plus que les bosses faibles.
+    accept |= _beat_energy(energy, peaks_out, accept, align_search_samples,
+                           min_energy_frac=beat_energy_frac)
     peaks_out = peaks_out[accept]
 
     if len(peaks_out) == 0:
