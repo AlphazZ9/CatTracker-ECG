@@ -58,8 +58,9 @@ def _check(frame, prefix, ref_pair):
 
 def test_epochs_default_and_every_metric(qtbot, analysed, ref):
     tc, a = analysed.time_course, analysed.recording.analysis
+    a.epoch_df = None                    # the automatic epochs are already there
     tc.btn_epochs.click()
-    qtbot.waitUntil(lambda: a.epoch_df is not None, timeout=60000)
+    qtbot.waitUntil(lambda: a.epoch_df is not None and not analysed._active, timeout=60000)
     _check(a.epoch_df, "epochs/default", ref)
     host = analysed.figures
     assert host.slot("epochs").figure.axes and host.txt_epochs.toPlainText()
@@ -68,7 +69,7 @@ def test_epochs_default_and_every_metric(qtbot, analysed, ref):
         b.setChecked(True)
     a.epoch_df = None
     tc.btn_epochs.click()
-    qtbot.waitUntil(lambda: a.epoch_df is not None, timeout=60000)
+    qtbot.waitUntil(lambda: a.epoch_df is not None and not analysed._active, timeout=60000)
     _check(a.epoch_df, "epochs/all_metrics", ref)
 
 

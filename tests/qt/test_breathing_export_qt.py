@@ -82,3 +82,20 @@ def test_csv_is_the_export_rows(window, found, tmp_path):
     assert n == res.n
     head = (tmp_path / "b.csv").read_text(encoding="utf-8").splitlines()[0]
     assert "breath_in_analysis" in head and "large_burst" in head
+
+
+def test_no_breath_has_no_include_tick(window):
+    """Breaths searched for and none found: nothing to export, no tick."""
+    w = window
+    w.recording.analysis.breathing = _no_breaths()
+    w.report.refresh()
+    r = _breathing_row(w)
+    tick = w.report.lines.item(r, 0)
+    assert not tick.flags() & QtCore.Qt.ItemFlag.ItemIsEnabled
+    assert "no breath to export" in w.report.lines.item(r, 3).text()
+    assert w.figures.export_ctrl.export_data().breathing is None
+
+
+def _no_breaths():
+    from types import SimpleNamespace
+    return SimpleNamespace(n=0, rows=lambda: [], movement=[])

@@ -211,9 +211,11 @@ class ReportTab(QtWidgets.QWidget):
             rate = m.get("br_rate", float("nan"))
             text = f"{n_txt} breaths" + (f" · {rate:.0f} /min" if rate == rate else "")
         included = self._ctl.report_choices().get(REPORT_BREATHING, False)
-        can = state != NOT_COMPUTED
+        found = res is not None and getattr(res, "n", 0) > 0
+        can = state != NOT_COMPUTED and found          # no breath: nothing to export
         text += ("  ·  experimental: in the exports" if included and can
                  else "  ·  experimental: left out of the exports" if can
+                 else "  ·  experimental: no breath to export" if state != NOT_COMPUTED
                  else "  ·  experimental")
         i = self.lines.rowCount()
         self.lines.setRowCount(i + 1)

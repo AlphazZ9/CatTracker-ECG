@@ -70,6 +70,18 @@ def test_out_of_date_says_so(found):
     bx = _export(found, state="out of date")
     assert bx is not None and bx.state == "out of date"
     assert any("earlier R peaks" in n for n in bx.notes)
+    # The heart rate of the current peaks does not go with breaths found
+    # between other ones.
+    assert all(bx.summary[k] != bx.summary[k] for k, _n, _u in bxp.bh.COUPLING_METRICS)
+    assert bx.summary["br_n"] == bx.summary["br_n"]          # the breaths still go out
+
+
+def test_out_of_date_counts_the_peaks_they_were_found_between(found):
+    res, pk, _t = found
+    bx = bxp.build(res, [], SETTINGS, [], pk[:-3], FS, state="out of date",
+                   n_peaks=len(pk))
+    assert bx is not None
+    assert dict(bx.settings)["Found between"] == f"{len(pk)} R peaks"
 
 
 def _sheet(bx):
