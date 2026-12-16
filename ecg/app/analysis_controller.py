@@ -2341,8 +2341,12 @@ class AnalysisController:
     # removed beats and very short windows, except RMSSD on a window with a single
     # successive valid pair: |difference| here (hrv_time_domain), NaN in Sliding
     # (its guard wants two). Merging would change one of them, so they stay separate.
-    def compute_epochs(self) -> None:
+    def compute_epochs(self, show: bool = True) -> None:
         """Compute epoch-level HRV in a background thread to keep the UI responsive.
+
+        *show* False (the epochs computed automatically after Analyze): the
+        result does not bring the Time course tab forward, so the user stays
+        on the tab they went to meanwhile.
 
         nk.hrv_time() is called once per epoch.  On long recordings with many
         short epochs this adds up to several seconds — enough to freeze the UI
@@ -2429,8 +2433,9 @@ class AnalysisController:
                 "rr": [rr_lo, rr_hi], "n_skipped": n_skipped}
             n_excl_ep = self.show_epochs()
             n_ep = len(df)
-            self.app.tabs.set(TAB_TIME_COURSE)
-            self.app.after(50, lambda: self.app._show_time_mode(MODE_EPOCHS))
+            if show:
+                self.app.tabs.set(TAB_TIME_COURSE)
+                self.app.after(50, lambda: self.app._show_time_mode(MODE_EPOCHS))
             # Can be the last step of an Analyze (auto epochs): keep the core
             # results' exclusion disclosure (and its orange) rather than
             # ending on plain green -- an excluded interval in the tail after

@@ -152,6 +152,9 @@ class DetectionTab(QtWidgets.QWidget):
             sp.setRange(1.0, 10000.0)
             sp.setDecimals(1)
             sp.setToolTip(tip + " (also in Settings…)")
+            if sp is self.sp_maxrr_bar:       # as in Settings: 0 = "none", no bound
+                sp.setMinimum(0.0)
+                sp.setSpecialValueText("none")
             sp.setMaximumWidth(92)
             row.addWidget(sp)
         self.btn_agreement = QtWidgets.QPushButton("Check agreement")

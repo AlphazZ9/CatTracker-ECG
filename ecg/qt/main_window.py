@@ -1152,8 +1152,8 @@ class MainWindow(QtWidgets.QMainWindow):
         return True
 
     def _analysis_chain_done(self) -> None:
-        """The end of Analyze; the epochs last when asked (Settings: "Compute
-        epochs after Analyze", AnalysisController.on_analysis_done)."""
+        """The end of Analyze; the epochs last when asked (Time course:
+        "Compute automatically", AnalysisController.on_analysis_done)."""
         self.set_status("Analysis done")
         chain = getattr(self, "_analyze_all", None)
         if chain is not None and chain.running:
@@ -1162,7 +1162,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if getattr(self, "_auto_epochs", False):
             self._auto_epochs = False
-            self.figures.analysis_ctrl.compute_epochs()
+            # Computed in the background: the user stays on the tab shown.
+            self.figures.analysis_ctrl.compute_epochs(show=False)
 
     def redraw_figures(self) -> None:
         """Every figure again in the current theme (after a theme change):

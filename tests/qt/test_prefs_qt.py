@@ -45,7 +45,10 @@ def test_reset_to_defaults(qtbot):
     st.reset_defaults()
     fp = FilterParams()
     assert st.ed_channel.text() == fp.channel and st.sp_hp.value() == int(fp.hp)
-    assert st.sp_maxrr.value() == fp.max_rr_ms and st.sp_sg_win.value() == 20.0
+    # No default Max RR: the spin box (and its mirror on the detection bar)
+    # shows "none".
+    assert st.sp_maxrr.value() == st.sp_maxrr.minimum() and st.sp_maxrr.text() == "none"
+    assert w.detection.sp_maxrr_bar.text() == "none" and st.sp_sg_win.value() == 20.0
     p = w.detection.params()
     assert p["lp"] == fp.lp and p["max_rr_ms"] == fp.max_rr_ms
 
