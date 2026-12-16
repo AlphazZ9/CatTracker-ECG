@@ -57,8 +57,10 @@ class RecordingDialog(QtWidgets.QDialog):
         self.btn_save_notes = QtWidgets.QPushButton("Save notes")
         self.btn_save_notes.clicked.connect(self.save_notes)
         row.addWidget(self.btn_save_notes)
-        self.btn_channels = QtWidgets.QPushButton("Channels of the file…")
-        self.btn_channels.clicked.connect(self.show_channels)
+        self.btn_channels = QtWidgets.QPushButton("Choose channel…")
+        self.btn_channels.setToolTip("Load another channel of the open file (its channels "
+                                     "are listed with what can be analysed in each)")
+        self.btn_channels.clicked.connect(lambda: self.win.change_channel())
         row.addWidget(self.btn_channels)
         row.addStretch(1)
         form.addRow(row)
@@ -111,14 +113,3 @@ class RecordingDialog(QtWidgets.QDialog):
         self.win.session_dirty = True
         self.win.set_status("Notes saved ✓")
 
-    def show_channels(self) -> None:
-        from ecg.io.loaders import list_channels
-        path = self.win.recording.signal.filepath
-        if not path:
-            QtWidgets.QMessageBox.warning(self, "No file", "Open a .mat file first.")
-            return
-        try:
-            QtWidgets.QMessageBox.information(self, f"Channels — {Path(path).name}",
-                                              list_channels(path))
-        except Exception as exc:
-            QtWidgets.QMessageBox.critical(self, "Error", str(exc))

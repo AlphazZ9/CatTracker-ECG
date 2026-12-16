@@ -514,6 +514,9 @@ class BreathingTab(QtWidgets.QWidget):
         self._set_status(
             (f"rhythm {res.dominant_hz:.2f} Hz · "
              + ("auto-tuned" if tuned else "settings as typed")
+             + (f"  ·  {len(mv)} stretch{'es' if len(mv) > 1 else ''} of movement "
+                f"left out ({sum(b - a for a, b in mv):.1f} s: mark as noise to "
+                "check)" if (mv := getattr(res, "movement", None)) else "")
              + (f"  ·  {STALE}" if stale else "")) if res.n
             else ("; ".join(res.notes) or "No breath found."),
             warn=stale or not res.n)

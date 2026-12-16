@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ecg.core import chart_themes
@@ -55,6 +56,13 @@ def swatch_icon(name: str) -> QtGui.QIcon:
     painter.end()
     return QtGui.QIcon(pm)
 
+
+
+def set_max_rr(spin: "QtWidgets.QDoubleSpinBox", value: float) -> None:
+    """Show the Max RR *value* in its spin box: "none" (0) when there is no
+    upper bound (not finite, or not positive)."""
+    v = float(value)
+    spin.setValue(v if np.isfinite(v) and v > 0 else spin.minimum())
 
 class _AlignedForm(QtWidgets.QFormLayout):
     """A form whose labels share one width with the other sections'."""
@@ -118,8 +126,19 @@ class SettingsDialog(QtWidgets.QDialog):
             return sp
 
         form = section("Signal")
-        self.ed_channel = QtWidgets.QLineEdit("ECG")
+        self.ed_channel = QtWidgets.QLineEdit("")
+        self.ed_channel.setPlaceholderText("chosen when a file opens")
         form.addRow("Channel", self.ed_channel)
+        self.chk_ecg_like = QtWidgets.QCheckBox("Open the most ECG-like channel directly")
+        self.chk_ecg_like.setToolTip(
+            "Off (default): opening a file asks which channel to analyse. On: the "
+            "channel that looks like an ECG opens at once (the list is still shown "
+            "when none does); Choose… on the Recording sheet changes it.")
+        from ecg.io import channel_prefs
+        self.chk_ecg_like.setChecked(channel_prefs.open_most_ecg_like())
+        self.chk_ecg_like.toggled.connect(
+            lambda on: channel_prefs.save({"open_most_ecg_like": bool(on)}))
+        form.addRow("", self.chk_ecg_like)
         self.sp_fs = num(MouseECG.FS_DEFAULT, 1, 1_000_000, 0, 100)
         form.addRow("Sampling rate (Hz, if not in the file)", self.sp_fs)
         self.sp_t0 = num(0.0, 0, 1e7, 1)
@@ -143,7 +162,14 @@ class SettingsDialog(QtWidgets.QDialog):
 
         form = section("Detection")
         self.sp_minrr = num(MouseECG.MIN_RR_MS, 1, 5000, 1)
-        self.sp_maxrr = num(MouseECG.RR_MAX_MS, 1, 10000, 1)
+        # Max RR: 0 shows "none" -- no upper bound, the default (every long
+        # interval kept in HR and HRV); a value excludes longer intervals.
+        self.sp_maxrr = num(0.0, 0, 10000, 1)
+        self.sp_maxrr.setSpecialValueText("none")
+        self.sp_maxrr.setToolTip(
+            "Max RR: none (default) = no upper bound, every long interval is kept "
+            "in HR and HRV. Set a value to exclude longer RR intervals "
+            "(e.g. 333 ms = 180 bpm for an awake mouse).")
         form.addRow("Min R-R distance (ms)", self.sp_minrr)
         form.addRow("Max R-R for HRV (ms)", self.sp_maxrr)
         self.sp_sg_fs = num(10_000, 100, 100_000, 0, 1000)
@@ -259,6 +285,6 @@ class SettingsDialog(QtWidgets.QDialog):
         self.sp_lp.setValue(float(fp.lp))
         self.sp_hp.setValue(float(int(fp.hp)))
         self.sp_minrr.setValue(float(fp.min_rr_ms))
-        self.sp_maxrr.setValue(float(fp.max_rr_ms))
+        set_max_rr(self.sp_maxrr, fp.max_rr_ms)
         self.sp_sg_fs.setValue(float(fp.sg_target_fs))
         self.sp_sg_win.setValue(20.0)

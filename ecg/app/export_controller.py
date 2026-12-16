@@ -24,6 +24,7 @@ from openpyxl import Workbook
 from ecg.app.dialogs import filedialog, messagebox
 
 from ecg.io.export import ExcelExporter, PrismExporter, autonomic_pdf_line
+from ecg.core.analysis import rr_bounds_text
 from ecg.core.analysis import (
     analysis_window_rows, analysis_window_span, artifact_correction_text,
     signal_crop_text,
@@ -838,7 +839,7 @@ class ExportController:
                 rr_note += (f": {rep['n_too_short']} too short, "
                             f"{rep['n_too_long']} too long, "
                             f"{rep['n_spanning_removed']} {spanning}")
-            rr_note += f")   |   RR bounds: {rep['rr_min_ms']:.0f}–{rep['rr_max_ms']:.0f} ms"
+            rr_note += f")   |   RR bounds: {rr_bounds_text(rep['rr_min_ms'], rep['rr_max_ms'])}"
             fig.text(0.06, 0.902, rr_note, fontsize=8,
                      color=ORANGE if rep["n_excluded"] else mut, va="bottom")
         if auto_line:

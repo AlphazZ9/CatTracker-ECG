@@ -611,6 +611,10 @@ class DetectionTab(QtWidgets.QWidget):
 
     def detect(self) -> None:
         path = self.win.recording.signal.filepath
+        if path and self.win.needs_channel_choice():
+            # No channel chosen yet (the question was cancelled): ask first.
+            self.win.choose_channel(lambda _ch: self.detect())
+            return
         if not path or not self.confirm_redetect():
             return
         self.btn_detect.setEnabled(False)
@@ -663,8 +667,10 @@ class DetectionTab(QtWidgets.QWidget):
         if gap_note:
             log.warning("%s: %s", s.filepath, gap_note)
             self.update_period_counts()
+        auto_note, self.win._auto_channel_note = getattr(self.win, "_auto_channel_note", ""), ""
         self.win.set_status(
             (f"{gap_note} · " if gap_note else "")
+            + (f"{auto_note} · " if auto_note else "")
             + f"{Path(s.filepath).name}: {bundle['dur_s']:,.0f} s at {fs:g} Hz "
             "(raw signal) — click Detect peaks", warn=bool(gap_note))
 

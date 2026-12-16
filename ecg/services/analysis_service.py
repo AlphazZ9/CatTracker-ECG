@@ -72,7 +72,7 @@ def run_core_analysis(
             progress_cb(pct, msg)
 
     rr_lo, rr_hi = params.get("hrv_rr_bounds",
-                              (MouseECG.RR_MIN_MS, MouseECG.RR_MAX_MS))
+                              (MouseECG.RR_MIN_MS, MouseECG.HRV_RR_MAX_DEFAULT_MS))
     pass_report = None
     if params["artifact_correction"]:
         _prog(2, "Artifact correction (auto)…")

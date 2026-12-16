@@ -18,6 +18,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Optional
 
+import numpy as np
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ecg.qt.widgets.mpl_canvas import MplCanvas
@@ -226,7 +228,13 @@ class Field(Value):
         elif isinstance(w, QtWidgets.QSpinBox):
             w.setValue(int(round(float(value))))
         elif isinstance(w, QtWidgets.QDoubleSpinBox):
-            w.setValue(float(value))
+            if value in ("", None) and w.specialValueText():
+                w.setValue(w.minimum())        # an empty entry: the spin box's "none"
+                return
+            v = float(value)
+            if not np.isfinite(v) and w.specialValueText():
+                v = w.minimum()
+            w.setValue(v)
         elif isinstance(w, QtWidgets.QAbstractButton):
             w.setChecked(bool(value))
         elif isinstance(w, QtWidgets.QComboBox):

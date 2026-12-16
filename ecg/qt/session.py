@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 import numpy as np
 from PySide6 import QtWidgets
@@ -31,6 +31,7 @@ from ecg.core.analysis import normalize_ensemble_beats, recompute_qtc_column, EN
 from ecg.core.models import normalize_qtc_formula
 from ecg.io.session import load_session
 from ecg.qt.figure_host import Value
+from ecg.qt.dialogs.settings_dialog import set_max_rr
 from ecg.services.session_service import restore_bundle
 from ecg.app.state import SessionState
 from ecg.app.tab_keys import TAB_ORDER
@@ -112,15 +113,23 @@ class QtSession:
         self.win.set_status(f"Session saved — {name}")
 
     # ── restore ─────────────────────────────────────────────
-    def check(self, path: str, ask: bool = True) -> None:
+    def check(self, path: str, ask: bool = True,
+              otherwise: "Optional[Callable[[], None]]" = None) -> None:
         """After a file is opened: a saved session for it is offered (Yes:
-        restored; No: the raw signal, as Tk's try_restore_session)."""
+        restored; No: the raw signal, as Tk's try_restore_session).
+        *otherwise()* runs when there is no session or it is not restored
+        (the channel is then chosen and the raw signal shown)."""
         gen = self.win.generation
         self.win.run_job("Checking for a saved session", load_session, path, progress=False,
-                         on_done=lambda state: self._checked(state, path, gen, ask))
+                         on_done=lambda state: self._checked(state, path, gen, ask, otherwise))
 
-    def _checked(self, state: "Optional[dict]", path: str, gen: int, ask: bool) -> None:
-        if state is None or gen != self.win.generation:
+    def _checked(self, state: "Optional[dict]", path: str, gen: int, ask: bool,
+                 otherwise: "Optional[Callable[[], None]]" = None) -> None:
+        if gen != self.win.generation:
+            return
+        if state is None:
+            if otherwise is not None:
+                otherwise()
             return
         if ask:
             answer = QtWidgets.QMessageBox.question(
@@ -130,6 +139,8 @@ class QtSession:
                 f"  Beats:  {state.get('n_beats', '?')}\n\n"
                 "Restore it?  (No = load raw signal — click Detect peaks to re-run)")
             if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+                if otherwise is not None and gen == self.win.generation:
+                    otherwise()
                 return
         if gen != self.win.generation:
             return
@@ -241,7 +252,7 @@ class QtSession:
             st.sp_lp.setValue(fp.lp)
             st.sp_hp.setValue(fp.hp)
             st.sp_minrr.setValue(fp.min_rr_ms)
-            st.sp_maxrr.setValue(fp.max_rr_ms)
+            set_max_rr(st.sp_maxrr, fp.max_rr_ms)
             st.chk_notch.setChecked(fp.notch_filter)
             det.chk_filter.setChecked(not fp.no_filter)
             st.chk_invert.setChecked(fp.invert_signal)
