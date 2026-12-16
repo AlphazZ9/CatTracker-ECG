@@ -88,7 +88,10 @@ sécurité > Ouvrir quand même*. Pas à pas complet :
 - [Guide utilisateur](docs/USER_GUIDE.md) (en anglais) — visite guidée illustrée de l'application
 - [Méthodes et détails](docs/METHODES.md) — ce que calcule chaque module, valeurs par défaut, réserves, historique des changements ([English](docs/METHODS.md))
 - [Glossaire des variables](docs/GLOSSAIRE_VARIABLES.md) — définition de chaque variable calculée
+- [Dépannage](docs/DEPANNAGE.md) — le journal, l'autotest, l'application qui ne s'ouvre pas, le mauvais canal, pas de pics
+- [Historique des versions](CHANGELOG.md) (en anglais) — ce qui change d'une version à l'autre
 - [Développement](docs/DEVELOPMENT.md) (en anglais) — installation depuis les sources, arborescence, tests, contribution
+- [Dépendances](docs/DEPENDENCIES.md) (en anglais) — chaque bibliothèque, son usage, sa version testée et sa licence
 - [Publier une version](packaging/README_BUILD.md) — construction et publication des applications autonomes
 
 ## Citation / références

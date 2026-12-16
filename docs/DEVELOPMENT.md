@@ -168,6 +168,12 @@ own numbers.
 
 ## Notes for contributors
 
+- **Changelog**: a pull request adds its own file in `changelog.d/`
+  (`### Section` headings, then the entries as they will read) and never
+  edits `CHANGELOG.md`, so pull requests open together don't conflict.
+  `python -m tools.changelog` previews the result; before a release,
+  `--collect --version X.Y.Z` writes it into `CHANGELOG.md` and deletes the
+  fragments. See `changelog.d/README.md`.
 - Run `python -m pytest -q` for the automated suite. It covers detection,
   HRV interval validation, segment statistics, and ML persistence/splitting;
   GUI workflows, file-format variations, and wave delineation still need

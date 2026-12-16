@@ -21,8 +21,11 @@ Sur Mac : menu Pomme > « À propos de ce Mac ». « Puce Apple M... » = arm64,
 Le numéro de version n'est écrit qu'à un endroit : `__version__` dans
 `ecg/__init__.py`. `setup.py`, le build (`packaging/ecg.spec`), le titre de
 la fenêtre et l'en-tête de l'application le lisent là. Pour une nouvelle
-version, changez ce numéro, committez et poussez, puis posez le tag
-correspondant depuis le dossier du projet :
+version, changez ce numéro et regroupez les fichiers de `changelog.d/` dans
+`CHANGELOG.md`, sous le titre de la version
+(`python -m tools.changelog --collect --version 7.6.0`, qui les supprime
+ensuite), committez et poussez, puis posez le tag correspondant depuis le
+dossier du projet :
 
 ```bash
 git tag v7.5.0          # le numéro de ecg/__init__.py, précédé de « v »

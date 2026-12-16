@@ -110,8 +110,13 @@ Security > Open Anyway*. Step-by-step help:
   thresholds, caveats, changes between versions, references.
 - [Glossary of variables](docs/GLOSSAIRE_VARIABLES.md) — every computed
   variable explained (in French).
+- [Troubleshooting](docs/TROUBLESHOOTING.md) — the log, the self-test, the app
+  that does not open, the wrong channel, no peaks.
+- [Changelog](CHANGELOG.md) — what changed from one version to the next.
 - [Development](docs/DEVELOPMENT.md) — running from source, project layout,
   tests, launcher internals.
+- [Dependencies](docs/DEPENDENCIES.md) — every library, its use, tested version
+  and licence.
 - [Building and publishing the apps](packaging/README_BUILD.md) — how a new
   version is released (in French).
 
