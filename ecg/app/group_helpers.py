@@ -224,7 +224,9 @@ def group_lines_of_open_recording(app: Any, comparison: "Any" = None
     rows = []
     if results:
         try:
-            rows = list(app.export_ctrl.metric_table().rows)
+            # The Breathing rows come from breathing_rows below.
+            rows = [r for r in app.export_ctrl.metric_table().rows
+                    if getattr(r, "module", None) != "breathing"]
         except Exception as exc:          # a stale module must not block the rest
             log.warning("group table: metric table: %s", exc)
     rows += breathing_rows(app)

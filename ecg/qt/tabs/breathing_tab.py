@@ -46,6 +46,22 @@ PLACEHOLDER = "Detect the peaks, then open this tab: the breaths are found betwe
 STALE = "found on earlier peaks: Find breaths again"
 
 
+class _ZipView:
+    """The Breathing tab's canvas as the exports read a figure slot: the
+    view on screen, as it is drawn."""
+
+    def __init__(self, canvas: MplCanvas) -> None:
+        self._canvas = canvas
+
+    @property
+    def fig(self) -> Any:
+        return self._canvas.figure
+
+    @property
+    def _draw_fn(self) -> Any:
+        return self._canvas._draw_fn
+
+
 def _warn_css() -> str:
     return f"color: {theme.readable(theme.current().ORANGE)};"
 
@@ -1125,6 +1141,10 @@ class BreathingTab(QtWidgets.QWidget):
         self.win.run_job("Breathing", work, progress=False, on_done=done, on_end=end)
 
     # ── export ────────────────────────────────────────────────────
+    def zip_view(self) -> "_ZipView":
+        """The tab's view as an export figure slot (ExportController.export_zip)."""
+        return _ZipView(self.canvas)
+
     def export_csv(self) -> None:
         res = self.current()
         if res is None or not res.n:
@@ -1135,26 +1155,10 @@ class BreathingTab(QtWidgets.QWidget):
             self.write_csv(path)
 
     def write_csv(self, path: str) -> int:
-        """One row per breath (recording time); the number written."""
-        res = self.current()
-        rows = res.rows() if res is not None else []
-        t0 = self.t0()
-        iv_s: "dict[int, str]" = {}
-        burst_s: "dict[int, str]" = {}
-        review = self.review()
-        spans = resp.noise_spans(review)
-        for c in resp.candidates(res):
-            st = "in noise" if resp.in_noise(c, spans) else "flagged breath"
-            (iv_s if c["kind"] == "interval" else burst_s)[c["i"]] = st
-        b_ok, i_ok, _n = (resp.kept(res, review) if res is not None and res.n
-                          else (np.ones(0, bool), np.ones(0, bool), 0))
-        for i, r in enumerate(rows):
-            for key in ("t_on_s", "t_peak_s", "t_off_s"):
-                r[key] = round(r[key] + t0, 4)
-            r["long_interval_before"] = iv_s.get(i - 1, "")
-            r["large_burst"] = burst_s.get(i, "")
-            r["breath_in_analysis"] = "yes" if b_ok[i] else "no"
-            r["interval_in_analysis"] = ("" if i == 0 else "yes" if i_ok[i - 1] else "no")
+        """One row per breath (recording time); the number written. The
+        same rows as the Excel sheet "Breathing (experimental)"."""
+        from ecg.io.breathing_export import breath_rows
+        rows = breath_rows(self.current(), self.review(), self.t0())
         with open(path, "w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, fieldnames=list(rows[0]) if rows else ["breath"])
             w.writeheader()

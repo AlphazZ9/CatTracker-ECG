@@ -399,8 +399,8 @@ def test_compare_group_and_report_read_the_breaths(make, qtbot):
     assert vals.get("br_rate", 0) > 0 and vals.get("br_n", 0) > 0
     w.report.refresh() if w.recording.signal.filepath else None
     last = w.report.lines.rowCount() - 1
-    assert w.report.lines.item(last, 1).text() == "Breathing"
-    assert "not in the exports" in w.report.lines.item(last, 3).text()
+    assert w.report.lines.item(last, 1).text() == "Breathing (experimental)"
+    assert "experimental: in the exports" in w.report.lines.item(last, 3).text()
     # on other peaks: none of it
     w.recording.detection.rpeaks_ok = pk[:-2]
     assert not cmp.add_breathing(segs) and "br_n" not in segs[0]
