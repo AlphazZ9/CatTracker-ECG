@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ecg.app.freshness import NOT_COMPUTED
 from ecg.qt import theme
 from ecg.qt.figure_host import TextBox
 
@@ -195,11 +196,13 @@ class ReportTab(QtWidgets.QWidget):
         self._filling = False
 
     def _breathing_line(self) -> None:
-        """The Breathing tab's line (still experimental): its state and
-        result, shown but not in the exports yet (no Include tick)."""
+        """The Breathing tab's line (experimental): its state and result, and
+        its Include tick (a line of its own: its state is the Breathing tab's)."""
+        from ecg.core.metric_table import REPORT_BREATHING, REPORT_BREATHING_LABEL
         from ecg.experimental.respiration import breath_metrics, exclusions
         an = self.win.recording.analysis
         res = an.breathing
+        state = self.win.breathing.state()
         text = "—"
         if res is not None and getattr(res, "n", 0):
             m = breath_metrics(res, review=exclusions(an))
@@ -207,13 +210,25 @@ class ReportTab(QtWidgets.QWidget):
             n_txt = f"{n_kept:.0f}" if n_kept == n_kept else str(res.n)
             rate = m.get("br_rate", float("nan"))
             text = f"{n_txt} breaths" + (f" · {rate:.0f} /min" if rate == rate else "")
-        text += "  ·  experimental: not in the exports yet"
+        included = self._ctl.report_choices().get(REPORT_BREATHING, False)
+        found = res is not None and getattr(res, "n", 0) > 0
+        can = state != NOT_COMPUTED and found          # no breath: nothing to export
+        text += ("  ·  experimental: in the exports" if included and can
+                 else "  ·  experimental: left out of the exports" if can
+                 else "  ·  experimental: no breath to export" if state != NOT_COMPUTED
+                 else "  ·  experimental")
         i = self.lines.rowCount()
         self.lines.setRowCount(i + 1)
         tick = QtWidgets.QTableWidgetItem("")
-        tick.setFlags(tick.flags() & ~QtCore.Qt.ItemFlag.ItemIsEnabled)
+        tick.setData(QtCore.Qt.ItemDataRole.UserRole, (REPORT_BREATHING, state))
+        if can:
+            tick.setFlags(tick.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+            tick.setCheckState(QtCore.Qt.CheckState.Checked if included
+                               else QtCore.Qt.CheckState.Unchecked)
+        else:
+            tick.setFlags(tick.flags() & ~QtCore.Qt.ItemFlag.ItemIsEnabled)
         self.lines.setItem(i, 0, tick)
-        for c, t in enumerate(("Breathing", self.win.breathing.state(), text), start=1):
+        for c, t in enumerate((REPORT_BREATHING_LABEL, state, text), start=1):
             item = QtWidgets.QTableWidgetItem(t)
             if c == 3:
                 item.setForeground(QtGui.QColor(theme.current().MUTED))
@@ -225,7 +240,7 @@ class ReportTab(QtWidgets.QWidget):
         if self._filling or item.column() != 0:
             return
         data = item.data(QtCore.Qt.ItemDataRole.UserRole)
-        if data is None:                     # the Breathing line: no tick
+        if data is None:
             return
         key, state = data
         self.win.figures.ui.report_include[key] = [

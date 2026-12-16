@@ -201,6 +201,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.compare: CompareTab = self.tab_widgets[TAB_COMPARE]  # type: ignore[assignment]
         self.group: GroupTab = self.tab_widgets[TAB_GROUP]  # type: ignore[assignment]
         self.breathing: BreathingTab = self.tab_widgets[TAB_BREATHING]  # type: ignore[assignment]
+        # The exports read the Breathing tab: its state (Report line, Include)
+        # and its view, the ZIP's 10_breathing_experimental figure.
+        self.figures._breathing_state = self.breathing.state
+        self.figures._breathing_view = self.breathing.zip_view()
         from ecg.qt.dialogs.settings_dialog import SettingsDialog
         from ecg.qt.session import QtSession
         self.settings = SettingsDialog(self)
