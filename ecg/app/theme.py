@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import colorsys
 import contextlib
-import dataclasses
 import functools
 import json
 import logging
@@ -261,42 +260,6 @@ THEME: ThemeConfig = ThemeConfig.load()
 # These are module-level names because matplotlib drawing closures and widget
 # constructors throughout ECGApp capture them by name at call time, not at
 # definition time.  apply_theme_config() updates all of them atomically.
-#
-# ThemeColors is a typed snapshot — use it when you need to pass the full
-# colour set as a value (e.g. to ExcelExporter or test helpers) without
-# depending on the mutable globals directly.
-@dataclasses.dataclass(frozen=True)
-class ThemeColors:
-    """Immutable snapshot of the active UI colour palette.
-
-    Created by ``ThemeColors.from_globals()`` whenever you need a stable
-    reference to the current theme (e.g. to pass into a background worker
-    or a standalone test).  The module-level globals (BG, CARD, GREEN…)
-    remain the live source of truth; this class is a value copy.
-    """
-    BG:      str = "#F5F5F7"
-    PANEL:   str = "#FAFAFA"
-    CARD:    str = "#FFFFFF"
-    BORDER:  str = "#D2D2D7"
-    BORDER2: str = "#AEAEB2"
-    RED:     str = "#FF3B30"
-    BLUE:    str = "#0071E3"
-    GREEN:   str = "#34C759"
-    ORANGE:  str = "#FF9500"
-    MUTED:   str = "#6E6E73"
-    LIGHT:   str = "#AEAEB2"
-    TEXT:    str = "#1D1D1F"
-
-    @classmethod
-    def from_globals(cls) -> "ThemeColors":
-        """Capture the current module-level colour globals into a frozen copy."""
-        return cls(
-            BG=BG, PANEL=PANEL, CARD=CARD, BORDER=BORDER, BORDER2=BORDER2,
-            RED=RED, BLUE=BLUE, GREEN=GREEN, ORANGE=ORANGE,
-            MUTED=MUTED, LIGHT=LIGHT, TEXT=TEXT,
-        )
-
-
 BG      = THEME._colors.get("BG",      "#F5F5F7")
 PANEL   = THEME._colors.get("PANEL",   "#FAFAFA")
 CARD    = THEME._colors.get("CARD",    "#FFFFFF")
@@ -675,11 +638,6 @@ def publication_style():
     PUBLICATION_RC: the style of every figure written to a file."""
     with light_plot_theme() as plot, plt.rc_context(PUBLICATION_RC):
         yield plot
-
-
-def make_font(size: int = 12, bold: "bool | str" = False) -> "tuple[str, int, str]":
-    """Return a font tuple scaled by the active THEME.font_scale."""
-    return THEME.font(size, bold)
 
 
 # ── Type scale, from the mockup (Segoe UI; sizes in px, × font_scale) ─────

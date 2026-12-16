@@ -47,13 +47,8 @@ class UIState:
     # any detection state.
     filter_preview_on: bool = False
     thr_debounce_id: "str | None" = None        # slider debounce handle
-    hover_motion_cid: Optional[int] = None       # mpl event connection id
     hover_after_id: "str | None" = None          # motion debounce handle
-    ov_drag_after_id: "str | None" = None        # minimap drag-to-scrub debounce handle
-    scroll_sync_after_id: "str | None" = None    # detail scroll-zoom resync debounce handle
-    nav_key_after_id: "str | None" = None        # arrow-key repeat redraw debounce handle
     arr_scroll_after_id: "str | None" = None     # Events scroll-zoom resync debounce handle
-    beat_nav_cid: Optional[int] = None           # mpl event ID for beat navigator
     rr_click_cid: Optional[int] = None           # mpl event connection id for RR click-to-navigate
     rr_spike_times: Optional[np.ndarray] = None  # cached spike times from the last plot_rr(), for the Detection-tab stepper
     # Time course tab: the mode shown, kept across a UI rebuild and saved with

@@ -3,8 +3,9 @@ Background jobs landing on a different recording (audit 2026-11-13, bugs
 1, 8, 9, 17, 18), driven through stub apps (no Tk window):
 
 * opening a file while a job runs is refused before anything is reset (1);
-* a load / Detect peaks / Analyze / session check / restore whose result
-  lands after another file was opened is dropped (1, 8, 17);
+* a load / Detect peaks / Analyze whose result lands after another file was
+  opened is dropped (1, 8); a session restore reads the file it was started
+  for (17);
 * an Analyze that lands after a peak edit does not bring the edited peaks
   back nor stamp core as current (9);
 * Save session writes the registry row and the training sample of the file
@@ -179,53 +180,6 @@ def test_analyze_without_changes_still_lands(ana_app):
 
 # ── 17. session check / restore ───────────────────────────────────────────
 
-def _session_app():
-    jobs: list = []
-    app = SimpleNamespace(
-        _generation=0, _async_busy=False, _set_status=_Recorder(),
-        signal=SignalState(filepath="C:/data/A.mat"),
-        session=SessionState(), btn_preview=None,
-        loads=[],
-    )
-    app._load_raw_only = lambda: app.loads.append(app.signal.filepath)
-
-    def _start_async(btn, label, status, worker, on_done, pass_result=False):
-        jobs.append((worker, on_done))
-    app._start_async = _start_async
-    return app, jobs
-
-
-def test_session_check_landing_on_another_file_is_dropped(monkeypatch):
-    asked: list = []
-    monkeypatch.setattr(sc_module, "load_session", lambda p: {"saved_at": "x", "n_beats": 3})
-    monkeypatch.setattr(sc_module, "messagebox",
-                        SimpleNamespace(askyesno=lambda *a, **k: asked.append(a) or True))
-    app, jobs = _session_app()
-    ctrl = SessionController(app)
-    ctrl.try_restore_session("C:/data/A.mat")
-    worker, on_done = jobs.pop()
-    state = worker()
-    _new_file(app)
-    on_done(state)
-    assert asked == [] and jobs == [] and app.loads == []
-
-
-def test_session_restore_landing_on_another_file_is_dropped(monkeypatch):
-    monkeypatch.setattr(sc_module, "load_session", lambda p: {"saved_at": "x", "n_beats": 3})
-    monkeypatch.setattr(sc_module, "messagebox",
-                        SimpleNamespace(askyesno=lambda *a, **k: True))
-    app, jobs = _session_app()
-    ctrl = SessionController(app)
-    ctrl.try_restore_session("C:/data/A.mat")
-    worker, on_done = jobs.pop()
-    on_done(worker())                     # Yes: the restore job starts
-    _restore_worker, restore_done = jobs.pop()
-    _new_file(app)
-    # An empty bundle: any write would raise KeyError.
-    restore_done({})
-    assert app.signal.filepath == "C:/data/B.mat"
-
-
 def test_restore_worker_reads_the_file_it_was_started_for(monkeypatch):
     read: list = []
 
@@ -244,14 +198,12 @@ def test_restore_worker_reads_the_file_it_was_started_for(monkeypatch):
 def test_save_session_uses_the_state_of_the_file_it_saves(monkeypatch):
     upserts: list = []
     samples: list = []
-    deleted: list = []
     monkeypatch.setattr(sc_module, "_DB_AVAILABLE", True)
     monkeypatch.setattr(sc_module, "save_session", lambda fp, state: "C:/data/A.ecgsession")
     monkeypatch.setattr(sc_module, "upsert_recording", lambda **kw: upserts.append(kw))
     monkeypatch.setattr(sc_module, "save_training_sample",
                         lambda fp, flt, fs, rp, progress_cb=None, source_path="":
                         samples.append((fs, rp)) or 7)
-    monkeypatch.setattr(sc_module, "delete_training_sample", lambda fp: deleted.append(fp))
     # A is a training example whose peaks were edited since it was added:
     # Save session refreshes it (and only then touches the training cache).
     monkeypatch.setattr(sc_module, "training_example_state", lambda fp, rp: "changed")
@@ -262,7 +214,6 @@ def test_save_session_uses_the_state_of_the_file_it_saves(monkeypatch):
     rp_a = np.array([100, 300, 500, 700, 900])
     rr_df = pd.DataFrame({"RR_ms": [200.0, 200.0, 200.0, 200.0]})
     hrv = pd.DataFrame({"HRV_SDNN": [1.5], "HRV_RMSSD": [2.5]})
-    ui_updates: list = []
     app = SimpleNamespace(
         _generation=0, _async_busy=False, _set_status=_Recorder(),
         signal=SignalState(filepath="C:/data/A.mat", filtered=np.zeros(1000), fs=fs,
@@ -271,26 +222,20 @@ def test_save_session_uses_the_state_of_the_file_it_saves(monkeypatch):
         analysis=AnalysisState(results={"rr_df": rr_df, "hrv_time": hrv}),
         session=SessionState(recording_notes="notes of A", verified_for_training=True,
                              dirty=True),
-        ent_project_name=None, btn_save_session=None,
-        refresh_ml_status=lambda: None,
         after=lambda ms, fn=None: None,
     )
-
-    def _start_async(btn, label, status, worker, on_done, pass_result=False):
-        # File B is opened before the worker reads anything.
-        _new_file(app)
-        app.signal.time, app.signal.fs = None, 500
-        app.detection.rpeaks_ok = None
-        app.analysis.results = None
-        app.session = SessionState(recording_notes="notes of B",
-                                   verified_for_training=False, dirty=True)
-        on_done(worker())
-    app._start_async = _start_async
     ctrl = SessionController(app)
-    ctrl.collect_session_state = lambda: {"saved_at": "now"}
-    ctrl.update_session_ui = lambda *a, **k: ui_updates.append((a, k))
-
-    ctrl.save_session()
+    # As the Save session job: the snapshot on the main thread, then the
+    # worker, by which time file B is open.
+    filepath, filtered = app.signal.filepath, app.signal.filtered
+    snap = ctrl.save_snapshot()
+    _new_file(app)
+    app.signal.time, app.signal.fs = None, 500
+    app.detection.rpeaks_ok = None
+    app.analysis.results = None
+    app.session = SessionState(recording_notes="notes of B",
+                               verified_for_training=False, dirty=True)
+    ctrl.save_session_worker({"saved_at": "now"}, filepath, filtered, "", snap)
 
     assert len(upserts) == 1
     row = upserts[0]
@@ -301,9 +246,5 @@ def test_save_session_uses_the_state_of_the_file_it_saves(monkeypatch):
     assert row["stats"]["sdnn"] == 1.5 and row["stats"]["rmssd"] == 2.5
     assert row["stats"]["duration_s"] == pytest.approx(1.0)
     assert row["stats"]["n_peaks"] == 5
-    assert deleted == [] and len(samples) == 1
+    assert len(samples) == 1
     assert samples[0][0] == fs and samples[0][1] is rp_a
-    # B's sidebar is not told it was saved, nor its dirty flag cleared.
-    assert ui_updates == []
-    assert app.session.dirty is True
-    assert "before this one" in app._set_status.last()

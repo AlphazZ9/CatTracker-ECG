@@ -1,0 +1,2 @@
+### For developers
+- **Leftovers of the Tk view removed.** The old detail view's navigation (arrow keys, minimap, wheel zoom, Go to, spike stepping), its RR/HR/Quality strip and overview, the KPI tiles, the result resets and status labels, the theme-rebuild snapshot and Tk-only session actions are gone from the shared controllers: under Qt nothing called them, or they landed on the window's do-nothing stand-ins. Results and screens are unchanged.

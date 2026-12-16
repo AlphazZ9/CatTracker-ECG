@@ -526,7 +526,7 @@ class DetectionTab(QtWidgets.QWidget):
         from ecg.qt import theme as _theme
         self._paint_legend(_theme.current())
         # The beat quality is real per-beat work: recomputed 250 ms after the
-        # last peak change (PlotController._ensure_beat_corr_cache).
+        # last peak change (as the Tk detail view's strip did).
         self._corr_timer = QtCore.QTimer(self, singleShot=True, interval=250)
         self._corr_timer.timeout.connect(self._update_beat_quality)
 
@@ -1319,7 +1319,7 @@ class DetectionTab(QtWidgets.QWidget):
         self.go_to(t0 + direction * (t1 - t0))
 
     def go_to(self, t: float) -> None:
-        """NavigationController.nav_goto: the view starts at *t* (kept inside
+        """Go to (Tk's nav_goto): the view starts at *t* (kept inside
         the recording), its width kept."""
         if self.win.recording.signal.time is None:
             return
@@ -1335,7 +1335,7 @@ class DetectionTab(QtWidgets.QWidget):
         self.plot.set_window(start, start + width)
 
     def step_spike(self, direction: int) -> None:
-        """NavigationController.step_spike: the next / previous beat flagged
+        """Tk's step_spike: the next / previous beat flagged
         on the tachogram (ui.rr_spike_times), from the centre of the view."""
         import numpy as np
         spikes = self.win.figures.ui.rr_spike_times
@@ -1480,8 +1480,8 @@ class DetectionTab(QtWidgets.QWidget):
         self.plot.set_strip_visible(on)
 
     def _update_beat_quality(self) -> None:
-        """PlotController._flush_beat_corr_recompute: each beat's template
-        correlation, cached on the detection state for the peaks it is of."""
+        """Each beat's template correlation, cached on the detection state
+        for the peaks it is of."""
         from ecg.core.analysis import compute_beat_correlation
         rec = self.win.recording
         s, d = rec.signal, rec.detection

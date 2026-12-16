@@ -37,7 +37,7 @@ from ecg.core.analysis import (
     recompute_qtc_column, rr_bounds_label, rr_exclusion_text,
     noise_breaks, spectrum_segments_text,
 )
-from ecg.core.autonomic import COV_METHODS, METHOD_NOTES
+from ecg.core.autonomic import COV_METHODS
 from ecg.core.filtering import break_line_at_gaps
 from ecg.core.metric_table import MISSING, format_metric
 from ecg.services.analysis_service import run_core_analysis
@@ -50,15 +50,14 @@ from ecg.io.session import session_exists
 from ecg.app.jobs import recording_changed
 from ecg.app.autonomic_view import (
     _ann_spans, analysis_window_text, autonomic_status, draw_autonomic, format_param,
-    method_key, normalise_autonomic_params, params_differ,
+    normalise_autonomic_params, params_differ,
     parse_autonomic_inputs, same_window, summary_frame, summary_text,
 )
 from ecg.app.theme import (
     PLOT, RED, RED_MID, AMBER, BLUE, BLUE_DARK, BLUE_MID,
     GREEN, GREEN_DARK, GREEN_MID, ORANGE, ORANGE_DARK, ORANGE_DEEP,
-    PURPLE, CORAL, NAVY, GRAY_LIGHT, CYAN_BRIGHT, MUTED, BORDER2, NK_AVAILABLE, SPACE_S,
+    PURPLE, CORAL, NAVY, GRAY_LIGHT, CYAN_BRIGHT, MUTED, NK_AVAILABLE,
 )
-from ecg.app.theme import toggle_style
 from ecg.app.freshness import recorded_rr_bounds
 from ecg.app.plots import style_axes
 from ecg.app.state import MIN_VIEW_WINDOW_S
@@ -795,27 +794,6 @@ class AnalysisController:
             return f"{text}  ·  AV-delay check {av} — intervals measured since: classify again"
         return f"{text}  ·  {run['av_note']}"
 
-    def event_at_time(self, x: float, tol_s: float) -> int:
-        """Index of the event under time *x*, or else the nearest within *tol_s*;
-        -1 for none. For a click on the ribbon."""
-        best, best_d = -1, float("inf")
-        for i, ev in enumerate(self.app.analysis.arrhythmia_events):
-            t1 = max(ev.t_end, ev.t_start + 0.05)
-            d = 0.0 if ev.t_start <= x <= t1 else min(abs(x - ev.t_start), abs(x - t1))
-            if d < best_d:
-                best, best_d = i, d
-        return best if best_d <= tol_s else -1
-
-    def on_arr_ribbon_click(self, event) -> None:
-        """A click on the ribbon or the RR series selects the event there."""
-        if event.xdata is None or event.button != 1 or event.inaxes is None:
-            return
-        lo, hi = event.inaxes.get_xlim()
-        idx = self.event_at_time(float(event.xdata), 0.01 * abs(hi - lo))
-        if idx >= 0:
-            self.app.nav_ctrl.select_arrhythmia_event(idx)
-            self.app.nav_ctrl._reveal_arr_card(idx)
-
     def draw_events_overview(self) -> None:
         """Ribbon and RR series of the last classification, above the cards. All
         from what the classification ran with (arrhythmia_run), never a fresh read
@@ -961,20 +939,6 @@ class AnalysisController:
         if cb is not None:
             cb(list(self.app.analysis.arrhythmia_events or []))
 
-    def toggle_arr_edit_mode(self) -> None:
-        self.app.analysis.arr_edit_mode = not self.app.analysis.arr_edit_mode
-        self.sync_arr_edit_btn()
-        self.app._draw_arr_detail()
-
-    def sync_arr_edit_btn(self) -> None:
-        """The button and hint follow the mode, also on a rebuilt tab."""
-        if self.app.analysis.arr_edit_mode:
-            self.app.btn_arr_edit.configure(text="Edit mode on", **toggle_style(True, warn=True))
-            self.app.lbl_arr_edit_hint.pack(side="left", padx=(SPACE_S, 0))
-        else:
-            self.app.btn_arr_edit.configure(text="Edit peaks here", **toggle_style(False))
-            self.app.lbl_arr_edit_hint.pack_forget()
-
     def on_arr_detail_click(self, event) -> None:
         """Left-click: toggle exclusion.  Right-click: add/remove peak."""
         if not self.app.analysis.arr_edit_mode:
@@ -1093,8 +1057,7 @@ class AnalysisController:
             self.app._slots["arr_detail"].canvas.draw_idle()
         except Exception as e:
             log.debug("arr_detail live zoom failed: %s", e)
-        # Debounced (mirrors the Detection tab's on_detail_scroll ->
-        # scroll_sync_after_id) so a burst of scroll ticks during one zoom
+        # Debounced so a burst of scroll ticks during one zoom
         # gesture triggers one full rebuild once scrolling settles, not one
         # fig.clear()+rebuild per tick; the set_xlim() above gives the
         # instant feedback, the rebuild re-slices the signal and peaks for
@@ -1468,12 +1431,6 @@ class AnalysisController:
             except Exception as exc:
                 log.debug("apply_autonomic_params: LF/HF checkbox: %s", exc)
         return p
-
-    def on_autonomic_method_change(self, choice: str) -> None:
-        """Method combobox: show what the chosen estimator does."""
-        key = method_key(choice)
-        if key is not None:
-            self.app._set_status(f"{COV_METHODS[key]}: {METHOD_NOTES[key]}", MUTED)
 
     def _set_autonomic_label(self, text: str, color: str) -> None:
         lbl = getattr(self.app, "lbl_auto_status", None)
@@ -1913,7 +1870,6 @@ class AnalysisController:
         self.app._set_status(
             f"Core analysis done — {n_used} peaks analyzed{win_str} / {n_valid} valid"
             f"{art_str}{excl_str}  |  rendering…", status_color)
-        self.app._update_kpis()
         self.app._draw_detail()
         # Enable the per-tab buttons now that core results are available
         self.app._set_result_btns_enabled(
@@ -2284,52 +2240,6 @@ class AnalysisController:
                     f"Interval delineation done — {n_ok}/{n_total} beats", note_color))
 
         self.app._start_async_result(self.app.btn_run_ivl, "Delineating…", _worker, _done)  # type: ignore[arg-type]
-
-    def refresh_epoch_feasibility(self) -> None:
-        """Proactively warn if the current Epoch (s) value can't fit the
-        recording, instead of only finding out after clicking Compute epochs
-        and getting the inline "too short" message. Called when the Epochs
-        mode is shown (see app._show_time_mode) so the warning —
-        and the orange entry border — are visible before the user presses
-        anything. Mirrors compute_epochs()'s own feasibility check below.
-        """
-        if self.app.lbl_epoch_info is None or self.app.ent_epoch is None:
-            return
-        if self.app.detection.rpeaks_ok is None or len(self.app.detection.rpeaks_ok) < 10:
-            return
-        rp = self.app._windowed_peaks()
-        if rp is None or len(rp) < 10 or self.app.signal.time is None:
-            return
-        fs        = self.app.signal.fs
-        t_peaks   = rp / fs
-        dur       = float(t_peaks[-1] - t_peaks[0])
-        epoch_s   = max(MouseECG.EPOCH_MIN_S,
-                        self.app._safe_float(self.app.ent_epoch, MouseECG.EPOCH_DEFAULT_S))
-        overlap_s = max(0.0, self.app._safe_float(self.app.ent_overlap, 0.0))
-        # Mirror compute_epochs()'s own bad-overlap guard: without this, a
-        # step of max(1.0, epoch_s - overlap_s) floors the invalid negative
-        # to 1.0 and reports "feasible" (clear border) for a combination
-        # that compute_epochs() will immediately reject with a blocking
-        # "Bad overlap" modal the moment Compute epochs is clicked.
-        if overlap_s >= epoch_s:
-            self.app.lbl_epoch_info.configure(
-                text=f"Overlap ({overlap_s:.0f}s) must be less than epoch ({epoch_s:.0f}s).",
-                text_color=ORANGE)
-            self.app.ent_epoch.configure(border_color=ORANGE)
-            return
-        step      = max(1.0, epoch_s - overlap_s)
-        n_starts  = len(np.arange(0.0, dur - epoch_s + step * 0.5, step))
-        if n_starts < 2:
-            suggested = max(MouseECG.EPOCH_MIN_S, dur // 3)
-            self.app.lbl_epoch_info.configure(
-                text=(f"Recording too short for {epoch_s:.0f}s epochs "
-                      f"({dur:.0f}s available) — try ~{suggested:.0f}s."),
-                text_color=ORANGE)
-            self.app.ent_epoch.configure(border_color=ORANGE)
-        else:
-            self.app.ent_epoch.configure(border_color=BORDER2)
-            # A warning of a former value goes: this now runs on every opening.
-            self.app.lbl_epoch_info.configure(text=self._epoch_info_text(), text_color=MUTED)
 
     def _epoch_info_text(self) -> str:
         df = self.app.analysis.epoch_df

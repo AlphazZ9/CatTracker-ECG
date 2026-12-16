@@ -12,8 +12,7 @@ import dataclasses
 import logging
 import re
 from datetime import datetime
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from ecg.app.dialogs import messagebox
 
 import numpy as np
@@ -25,11 +24,11 @@ from ecg.core.analysis import (
     mean_hr_bpm, rebuild_beat_corr_times,
     recompute_qtc_column,
 )
-from ecg.io.session import load_session, save_session, delete_session
+from ecg.io.session import save_session
 from ecg.io.subject_name import is_default_subject
 from ecg.io.db import _DB_AVAILABLE, upsert_recording, set_verified
 from ecg.core.ml_detector import (
-    save_training_sample, delete_training_sample, training_example_state,
+    save_training_sample, training_example_state,
 )
 from ecg.core.wave_template import WaveTemplate
 from ecg.services.session_service import (  # noqa: F401  (re-exported)
@@ -37,8 +36,7 @@ from ecg.services.session_service import (  # noqa: F401  (re-exported)
     wave_template_from_session,
 )
 from ecg.app.jobs import recording_changed
-from ecg.app.ml_examples import BUSY_MESSAGE
-from ecg.app.theme import GREEN, MUTED, ORANGE, RED, toggle_style
+from ecg.app.theme import GREEN, MUTED, ORANGE, RED
 from ecg.app.tab_keys import (
     TAB_DETECTION, TAB_HRV, TAB_MORPHOLOGY, TAB_EVENTS, TAB_REPORT,
     time_course_mode,
@@ -98,22 +96,6 @@ def pending_template_info_text() -> str:
 
 
 
-def restore_entry(w: Any, val: Any) -> None:
-    """Put *val* back into the entry *w* after a UI rebuild; an empty value
-    shows the entry's placeholder again. CTkEntry.delete wipes the
-    placeholder shown and, on an entry never focused yet (CTk starts it as
-    focused), does not put it back: the analysis window's From / To (whose
-    placeholders "0" and the signal end state the window) came back blank
-    after a theme toggle."""
-    w.delete(0, "end")
-    if str(val):    # an insert, even of "", hides the placeholder
-        w.insert(0, str(val))
-        return
-    show = getattr(w, "_activate_placeholder", None)
-    if callable(show):
-        show()
-
-
 class SessionController:
     def __init__(self, app: "ECGApp") -> None:
         self.app = app
@@ -141,90 +123,6 @@ class SessionController:
             self.app.session.recent_files.remove(path)
         self.app.session.recent_files.insert(0, path)
         self.app.session.recent_files = self.app.session.recent_files[:8]
-
-    def try_restore_session(self, path: str) -> None:
-        """If a saved session exists for *path*, offer to restore it.
-
-        Fully async, including the existence/deserialize check itself: even
-        just parsing a large previously-analyzed .ecgsession JSON (full
-        rr_df/beat_corr/peak_amps/intervals arrays reconstructed from plain
-        JSON lists) can take a noticeable fraction of a second to multiple
-        seconds, and this used to run synchronously on the main thread
-        BEFORE _start_async ever spun up a worker thread -- so opening any
-        file with a saved session blocked with zero progress feedback
-        before the "Restoring…" state even had a chance to appear. Now the
-        load_session() call itself is the worker; the Yes/No prompt and the
-        decision to restore vs. call load_raw_only() happen in its on_done
-        callback, on the main thread once the parse is complete. This
-        replaces the previous synchronous True/False return contract --
-        load_path() now always defers to this method for what happens next
-        (restore, or fall through to a raw load) instead of deciding it
-        inline based on a return value that's no longer available
-        synchronously.
-        """
-        # The recording this check / restore is for: another file opened
-        # meanwhile owns the state, and must not get this file's session
-        # (results, annotations, peak edits) -- nor its prompt.
-        gen = getattr(self.app, "_generation", 0)
-
-        def _stale() -> bool:
-            if recording_changed(self.app, gen, "Session restore"):
-                return True
-            if self.app.signal.filepath != path:
-                log.info("Session restore: stale result discarded (file changed)")
-                return True
-            return False
-
-        def _check_worker():
-            return load_session(path)
-
-        def _check_done(state):
-            if _stale():
-                return
-            if state is None:
-                self.update_session_ui(has_session=False)
-                self.app._load_raw_only()
-                return
-
-            saved_at = state.get("saved_at", "unknown time")
-            n_beats  = state.get("n_beats", "?")
-            answer   = messagebox.askyesno(
-                "Session found",
-                f"A saved analysis was found for this file:\n\n"
-                f"  Saved:  {saved_at}\n"
-                f"  Beats:  {n_beats}\n\n"
-                f"Restore it?  (No = load raw signal — click Detect peaks to re-run)",
-                parent=self.app,
-            )
-            if _stale():
-                return
-            if not answer:
-                self.update_session_ui(has_session=True)
-                self.app._load_raw_only()
-                return
-
-            # ── Restauration asynchrone — le reload + _compute_preview_bundle peut
-            # prendre 3–10 s ──
-            # _restore_state_from_session est réellement découpée en deux :
-            #   _restore_session_worker() : partie lourde, pure — reload .mat +
-            #       _compute_preview_bundle — AUCUNE écriture sur self ni sur les
-            #       widgets. Tourne dans le thread BG lancé par _start_async.
-            #   _on_restore_session_done(): toutes les écritures sur self et les
-            #       widgets (y compris _run_detection, _draw_detail, etc.).
-            #       Tourne sur le thread principal via after(0, …).
-            self.app._start_async(
-                self.app.btn_preview, "Restoring…", "Restoring session…",
-                lambda: self.restore_session_worker(state, path),
-                lambda bundle: self.on_restore_session_done(
-                    bundle, saved_at, gen=gen, path=path),
-                pass_result=True,
-            )
-
-        self.app._start_async(
-            self.app.btn_preview, "Checking for saved session…", "",
-            _check_worker, _check_done,
-            pass_result=True,
-        )
 
     def restore_session_worker(self, state: dict, path: "str | None" = None) -> dict:
         """Background worker — MUST NOT write to self or touch any widget.
@@ -549,7 +447,6 @@ class SessionController:
             # withheld (its reason is restored with the hrv_freq attrs).
             self.app.analysis_ctrl.refresh_result_labels(
                 freq_done_label="Loaded from session ✓")
-        self.app._update_kpis()
         self.update_session_ui(has_session=True, saved_at=saved_at)
 
     def restore_window_ticks(self, bundle: dict) -> None:
@@ -723,7 +620,6 @@ class SessionController:
         if "detection_method" in keys and cb is not None:
             label = self._METHOD_LABELS[dm]
             cb.set(label)
-            self.app._on_det_method_change(label)
         for key, attr, val in (("sg_target_fs", "ent_sg_target_fs", str(fp.sg_target_fs)),
                                ("channel", "ent_channel", fp.channel),
                                ("fs", "ent_fs", str(fp.fs)),
@@ -916,80 +812,6 @@ class SessionController:
             f"{'Training example updated' if updated else 'Added to the training examples'}"
             f" — {what}. Retrain the model (Train model…) to use it.", GREEN)
 
-    def remove_training_example(self, confirm: bool = True) -> bool:
-        """Take the open recording out of the training examples: deletes its
-        cached .npz and clears the registry flag, after a confirmation."""
-        filepath = self.app.signal.filepath
-        if filepath is None:
-            return False
-        if getattr(self.app, "_async_busy", False):
-            # A running Add / Update / Save session may be writing this very
-            # example: it would write it back (and set the flag) after the
-            # removal. The buttons are disabled meanwhile; this is the guard.
-            self.app._set_status(BUSY_MESSAGE, ORANGE)
-            return False
-        if confirm and not messagebox.askyesno(
-                "Remove training example",
-                f"Remove {Path(filepath).name} from the ML training examples?\n\n"
-                "Its corrected peaks stay in the recording and its session; the "
-                "model changes only when you train it again.", icon="warning"):
-            return False
-        from ecg.io.session import _file_fingerprint
-        delete_training_sample(_file_fingerprint(filepath))
-        if _DB_AVAILABLE:
-            set_verified(filepath, False)
-        self.app.session.verified_for_training = False
-        self.sync_verified_switch()
-        self.app.refresh_ml_status()
-        self.app._set_status(
-            f"{Path(filepath).name} removed from the training examples.", MUTED)
-        return True
-
-    def save_session(self) -> None:
-        """Serialise full analysis state to a .ecgsession cache file and update registry.
-
-        collect_session_state() reads widget values, so it must stay on
-        the main thread; everything after that point (JSON write, sqlite
-        upsert, ML training-cache refresh) only touches plain self.app.*
-        dataclass state, so it runs in a background thread via
-        _start_async -- mirroring the _preview_worker / _on_preview_done
-        split. This used to run entirely on the main thread and would
-        visibly freeze the UI, worst case when the recording is a training
-        example whose peaks changed: save_training_sample() runs full-signal
-        candidate generation + feature extraction inline, which is the
-        single most expensive step in this whole feature.
-        """
-        if self.app.signal.filepath is None:
-            messagebox.showwarning("No file", "Open a file first.")
-            return
-        if self.app.signal.filtered is None:
-            messagebox.showwarning("Not ready", "Click Detect peaks first.")
-            return
-
-        state = self.collect_session_state()   # main-thread widget reads
-
-        # Snapshot on the main thread rather than letting the worker read
-        # self.app.signal live -- if the user opens a different file while
-        # this worker is still running, reset_for_new_file() nulls these
-        # attributes out mid-save.
-        filepath = self.app.signal.filepath
-        filtered = self.app.signal.filtered
-        project_name = (self.app.ent_project_name.get().strip()
-                         if self.app.ent_project_name is not None else "")
-        # Everything else the worker reads (registry stats, notes, verified
-        # flag, the peaks of the training sample), for the same reason: read
-        # live, a file opened mid-save gave this file's registry row the new
-        # file's notes / flag / no stats, and deleted its training sample.
-        snap = self.save_snapshot()
-        gen = getattr(self.app, "_generation", 0)
-
-        self.app._start_async(
-            self.app.btn_save_session, "Saving…", "Saving session…",
-            lambda: self.save_session_worker(state, filepath, filtered, project_name, snap),
-            lambda result: self.on_save_session_done(result, gen=gen),
-            pass_result=True,
-        )
-
     def save_snapshot(self) -> dict:
         """Main thread: the app state save_session_worker needs besides the
         session dict -- references only (each is reassigned, never mutated in
@@ -1094,34 +916,6 @@ class SessionController:
         _prog(100, "Done")
         return {"out_path": out_path, "saved_at": state["saved_at"]}
 
-    def on_save_session_done(self, result: dict, gen: "int | None" = None) -> None:
-        """Main thread: write UI state after save_session_worker completes.
-
-        *gen*: the recording the save started on (None: no check). The save
-        is done either way; another file opened meanwhile keeps its own
-        dirty flag and session label."""
-        if gen is not None and recording_changed(
-                self.app, gen, "Save session",
-                msg=f"Session saved — {Path(result['out_path']).name} "
-                    "(the recording open before this one)"):
-            self.app.refresh_ml_status()
-            return
-        self.app.session.dirty = False
-        self.update_session_ui(has_session=True, saved_at=result["saved_at"])
-        self.app.refresh_ml_status()
-        self.app._set_status(f"Session saved — {Path(result['out_path']).name}", GREEN)
-
-    def delete_session(self) -> None:
-        """Delete the session cache file for the current file."""
-        if self.app.signal.filepath is None:
-            return
-        deleted = delete_session(self.app.signal.filepath)
-        if deleted:
-            self.update_session_ui(has_session=False)
-            self.app._set_status("Session cache deleted.", MUTED)
-        else:
-            self.app._set_status("No session cache to delete.", MUTED)
-
     def sync_verified_switch(self) -> None:
         """Reflect the open recording's training-example state on the ML
         section's button (Add / ✓ In training examples — Remove / Update).
@@ -1137,57 +931,6 @@ class SessionController:
             refresh(force=True)
         except Exception as exc:
             log.debug("sync_verified_switch failed: %s", exc)
-
-    def sync_edit_mode_widgets(self) -> None:
-        """Reflect detection.edit_mode / edit_free_placement on the Edit peaks
-        and Free placement buttons and the click hint (same looks as
-        DetectionController.toggle_edit_mode / toggle_free_placement).
-
-        Called after a UI rebuild: the buttons are recreated OFF and the
-        hint unpacked, whatever the live modes are.
-        """
-        det = self.app.detection
-        btn = getattr(self.app, "btn_edit_mode", None)
-        hint = getattr(self.app, "lbl_edit_hint", None)
-        try:
-            if btn is not None:
-                if det.edit_mode:
-                    btn.configure(text="Edit mode on", **toggle_style(True, warn=True))
-                else:
-                    btn.configure(text="Edit peaks", **toggle_style(False))
-            if hint is not None:
-                if det.edit_mode:
-                    hint.pack(side="left", padx=(4, 0))
-                else:
-                    hint.pack_forget()
-        except Exception as exc:
-            log.debug("sync edit-mode widgets failed: %s", exc, exc_info=True)
-        btn_fp = getattr(self.app, "btn_free_placement", None)
-        if btn_fp is None:
-            return
-        try:
-            if det.edit_free_placement:
-                btn_fp.configure(text="Free placement ON",
-                                 **toggle_style(True, warn=True))
-            else:
-                btn_fp.configure(text="Free placement", **toggle_style(False))
-        except Exception as exc:
-            log.debug("sync free-placement button failed: %s", exc, exc_info=True)
-
-    def sync_filter_preview_switch(self) -> None:
-        """Reflect ui.filter_preview_on on the Preview filtering switch: the
-        overlay is drawn from that flag, so a switch rebuilt OFF over a live
-        overlay took two clicks to remove it."""
-        sw = getattr(self.app, "sw_filter_preview", None)
-        if sw is None:
-            return
-        try:
-            if self.app.ui.filter_preview_on:
-                sw.select()
-            else:
-                sw.deselect()
-        except Exception as exc:
-            log.debug("sync_filter_preview_switch failed: %s", exc)
 
     def update_session_ui(self, has_session: bool,
                            saved_at: str = "") -> None:
@@ -1216,174 +959,3 @@ class SessionController:
             else:
                 self.app.lbl_template_info.configure(  # type: ignore[union-attr]
                     text=pending_template_info_text(), text_color=MUTED)
-
-    # Widgets a UI rebuild (theme toggle) snapshots and restores, wherever
-    # they live: Recording sheet, detection bar, Filters popover, context
-    # strip (analysis window), quality panel, tabs.
-    _SNAPSHOT_ENTRIES = (
-        "ent_project_name", "ent_channel", "ent_subject", "ent_sex", "ent_fs", "ent_t_start",
-        "ent_t_end", "ent_lp", "ent_hp", "ent_minrr", "ent_maxrr",
-        "ent_epoch", "ent_overlap", "ent_roll_win", "ent_roll_step",
-        "ent_thr", "ent_window", "ent_analysis_t0", "ent_analysis_t1",
-        "ent_sg_target_fs", "ent_sg_window_ms", "ent_entropy_cap")
-    # sw_permissive lives only in its widget (read at Measure intervals), so
-    # it must be carried over or a rebuild silently returns to strict bounds.
-    # sw_filter_preview and the ML training-example button are not listed:
-    # they mirror state (ui / training cache) and are re-synced from it by
-    # restore_ui_state.
-    _SNAPSHOT_SWITCHES = ("sw_show_raw", "sw_filtering", "sw_notch", "sw_invert_signal",
-                          "sw_artifact", "sw_epoch", "sw_permissive")
-
-    def snapshot_ui_state(self) -> dict:
-        """Capture all editable widget values before a UI rebuild."""
-        s: dict = {}
-        for attr in self._SNAPSHOT_ENTRIES:
-            try:
-                s[attr] = getattr(self.app, attr).get()
-            except Exception:
-                s[attr] = ""
-        for attr in self._SNAPSHOT_SWITCHES:
-            try:
-                s[attr] = bool(getattr(self.app, attr).get())
-            except Exception:
-                s[attr] = False
-        for attr in ("_roll_metrics", "_epoch_metrics"):
-            try:
-                s[attr] = {m: bool(cb.get()) for m, cb in getattr(self.app, attr).items()}
-            except Exception:
-                s[attr] = {}
-        try:
-            s["sl_thr"] = float(self.app.sl_thr.get())  # type: ignore[union-attr]
-        except Exception:
-            s["sl_thr"] = 0.5
-        try:
-            s["cb_clean"] = self.app.cb_clean.get()  # type: ignore[union-attr]
-        except Exception:
-            s["cb_clean"] = "neurokit"
-        try:
-            s["cb_det_method"] = self.app.cb_det_method.get() if self.app.cb_det_method is not None else "SG + Derivative (10 kHz)"
-        except Exception:
-            s["cb_det_method"] = "SG + Derivative (10 kHz)"
-        try:
-            s["current_tab"] = self.app.tabs.get()
-        except Exception:
-            s["current_tab"] = TAB_DETECTION
-        s["edit_mode"] = self.app.detection.edit_mode
-        s["nav_pos"]   = self.app.ui.nav_pos
-        s["rrhr_strip_visible"] = self.app.ui.rrhr_strip_visible
-        s["show_spike_markers"] = self.app.ui.show_spike_markers
-        # Autonomic parameters as typed (even before a Compute) -- read
-        # tolerantly, an unreadable entry keeps the stored value.
-        try:
-            s["autonomic_params"] = self.app.analysis_ctrl.autonomic_widget_params()
-        except Exception as exc:
-            log.debug("snapshot autonomic params failed: %s", exc, exc_info=True)
-        try:
-            ectl = getattr(self.app, "event_ctrl", None)
-            if ectl is not None:
-                s["event_locked_params"] = ectl.widget_params()
-        except Exception as exc:
-            log.debug("snapshot event-locked params failed: %s", exc, exc_info=True)
-        # Compare segments rows typed (and the comparison shown): the
-        # rebuilt tab would start from its defaults otherwise.
-        try:
-            snap_cmp = getattr(self.app, "_compare_setup_snapshot", None)
-            if snap_cmp is not None:
-                s["compare_segments"] = snap_cmp()
-        except Exception as exc:
-            log.debug("snapshot compare setup failed: %s", exc, exc_info=True)
-        return s
-
-    def restore_ui_state(self, s: dict) -> None:
-        """Restore widget values captured before a UI rebuild."""
-        for attr in self._SNAPSHOT_ENTRIES:
-            val = s.get(attr)
-            if val is None:
-                continue
-            try:
-                w = getattr(self.app, attr, None)
-                if w is None:
-                    continue
-                restore_entry(w, val)
-            except Exception as _exc:
-                log.debug("_restore_ui_state entry %s: %s", attr, _exc)
-        # ent_project_name's restored text doesn't auto-propagate to its top-
-        # bar mirror label (that label was just rebuilt fresh at "—") --
-        # explicitly resync it, same as the file-info/peak-count labels below.
-        self.app._on_project_name_change()
-        self.app._update_topbar_filename()
-
-        for attr in ("_roll_metrics", "_epoch_metrics"):
-            for metric, on in (s.get(attr) or {}).items():
-                cb = (getattr(self.app, attr, None) or {}).get(metric)
-                if cb is not None:
-                    cb.select() if on else cb.deselect()
-        for attr in self._SNAPSHOT_SWITCHES:
-            if attr not in s:
-                continue        # a snapshot older than the switch
-            try:
-                w = getattr(self.app, attr)
-                if s.get(attr):
-                    w.select()
-                else:
-                    w.deselect()
-            except Exception as _exc:
-                log.debug("restore switch '%s' failed: %s", attr, _exc, exc_info=True)
-
-        try:
-            self.app.sl_thr.set(float(s.get("sl_thr", 0.5)))  # type: ignore[union-attr]
-        except Exception as _exc:
-            log.debug("restore sl_thr failed: %s", _exc, exc_info=True)
-        try:
-            self.app.cb_clean.set(s.get("cb_clean", "neurokit"))  # type: ignore[union-attr]
-        except Exception as _exc:
-            log.debug("restore cb_clean failed: %s", _exc, exc_info=True)
-        try:
-            if self.app.cb_det_method is not None:
-                dm = s.get("cb_det_method", "SG + Derivative (10 kHz)")
-                self.app.cb_det_method.set(dm)
-                self.app._on_det_method_change(dm)
-        except Exception as _exc:
-            log.debug("cb_det_method restore: %s", _exc)
-        try:
-            self.app.tabs.set(s.get("current_tab", TAB_DETECTION))
-        except Exception as _exc:
-            log.debug("restore current_tab failed: %s", _exc, exc_info=True)
-        # Re-apply non-widget state
-        self.app.ui.nav_pos  = float(s.get("nav_pos",  0.0))
-        saved_rrhr_visible = bool(s.get("rrhr_strip_visible", True))
-        if saved_rrhr_visible != self.app.ui.rrhr_strip_visible:
-            self.app._toggle_rrhr_strip()
-        # "left_panel_collapsed" / "right_panel_collapsed" of a snapshot taken
-        # with the sidebars: nothing to restore, both panels are gone.
-        saved_show_spikes = bool(s.get("show_spike_markers", True))
-        if saved_show_spikes != self.app.ui.show_spike_markers:
-            self.app._toggle_spike_markers()
-
-        saved_edit = s.get("edit_mode", False)
-        if bool(saved_edit) != self.app.detection.edit_mode:
-            self.app._toggle_edit_mode()
-        # The rebuilt widgets start in their OFF look while the state they
-        # mirror survives the rebuild: redraw them from that state. Comparing
-        # the snapshot with the live flag (above) can't do it -- both are the
-        # same value, so the toggle never ran and the button read "Edit peaks"
-        # while clicks still edited peaks.
-        self.sync_edit_mode_widgets()
-        self.sync_verified_switch()
-        self.sync_filter_preview_switch()
-        if "autonomic_params" in s:
-            try:
-                self.app.analysis_ctrl.apply_autonomic_params(s["autonomic_params"])
-            except Exception as exc:
-                log.debug("restore autonomic params failed: %s", exc, exc_info=True)
-        ectl = getattr(self.app, "event_ctrl", None)
-        if "event_locked_params" in s and ectl is not None:
-            try:
-                ectl.apply_params(s["event_locked_params"])
-            except Exception as exc:
-                log.debug("restore event-locked params failed: %s", exc, exc_info=True)
-        if s.get("compare_segments") is not None:
-            try:
-                self.app._restore_compare_setup(s["compare_segments"])
-            except Exception as exc:
-                log.debug("restore compare setup failed: %s", exc, exc_info=True)

@@ -112,7 +112,7 @@ class DetectionState:
     sig_quality_parts: Optional[Any] = None
 
     # Live per-beat correlation cache for the Detection tab's Quality
-    # mini-plot (plot_controller.py's _ensure_beat_corr_cache()) -- computed
+    # strip (DetectionTab._update_beat_quality) -- computed
     # once per distinct rpeaks_ok via compute_beat_correlation(), not on
     # every redraw. _beat_corr_for holds the exact rpeaks_ok array reference
     # the cache was built from; since rpeaks_ok is always reassigned (never
@@ -121,7 +121,6 @@ class DetectionState:
     beat_corr: Optional[np.ndarray] = None
     beat_corr_peaks: Optional[np.ndarray] = None
     _beat_corr_for: Optional[np.ndarray] = None
-    corr_debounce_id: "str | None" = None       # beat-correlation recompute debounce handle
 
     # Same identity-cache pattern for draw_detail()'s per-peak confidence
     # alpha (plot_controller.py's _ensure_alpha_cache()) -- this used to be
