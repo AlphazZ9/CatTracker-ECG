@@ -32,7 +32,7 @@ from ecg.core.models import (
 )
 from ecg.core import fast_dfa, fast_entropy
 from ecg.core.delineation_pool import (
-    LANDMARKS, DelinCtx, delineate_all, ensemble_members,
+    DelinCtx, delineate_all, ensemble_members,
     nan_median_rows as _nan_median_rows,
 )
 from ecg.core.wave_template import (QRS_INITIAL_FRAC, QRS_INITIAL_GAP_MS,
@@ -3040,6 +3040,220 @@ def recompute_qtc_column(intervals: "pd.DataFrame", formula: str) -> "pd.DataFra
     return out
 
 
+# ── analyse_intervals, step by step ────────────────────────────────────────
+
+def _interval_beat_windows(
+    cleaned: "np.ndarray", rpeaks_all: "np.ndarray", fs: float, rr_min_ms: float,
+) -> "tuple[int, np.ndarray, np.ndarray, np.ndarray]":
+    """Beat window (per beat, asymmetric): (fixed_hw, valid_rp, pre_v, post_v)
+    for the beats whose full window fits in the signal.
+
+    Each beat gets its own window: before R up to BEAT_WINDOW_RR_FRAC of
+    ITS preceding RR, after R up to that fraction of ITS following RR,
+    both capped at ±BEAT_HALF_WIN_S (see beat_window_sides). A window
+    sized from the recording's shortest RR made one premature beat
+    shorten every beat's window (QT lost and PR cut on all of them)."""
+    fixed_hw = int(MouseECG.BEAT_HALF_WIN_S * fs)
+    pre_all, post_all = beat_window_sides(rpeaks_all, fs, rr_min_ms)
+    mask_valid = ((rpeaks_all - pre_all >= 0) &
+                  (rpeaks_all + post_all < len(cleaned)))
+    return fixed_hw, rpeaks_all[mask_valid], pre_all[mask_valid], post_all[mask_valid]
+
+
+class _IntervalEnsemble:
+    """Rolling median (ensemble_beats > 1): who may join whose ensemble,
+    and the T / QRS phase plans decided on the medians."""
+
+    def __init__(self, cleaned: "np.ndarray", rpeaks_all: "np.ndarray",
+                 valid_rp: "np.ndarray", pre_v: "np.ndarray", post_v: "np.ndarray",
+                 pos_v: "np.ndarray", fixed_hw: int, fs: float, n_ens: int,
+                 wave_template: WaveTemplate) -> None:
+        n_valid = len(valid_rp)
+        self.n_ens, self.fixed_hw, self.valid_rp = n_ens, fixed_hw, valid_rp
+        # float32: long recordings at a high rate would not fit otherwise.
+        beats_m = np.full((n_valid, 2 * fixed_hw), np.nan, dtype=np.float32)
+        for i in range(n_valid):
+            r0, lo, hi = int(valid_rp[i]), int(pre_v[i]), int(post_v[i])
+            beats_m[i, fixed_hw - lo:fixed_hw + hi] = cleaned[r0 - lo:r0 + hi]
+        self.beats_m = beats_m
+        self.own = _timing_outliers(rpeaks_all, fs)[pos_v]
+        self.artifact = _artifact_beats(beats_m, ~self.own, fixed_hw,
+                                        int(round(_ARTIFACT_QRS_MS / 1000.0 * fs))) & ~self.own
+        self.joins = ~self.own & ~self.artifact
+        self.min = max(2, n_ens // _ENSEMBLE_MIN_FRACTION)
+        # Beat indices can hide a gap in time (a stretch without peaks).
+        self.rr_med = float(np.median(np.diff(rpeaks_all)))
+        self.reach = n_ens * self.rr_med
+        self.n = np.ones(n_valid, dtype=int)
+        self.n[self.artifact] = 0
+        self.members_of: "list[Optional[np.ndarray]]" = [None] * n_valid
+
+        # Noise of a median beat, against which a second T phase is told
+        # from baseline noise (detect_waves_on_beat t_phase_noise).
+        self.t_noise = _ensemble_noise_sd(beats_m, self.joins, self.members, n_ens,
+                                          fixed_hw, fs)
+        # Which phases the T has, decided on the median of the beats around
+        # each row (detect_waves_on_beat t_plan, _ENSEMBLE_T_PLAN_X).
+        self.t_step, self.t_plans = _ensemble_t_plans(
+            beats_m, self.joins, valid_rp.astype(float), pre_v, post_v, fixed_hw, fs,
+            self.rr_med, n_ens, self.t_noise, wave_template)
+        # Whether the QRS starts with an initial wave, decided likewise on
+        # wider medians (detect_waves_on_beat qrs_initial_plan).
+        self.q_step, self.qrs_plans = _ensemble_qrs_plans(
+            beats_m, self.joins, valid_rp.astype(float), pre_v, post_v, fixed_hw, fs,
+            self.rr_med, n_ens, wave_template)
+
+    def members(self, i: int) -> "Optional[np.ndarray]":
+        return ensemble_members(i, self.joins, self.valid_rp, self.n_ens,
+                                self.min, self.reach)
+
+    def fill_ctx(self, ctx: DelinCtx) -> None:
+        ctx.beats_m, ctx.fixed_hw = self.beats_m, self.fixed_hw
+        ctx.ens_artifact, ctx.ens_joins = self.artifact, self.joins
+        ctx.n_ens, ctx.ens_min, ctx.ens_reach = self.n_ens, self.min, self.reach
+        ctx.q_step, ctx.qrs_plans = self.q_step, self.qrs_plans
+        ctx.t_step, ctx.t_plans = self.t_step, self.t_plans
+        ctx.t_noise = self.t_noise
+
+    def count_members(self) -> None:
+        """Who joined whose median: cheap to redo after the delineation, and
+        what the QTc RR and the T consensus read."""
+        for i in range(len(self.valid_rp)):
+            if self.artifact[i]:
+                self.n[i] = 0
+            elif self.joins[i]:
+                members = self.members(i)
+                if members is not None:
+                    self.n[i] = len(members)
+                    self.members_of[i] = members
+
+    def t_consensus(self, t_peak: "np.ndarray", t_offset: "np.ndarray",
+                    ) -> "tuple[np.ndarray, np.ndarray, int]":
+        """T peak / T end of the ensemble rows: the row's within its
+        neighbours. Returns them and the rows that consensus spans (0: none)."""
+        t_half = self.n_ens // _ENSEMBLE_T_ROWS_FRACTION
+        if t_half < 1:
+            return t_peak, t_offset, 0
+        t_peak, t_offset = _ensemble_t_consensus(
+            t_peak, t_offset, self.valid_rp.astype(float),
+            np.array([m is not None for m in self.members_of]), t_half,
+            t_half * self.rr_med * (1.0 + _ENSEMBLE_RR_HIGH))
+        return t_peak, t_offset, 2 * t_half + 1
+
+    def qtc_rr(self, rr_clean: "np.ndarray") -> "np.ndarray":
+        """A median QT comes from all the beats of its ensemble: it takes
+        the mean of THEIR preceding RRs."""
+        rr_qtc = rr_clean.copy()
+        for i, members in enumerate(self.members_of):
+            if members is not None:
+                rr_m = rr_clean[members]
+                rr_m = rr_m[np.isfinite(rr_m)]
+                rr_qtc[i] = float(rr_m.mean()) if len(rr_m) else np.nan
+        return rr_qtc
+
+    def attrs(self, fs: float, n: int, t_rows: int) -> dict:
+        """How the rows were delineated (disclosed by interval_disclosure_rows)."""
+        in_ens = self.n[self.n > 1]
+        n_valid = len(self.valid_rp)
+        return {
+            "n":          self.n_ens,
+            "statistic":  "median",
+            "window_s":   round(self.n_ens * self.rr_med / fs, 2),
+            "n_rows":     int(n),
+            "n_ensemble": int(len(in_ens)),
+            "n_artifact": int(self.artifact.sum()),
+            "n_timing":   int(self.own.sum()),
+            "n_few":      int(((self.n == 1) & self.joins).sum()),
+            "members_min":    int(in_ens.min()) if len(in_ens) else 0,
+            "members_median": float(np.median(in_ens)) if len(in_ens) else 0.0,
+            "qtc_rr":     "mean preceding RR of the ensemble",
+            "t_rows":     t_rows,
+            # A biphasic P starts at the up-crossing after its trough
+            # (detect_waves_on_beat p_onset_biphasic); absent from older frames.
+            "p_onset":    "biphasic up-crossing",
+            # QRS onset at the start of a small initial wave of the other
+            # sign before Q / R, found on the medians of the T phase plans
+            # (_ensemble_qrs_plans); absent from older frames.
+            "qrs_onset":  "initial wave",
+            "qrs_plans":  _qrs_plans_summary(self.qrs_plans, self.q_step, n_valid),
+            # A biphasic T ends with its last phase (t_phase_noise), told
+            # from noise against this SD of a median beat; absent from older
+            # frames.
+            "t_end":      "end of the last phase",
+            "t_noise":    float(self.t_noise),
+            # The T phase plans the rows followed (_ensemble_t_plans).
+            "t_plans":    _t_plans_summary(self.t_plans, self.t_step, n_valid),
+        }
+
+
+def _clip_to_bounds(arr: "np.ndarray", lo: float, hi: float) -> "np.ndarray":
+    """*arr* as floats, NaN outside [lo, hi]."""
+    out = arr.copy().astype(float)
+    out[(out < lo) | (out > hi)] = np.nan
+    return out
+
+
+def _interval_frame(land: "dict[str, np.ndarray]", valid_rp: "np.ndarray",
+                    rr_clean: "np.ndarray", pr_clean: "np.ndarray",
+                    qrs_clean: "np.ndarray", qt_clean: "np.ndarray",
+                    qtc_clean: "np.ndarray", fs: float) -> "pd.DataFrame":
+    """One row per beat: the intervals, the landmarks in seconds and in ms
+    from R, beat_idx and accepted; landmarks blanked with their interval."""
+    r_pos = valid_rp.astype(float)
+    n = len(valid_rp)
+    p_onset, p_peak = land["P_onset"], land["P_peak"]
+    qrs_on, qrs_off = land["QRS_onset"], land["QRS_offset"]
+    q_peak, s_peak, j_peak = land["Q_peak"], land["S_peak"], land["J_peak"]
+    t_peak, t_offset = land["T_peak"], land["T_offset"]
+    df = pd.DataFrame({
+        "RR_ms":      rr_clean,
+        "PR_ms":      pr_clean,
+        "QRS_ms":     qrs_clean,
+        "QT_ms":      qt_clean,
+        "QTc_ms":     qtc_clean,
+        "R_peak_s":   r_pos    / fs,
+        "P_onset_s":  p_onset  / fs,
+        "P_peak_s":   p_peak   / fs,
+        "QRS_onset_s": qrs_on  / fs,
+        "Q_peak_s":   q_peak   / fs,
+        "S_peak_s":   s_peak   / fs,
+        "QRS_offset_s": qrs_off / fs,
+        "J_peak_s":   j_peak   / fs,
+        "T_peak_s":   t_peak   / fs,
+        "T_offset_s": t_offset / fs,
+        # ms-from-R columns for the verifier UI (drag-to-adjust)
+        "P_onset_ms":  (p_onset  - r_pos) / fs * 1000,
+        "P_peak_ms":   (p_peak   - r_pos) / fs * 1000,
+        "QRS_onset_ms": (qrs_on  - r_pos) / fs * 1000,
+        "Q_peak_ms":   (q_peak   - r_pos) / fs * 1000,
+        "S_peak_ms":   (s_peak   - r_pos) / fs * 1000,
+        "QRS_offset_ms": (qrs_off - r_pos) / fs * 1000,
+        "J_peak_ms":   (j_peak   - r_pos) / fs * 1000,
+        "T_peak_ms":   (t_peak   - r_pos) / fs * 1000,
+        "T_offset_ms": (t_offset - r_pos) / fs * 1000,
+        "beat_idx":    np.arange(n, dtype=int),
+        "accepted":    np.ones(n, dtype=bool),
+    })
+
+    # NaN-out wave positions for out-of-bounds intervals. Tested on the
+    # clipped columns so the landmarks follow the SAME (strict or
+    # permissive) bounds as the intervals: re-testing the raw values
+    # against the strict limits blanked the P / Q-S / T landmarks of
+    # permissive-mode beats whose interval was kept.
+    df.loc[np.isnan(pr_clean),
+           ["P_onset_s","P_peak_s","P_onset_ms","P_peak_ms"]] = np.nan
+    df.loc[np.isnan(qrs_clean),
+           ["Q_peak_s","S_peak_s","Q_peak_ms","S_peak_ms",
+            "QRS_offset_s","QRS_offset_ms"]] = np.nan
+    df.loc[np.isnan(qt_clean),
+           ["T_peak_s","T_offset_s","T_peak_ms","T_offset_ms"]] = np.nan
+    # QRS onset starts PR's end, QRS and QT: kept while any of them is
+    # plausible, NaN once none is (it is then not a usable landmark).
+    df.loc[df[["PR_ms", "QRS_ms", "QT_ms"]].isna().all(axis=1),
+           ["QRS_onset_s", "QRS_onset_ms"]] = np.nan
+    return df
+
+
 def analyse_intervals(
     cleaned:           "np.ndarray",
     rpeaks:            "np.ndarray",
@@ -3130,26 +3344,12 @@ def analyse_intervals(
         wave_template = WaveTemplate()
 
     rpeaks_all = np.sort(np.array(rpeaks, dtype=int).flatten())
-    n_beats    = len(rpeaks_all)
-    if n_beats < 3:
+    if len(rpeaks_all) < 3:
         return pd.DataFrame({"RR_ms": rr_ms})
 
-    # ── Beat window (per beat, asymmetric) ───────────────────────────────
-    # Each beat gets its own window: before R up to BEAT_WINDOW_RR_FRAC of
-    # ITS preceding RR, after R up to that fraction of ITS following RR,
-    # both capped at ±BEAT_HALF_WIN_S (see beat_window_sides). A window
-    # sized from the recording's shortest RR made one premature beat
-    # shorten every beat's window (QT lost and PR cut on all of them).
-    fixed_hw = int(MouseECG.BEAT_HALF_WIN_S * fs)
-    pre_all, post_all = beat_window_sides(rpeaks_all, fs, rr_min_ms)
-
-    mask_valid = ((rpeaks_all - pre_all >= 0) &
-                  (rpeaks_all + post_all < len(cleaned)))
-    valid_rp   = rpeaks_all[mask_valid]
-    pre_v      = pre_all[mask_valid]
-    post_v     = post_all[mask_valid]
-    n_valid    = len(valid_rp)
-
+    fixed_hw, valid_rp, pre_v, post_v = _interval_beat_windows(
+        cleaned, rpeaks_all, fs, rr_min_ms)
+    n_valid = len(valid_rp)
     if n_valid < 2:
         log.warning("analyse_intervals: too few valid beats (%d)", n_valid)
         return pd.DataFrame({"RR_ms": rr_ms})
@@ -3158,16 +3358,6 @@ def analyse_intervals(
 
     # ── Per-beat detection ───────────────────────────────────────────────
     _prog(10, "Detecting P/Q/S/T landmarks per beat…")
-
-    p_onset  = np.full(n_valid, np.nan)
-    p_peak   = np.full(n_valid, np.nan)
-    qrs_on   = np.full(n_valid, np.nan)
-    q_peak   = np.full(n_valid, np.nan)
-    s_peak   = np.full(n_valid, np.nan)
-    qrs_off  = np.full(n_valid, np.nan)
-    j_peak   = np.full(n_valid, np.nan)
-    t_peak   = np.full(n_valid, np.nan)
-    t_offset = np.full(n_valid, np.nan)
 
     # The P wave of a beat comes after the previous beat's T wave: at mouse
     # heart rates the window before R reaches back onto it, so the P search
@@ -3180,82 +3370,26 @@ def analyse_intervals(
     # peak closer than rr_min_ms is not one) tells the T search where that is.
     i_next  = np.searchsorted(rpeaks_all, valid_rp + int(np.ceil(gap_min)), side="left")
 
-    # ── Rolling median (ensemble_beats > 1): who may join whose ensemble ──
     n_ens = normalize_ensemble_beats(ensemble_beats)
-    ens_on = n_ens > 1
-    if ens_on:
+    ens: "Optional[_IntervalEnsemble]" = None
+    if n_ens > 1:
         _prog(7, f"Screening beats for the rolling median of {n_ens}…")
-        # float32: long recordings at a high rate would not fit otherwise.
-        beats_m = np.full((n_valid, 2 * fixed_hw), np.nan, dtype=np.float32)
-        for i in range(n_valid):
-            r0, lo, hi = int(valid_rp[i]), int(pre_v[i]), int(post_v[i])
-            beats_m[i, fixed_hw - lo:fixed_hw + hi] = cleaned[r0 - lo:r0 + hi]
-        ens_own = _timing_outliers(rpeaks_all, fs)[pos_v]
-        ens_artifact = _artifact_beats(beats_m, ~ens_own, fixed_hw,
-                                       int(round(_ARTIFACT_QRS_MS / 1000.0 * fs))) & ~ens_own
-        ens_joins = ~ens_own & ~ens_artifact
-        ens_min = max(2, n_ens // _ENSEMBLE_MIN_FRACTION)
-        # Beat indices can hide a gap in time (a stretch without peaks).
-        rr_med = float(np.median(np.diff(rpeaks_all)))
-        ens_reach = n_ens * rr_med
-        ens_n = np.ones(n_valid, dtype=int)
-        ens_n[ens_artifact] = 0
-        ens_members: "list[Optional[np.ndarray]]" = [None] * n_valid
-
-        def _members(i: int) -> "Optional[np.ndarray]":
-            return ensemble_members(i, ens_joins, valid_rp, n_ens, ens_min, ens_reach)
-
-        # Noise of a median beat, against which a second T phase is told
-        # from baseline noise (detect_waves_on_beat t_phase_noise).
-        t_noise = _ensemble_noise_sd(beats_m, ens_joins, _members, n_ens,
-                                     fixed_hw, fs)
-        # Which phases the T has, decided on the median of the beats around
-        # each row (detect_waves_on_beat t_plan, _ENSEMBLE_T_PLAN_X).
-        t_step, t_plans = _ensemble_t_plans(beats_m, ens_joins, valid_rp.astype(float),
-                                            pre_v, post_v, fixed_hw, fs, rr_med, n_ens,
-                                            t_noise, wave_template)
-        # Whether the QRS starts with an initial wave, decided likewise on
-        # wider medians (detect_waves_on_beat qrs_initial_plan).
-        q_step, qrs_plans = _ensemble_qrs_plans(beats_m, ens_joins, valid_rp.astype(float),
-                                                pre_v, post_v, fixed_hw, fs, rr_med, n_ens,
-                                                wave_template)
+        ens = _IntervalEnsemble(cleaned, rpeaks_all, valid_rp, pre_v, post_v, pos_v,
+                                fixed_hw, fs, n_ens, wave_template)
 
     ctx = DelinCtx(
         cleaned=cleaned, fs=float(fs), template=wave_template, valid_rp=valid_rp,
         pre_v=pre_v, post_v=post_v, pos_v=pos_v, i_next=i_next, rpeaks_all=rpeaks_all,
-        gap_min=float(gap_min), ens_on=ens_on)
-    if ens_on:
-        ctx.beats_m, ctx.fixed_hw = beats_m, fixed_hw
-        ctx.ens_artifact, ctx.ens_joins = ens_artifact, ens_joins
-        ctx.n_ens, ctx.ens_min, ctx.ens_reach = n_ens, ens_min, ens_reach
-        ctx.q_step, ctx.qrs_plans, ctx.t_step, ctx.t_plans = q_step, qrs_plans, t_step, t_plans
-        ctx.t_noise = t_noise
+        gap_min=float(gap_min), ens_on=ens is not None)
+    if ens is not None:
+        ens.fill_ctx(ctx)
     land = delineate_all(ctx, lambda done: _prog(
         10 + int(72 * done / n_valid), f"Detecting landmarks… {done}/{n_valid}"))
-    p_onset, p_peak, qrs_on, q_peak, s_peak, qrs_off, j_peak, t_peak, t_offset = (
-        land[k] for k in LANDMARKS)
-    if ens_on:
-        # Who joined whose median: cheap to redo here, and what the QTc RR and
-        # the T consensus below read.
-        for i in range(n_valid):
-            if ens_artifact[i]:
-                ens_n[i] = 0
-            elif ens_joins[i]:
-                members = _members(i)
-                if members is not None:
-                    ens_n[i] = len(members)
-                    ens_members[i] = members
-
-    # T peak / T end of the ensemble rows: the row's within its neighbours.
     t_rows = 0
-    if ens_on:
-        t_half = n_ens // _ENSEMBLE_T_ROWS_FRACTION
-        if t_half >= 1:
-            t_rows = 2 * t_half + 1
-            t_peak, t_offset = _ensemble_t_consensus(
-                t_peak, t_offset, valid_rp.astype(float),
-                np.array([m is not None for m in ens_members]), t_half,
-                t_half * rr_med * (1.0 + _ENSEMBLE_RR_HIGH))
+    if ens is not None:
+        ens.count_members()
+        land["T_peak"], land["T_offset"], t_rows = ens.t_consensus(
+            land["T_peak"], land["T_offset"])
 
     _prog(82, "Computing intervals…")
 
@@ -3267,103 +3401,37 @@ def analyse_intervals(
     #   QT  = QRS onset -> T end
     # RR_ms is the PRECEDING interval (previous accepted R -> this R), the
     # one QTc is corrected with; NaN for the first peak of the input.
-    n = n_valid
-    r_pos_n    = valid_rp.astype(float)
-    p_onset_n  = p_onset;  p_peak_n   = p_peak
-    qrs_on_n   = qrs_on;   qrs_off_n  = qrs_off
-    q_peak_n   = q_peak;   s_peak_n   = s_peak
-    j_peak_n   = j_peak
-    t_peak_n   = t_peak;   t_offset_n = t_offset
-
-    pos_all = np.searchsorted(rpeaks_all, valid_rp)
-    prev_rp = np.where(pos_all > 0, rpeaks_all[np.maximum(pos_all - 1, 0)], -1)
-    rr_arr  = np.where(pos_all > 0, (valid_rp - prev_rp).astype(float) / fs * 1000,
+    prev_rp = np.where(pos_v > 0, rpeaks_all[np.maximum(pos_v - 1, 0)], -1)
+    rr_arr  = np.where(pos_v > 0, (valid_rp - prev_rp).astype(float) / fs * 1000,
                        np.nan)
-    pr_raw  = (qrs_on_n   - p_onset_n) / fs * 1000
-    qrs_raw = (qrs_off_n  - qrs_on_n)  / fs * 1000
-    qt_raw  = (t_offset_n - qrs_on_n)  / fs * 1000
+    pr_raw  = (land["QRS_onset"]  - land["P_onset"])   / fs * 1000
+    qrs_raw = (land["QRS_offset"] - land["QRS_onset"]) / fs * 1000
+    qt_raw  = (land["T_offset"]   - land["QRS_onset"]) / fs * 1000
 
     # ── Physiological bounds ─────────────────────────────────────────────
     _m = 2.0 if permissive_bounds else 1.0
-    def _clip(arr: "np.ndarray", lo: float, hi: float) -> "np.ndarray":
-        out = arr.copy().astype(float)
-        out[(out < lo) | (out > hi)] = np.nan
-        return out
-
-    pr_clean  = _clip(pr_raw,  MouseECG.PR_ABS_MIN  / _m, MouseECG.PR_ABS_MAX  * _m)
-    qrs_clean = _clip(qrs_raw, MouseECG.QRS_ABS_MIN / _m, MouseECG.QRS_ABS_MAX * _m)
-    qt_clean  = _clip(qt_raw,  MouseECG.QT_ABS_MIN  / _m, MouseECG.QT_ABS_MAX  * _m)
+    pr_clean  = _clip_to_bounds(pr_raw,  MouseECG.PR_ABS_MIN  / _m, MouseECG.PR_ABS_MAX  * _m)
+    qrs_clean = _clip_to_bounds(qrs_raw, MouseECG.QRS_ABS_MIN / _m, MouseECG.QRS_ABS_MAX * _m)
+    qt_clean  = _clip_to_bounds(qt_raw,  MouseECG.QT_ABS_MIN  / _m, MouseECG.QT_ABS_MAX  * _m)
     # RR is checked against the bounds HRV used (a widened Max RR for an
     # anaesthetised mouse must not leave every QTc empty).
-    rr_clean  = _clip(rr_arr,  rr_min_ms / _m, rr_max_ms * _m)
+    rr_clean  = _clip_to_bounds(rr_arr,  rr_min_ms / _m, rr_max_ms * _m)
 
     # QTc pairs each QT with its PRECEDING (floored) RR — mirrored by
     # recompute_qtc_column. No absolute QTc clamp: QT and RR are
-    # bounds-checked just above (see compute_qtc). A median QT comes from all
-    # the beats of its ensemble: it takes the mean of THEIR preceding RRs.
-    rr_qtc = rr_clean
-    if ens_on:
-        rr_qtc = rr_clean.copy()
-        for i, members in enumerate(ens_members):
-            if members is not None:
-                rr_m = rr_clean[members]
-                rr_m = rr_m[np.isfinite(rr_m)]
-                rr_qtc[i] = float(rr_m.mean()) if len(rr_m) else np.nan
+    # bounds-checked just above (see compute_qtc). A median QT takes the
+    # mean preceding RR of its ensemble (_IntervalEnsemble.qtc_rr).
+    rr_qtc = ens.qtc_rr(rr_clean) if ens is not None else rr_clean
     qtc_clean = compute_qtc(qt_clean, np.clip(rr_qtc, MouseECG.RR_MIN_MS, None),
                             qtc_formula)
 
-    # ── DataFrame ────────────────────────────────────────────────────────
-    df = pd.DataFrame({
-        "RR_ms":      rr_clean,
-        "PR_ms":      pr_clean,
-        "QRS_ms":     qrs_clean,
-        "QT_ms":      qt_clean,
-        "QTc_ms":     qtc_clean,
-        "R_peak_s":   r_pos_n    / fs,
-        "P_onset_s":  p_onset_n  / fs,
-        "P_peak_s":   p_peak_n   / fs,
-        "QRS_onset_s": qrs_on_n  / fs,
-        "Q_peak_s":   q_peak_n   / fs,
-        "S_peak_s":   s_peak_n   / fs,
-        "QRS_offset_s": qrs_off_n / fs,
-        "J_peak_s":   j_peak_n   / fs,
-        "T_peak_s":   t_peak_n   / fs,
-        "T_offset_s": t_offset_n / fs,
-        # ms-from-R columns for the verifier UI (drag-to-adjust)
-        "P_onset_ms":  (p_onset_n  - r_pos_n) / fs * 1000,
-        "P_peak_ms":   (p_peak_n   - r_pos_n) / fs * 1000,
-        "QRS_onset_ms": (qrs_on_n  - r_pos_n) / fs * 1000,
-        "Q_peak_ms":   (q_peak_n   - r_pos_n) / fs * 1000,
-        "S_peak_ms":   (s_peak_n   - r_pos_n) / fs * 1000,
-        "QRS_offset_ms": (qrs_off_n - r_pos_n) / fs * 1000,
-        "J_peak_ms":   (j_peak_n   - r_pos_n) / fs * 1000,
-        "T_peak_ms":   (t_peak_n   - r_pos_n) / fs * 1000,
-        "T_offset_ms": (t_offset_n - r_pos_n) / fs * 1000,
-        "beat_idx":    np.arange(n, dtype=int),
-        "accepted":    np.ones(n, dtype=bool),
-    })
-
-    # NaN-out wave positions for out-of-bounds intervals. Tested on the
-    # clipped columns so the landmarks follow the SAME (strict or
-    # permissive) bounds as the intervals: re-testing the raw values
-    # against the strict limits blanked the P / Q-S / T landmarks of
-    # permissive-mode beats whose interval was kept.
-    df.loc[np.isnan(pr_clean),
-           ["P_onset_s","P_peak_s","P_onset_ms","P_peak_ms"]] = np.nan
-    df.loc[np.isnan(qrs_clean),
-           ["Q_peak_s","S_peak_s","Q_peak_ms","S_peak_ms",
-            "QRS_offset_s","QRS_offset_ms"]] = np.nan
-    df.loc[np.isnan(qt_clean),
-           ["T_peak_s","T_offset_s","T_peak_ms","T_offset_ms"]] = np.nan
-    # QRS onset starts PR's end, QRS and QT: kept while any of them is
-    # plausible, NaN once none is (it is then not a usable landmark).
-    df.loc[df[["PR_ms", "QRS_ms", "QT_ms"]].isna().all(axis=1),
-           ["QRS_onset_s", "QRS_onset_ms"]] = np.nan
-
-    if ens_on:
+    df = _interval_frame(land, valid_rp, rr_clean, pr_clean, qrs_clean, qt_clean,
+                         qtc_clean, fs)
+    if ens is not None:
         df["RR_ensemble_ms"] = rr_qtc
-        df["ensemble_n"] = ens_n
+        df["ensemble_n"] = ens.n
 
+    n = n_valid
     n_complete = int((~df[["PR_ms","QRS_ms","QT_ms"]].isna().any(axis=1)).sum())
     log.info("analyse_intervals: %d beats, %d complete (%.0f%%)",
              n, n_complete, 100.0 * n_complete / max(n, 1))
@@ -3388,41 +3456,8 @@ def analyse_intervals(
         "min_pre_ms":   round(float(pre_v.min())  / fs * 1000, 1),
         "min_post_ms":  round(float(post_v.min()) / fs * 1000, 1),
     }
-
     # How the rows were delineated (disclosed by interval_disclosure_rows).
-    if ens_on:
-        in_ens = ens_n[ens_n > 1]
-        df.attrs["ensemble"] = {
-            "n":          n_ens,
-            "statistic":  "median",
-            "window_s":   round(n_ens * rr_med / fs, 2),
-            "n_rows":     int(n),
-            "n_ensemble": int(len(in_ens)),
-            "n_artifact": int(ens_artifact.sum()),
-            "n_timing":   int(ens_own.sum()),
-            "n_few":      int(((ens_n == 1) & ens_joins).sum()),
-            "members_min":    int(in_ens.min()) if len(in_ens) else 0,
-            "members_median": float(np.median(in_ens)) if len(in_ens) else 0.0,
-            "qtc_rr":     "mean preceding RR of the ensemble",
-            "t_rows":     t_rows,
-            # A biphasic P starts at the up-crossing after its trough
-            # (detect_waves_on_beat p_onset_biphasic); absent from older frames.
-            "p_onset":    "biphasic up-crossing",
-            # QRS onset at the start of a small initial wave of the other
-            # sign before Q / R, found on the medians of the T phase plans
-            # (_ensemble_qrs_plans); absent from older frames.
-            "qrs_onset":  "initial wave",
-            "qrs_plans":  _qrs_plans_summary(qrs_plans, q_step, n_valid),
-            # A biphasic T ends with its last phase (t_phase_noise), told
-            # from noise against this SD of a median beat; absent from older
-            # frames.
-            "t_end":      "end of the last phase",
-            "t_noise":    float(t_noise),
-            # The T phase plans the rows followed (_ensemble_t_plans).
-            "t_plans":    _t_plans_summary(t_plans, t_step, n_valid),
-        }
-    else:
-        df.attrs["ensemble"] = {"n": 1}
+    df.attrs["ensemble"] = ens.attrs(fs, n, t_rows) if ens is not None else {"n": 1}
 
     _prog(100, f"Done — {n_complete}/{n} complete beats")
     return df
