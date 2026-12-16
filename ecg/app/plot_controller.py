@@ -12,6 +12,7 @@ but never mutates analysis results themselves.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import textwrap
 from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
@@ -19,7 +20,6 @@ from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
 import matplotlib
 import matplotlib.ticker
 import matplotlib.patches
-import matplotlib.colors as mcolors
 import numpy as np
 import pandas as pd
 
@@ -53,7 +53,7 @@ from ecg.app.theme import (
     THEME, PLOT, RED, AMBER, ORANGE, ORANGE_DARK,
     CYAN, BLUE, BLUE_DARK, BLUE_MID, PURPLE, TEAL_DARK,
     BORDER2, RED_MID, MUTED, GRAY, GRAY_LIGHT, NAVY,
-    GREEN, GREEN_DARK, PINK, AMBER_DARK, ARTIFACT_TYPE_COLOR,
+    GREEN, GREEN_DARK, PINK, AMBER_DARK,
 )
 from ecg.app.tab_keys import TAB_DETECTION
 
@@ -204,6 +204,243 @@ def quality_plot_series(r: dict, rpeaks_s: "Optional[np.ndarray]" = None) -> dic
     bc_all = np.asarray(r.get("beat_corr", []), dtype=float)
     return {"t": t, "v": v, "win": win, "roll": roll, "roll_t": roll_t,
             "all": bc_all[np.isfinite(bc_all)]}
+
+
+# ── RR tachogram and histogram (PlotController.plot_rr) ───────────────────
+
+_RR_SPIKE_THR = 2.5   # SD threshold of a "spike" on the tachogram
+
+
+def rr_spikes(t_all: np.ndarray, rr_all: np.ndarray, valid: np.ndarray,
+              ) -> "tuple[np.ndarray, np.ndarray, np.ndarray]":
+    """Drastic RR changes: (times, RR, delta from the local median in ms).
+
+    A beat is a "spike" if its RR deviates more than _RR_SPIKE_THR standard
+    deviations from the local rolling median (window = 15 beats). Valid
+    intervals only; the consecutive-jump test only compares two ADJACENT
+    valid intervals, never across an excluded one."""
+    idx_v = np.flatnonzero(valid)
+    t_v, rr_v = t_all[idx_v], rr_all[idx_v]
+    empty = np.array([], dtype=float)
+    if len(rr_v) < 10:
+        return empty, empty, empty
+    # Rolling median via scipy — O(n·log(w)) au lieu de O(n·w)
+    from scipy.ndimage import median_filter as _median_filter
+    win = min(15, len(rr_v) // 2)
+    roll_med = _median_filter(rr_v.astype(float), size=win, mode="nearest")
+    delta = rr_v - roll_med
+    # Also flag beats where consecutive delta-RR is extreme
+    prev_adjacent = np.r_[False, valid[:-1]][idx_v]
+    drr_padded = np.where(prev_adjacent,
+                          rr_all[idx_v] - rr_all[np.maximum(idx_v - 1, 0)], 0.0)
+    rr_sd = max(float(rr_v.std()), 1.0)
+    # Spike = large deviation from local median OR large consecutive jump
+    spike_mask = (np.abs(delta) > _RR_SPIKE_THR * rr_sd) | \
+                 (np.abs(drr_padded) > _RR_SPIKE_THR * rr_sd * 1.2)
+    spike_idx = np.where(spike_mask)[0]
+    if not len(spike_idx):
+        return empty, empty, empty
+    return t_v[spike_idx], rr_v[spike_idx], delta[spike_idx]
+
+
+@dataclasses.dataclass
+class _TachogramView:
+    """What draw_tachogram draws: the RR and HR traces (NaN-broken at the
+    excluded intervals), the excluded markers, the spikes and the limits."""
+    t_ds: np.ndarray
+    rr_ds: np.ndarray
+    t_ds_hr: np.ndarray
+    hr_ds: np.ndarray
+    rr_mean: float
+    rr_sd: float
+    hr_mean: float
+    rr_lim: "tuple[float, float]"
+    hr_lim: "tuple[float, float]"
+    t_ex: np.ndarray
+    rr_ex: np.ndarray
+    hr_ex: np.ndarray
+    ex_label: str
+    spike_t: np.ndarray
+    spike_rr: np.ndarray
+    spike_mag: np.ndarray
+    show_markers: bool
+    annotations: list
+
+    def spike_color(self, mag: float) -> str:
+        """Spike colours: orange = moderate, red = severe."""
+        return RED if abs(mag) > 3.5 * self.rr_sd else AMBER
+
+
+def _tachogram_spikes(ax: Any, v: _TachogramView, values: np.ndarray, s: int) -> None:
+    for st, sv, sm in zip(v.spike_t, values, v.spike_mag):
+        ax.scatter([st], [sv], s=s, color=v.spike_color(sm),
+                   marker="^" if sm < 0 else "v",
+                   zorder=5, edgecolors="white",
+                   linewidths=0.6, alpha=0.9)
+
+
+def _tachogram_rr(ax: Any, v: _TachogramView, narrow: bool) -> None:
+    """RR tachogram (top axes)."""
+    c_rr = BLUE_MID
+    ax.plot(v.t_ds, v.rr_ds, color=c_rr, lw=0.8, zorder=2)
+    ax.axhline(v.rr_mean, color=c_rr, ls="--", lw=0.9, alpha=0.5, zorder=1)
+    if len(v.t_ex):
+        ax.plot(v.t_ex, v.rr_ex, "o", ls="none", ms=4.5, mfc="none",
+                mec=RED, mew=1.1, zorder=6, label=v.ex_label)
+        ax.legend(loc="upper right", fontsize=7, framealpha=0,
+                  labelcolor=PLOT.get("text", GRAY_LIGHT))
+
+    # ±1 SD reference band
+    ax.axhspan(v.rr_mean - v.rr_sd, v.rr_mean + v.rr_sd,
+               alpha=0.06, color=c_rr, zorder=0)
+
+    if v.show_markers:
+        ax.axhline(v.rr_mean + _RR_SPIKE_THR * v.rr_sd,
+                   color=AMBER, lw=0.6, ls=":", alpha=0.5, zorder=1)
+        ax.axhline(v.rr_mean - _RR_SPIKE_THR * v.rr_sd,
+                   color=AMBER, lw=0.6, ls=":", alpha=0.5, zorder=1)
+        if len(v.spike_t):
+            _tachogram_spikes(ax, v, v.spike_rr, 55)
+
+    n_spikes = len(v.spike_t)
+    spike_note = (f"  ·  {n_spikes} spike{'s' if n_spikes != 1 else ''} detected"
+                  if v.show_markers and n_spikes else "")
+    ax.set_ylim(*v.rr_lim)
+    ax.set_ylabel("RR (ms)")
+    ax.set_title(
+        f"RR Intervals  ·  mean {v.rr_mean:.1f} ms  ·  SD {v.rr_sd:.1f} ms{spike_note}",
+        loc="left", fontsize=9)
+    # Right-hand hint collides with the left title once this figure
+    # is squeezed into the page's card, whose caption says it instead
+    # (exports are wider) -- omit it there.
+    if not narrow:
+        ax.set_title("left-click: go to time  ·  right-click: next spike",
+                     loc="right", fontsize=7,
+                     color=PLOT.get("muted", "#666"))
+    ax.tick_params(labelbottom=False)
+
+
+def _tachogram_hr(ax: Any, v: _TachogramView, narrow: bool) -> None:
+    """Instantaneous HR (bottom axes), spikes mirrored."""
+    c_hr = ORANGE_DARK
+    ax.plot(v.t_ds_hr, v.hr_ds, color=c_hr, lw=0.8, zorder=2)
+    ax.axhline(v.hr_mean, color=c_hr, ls="--", lw=0.9, alpha=0.5, zorder=1)
+    if len(v.t_ex):
+        ax.plot(v.t_ex, v.hr_ex, "o", ls="none", ms=4.0, mfc="none",
+                mec=RED, mew=1.0, zorder=6)
+    if v.show_markers and len(v.spike_t):
+        _tachogram_spikes(ax, v, 60_000.0 / np.clip(v.spike_rr, 1, None), 45)
+    ax.set_ylim(*v.hr_lim)
+    ax.set_ylabel("HR (bpm)")
+    # The page's card keeps the caption short: the long marker-legend
+    # form gets clipped there.
+    ax.set_xlabel(
+        "Time (s)" if narrow or not v.show_markers else
+        "Time (s)  —  ▲ sudden acceleration  ▼ sudden deceleration"
+        "  ·  amber >2.5 SD  ·  red >3.5 SD")
+    ax.set_title(f"Instantaneous HR  ·  mean {v.hr_mean:.0f} bpm",
+                 loc="left", fontsize=9)
+
+
+def _tachogram_annotations(axs: list, anns: list) -> None:
+    """Annotation spans on both axes, labels on the RR axis."""
+    if not axs or not anns:
+        return
+    ax = axs[0]          # RR axis
+    ax2 = axs[1] if len(axs) > 1 else None
+    for ann in anns:
+        col = ann.get("color", ORANGE_DARK)
+        lbl = ann.get("label", "")
+        ts, te = ann["t_start"], ann["t_end"]
+        for _ax in ([ax] if ax2 is None else [ax, ax2]):
+            _ax.axvspan(ts, te, alpha=0.10, color=col, zorder=0)
+            _ax.axvline(ts, color=col, lw=1.2, ls="-", alpha=0.8, zorder=6)
+            _ax.axvline(te, color=col, lw=0.7, ls="--", alpha=0.5, zorder=6)
+        if lbl:
+            ylo, yhi = ax.get_ylim()
+            ax.text((ts + te) / 2, yhi, lbl,
+                    ha="center", va="top", fontsize=7, color=col,
+                    fontweight="bold", zorder=8,
+                    bbox=dict(boxstyle="round,pad=0.15",
+                              fc=PLOT.get("bg","#1A1A2E"), ec=col,
+                              alpha=0.8, lw=0.6))
+
+
+def draw_tachogram(fig: Any, v: _TachogramView) -> None:
+    """RR tachogram over instantaneous HR, sharing the time axis."""
+    axes = fig.subplots(2, 1, sharex=True)
+    for ax in axes:
+        style_axes(ax)
+    narrow = fig.get_figwidth() < _NARROW_FIG_IN
+    _tachogram_rr(axes[0], v, narrow)
+    _tachogram_hr(axes[1], v, narrow)
+    _tachogram_annotations(fig.axes, v.annotations)
+
+
+def _hti_tinn(r: dict) -> "tuple[Optional[float], Optional[float]]":
+    """HRV Triangular Index / TINN of nk.hrv_time(), None when missing."""
+    hti = tinn = None
+    _rt = r.get("hrv_time")
+    if _rt is not None and not _rt.empty:
+        try:
+            hti = float(_rt["HRV_HTI"].values[0])
+        except Exception:
+            hti = None
+        try:
+            tinn = float(_rt["HRV_TINN"].values[0])
+        except Exception:
+            tinn = None
+    return hti, tinn
+
+
+def draw_rr_histogram(fig: Any, rr: np.ndarray, title: str,
+                      hti: Optional[float], tinn: Optional[float]) -> None:
+    """RR distribution, with the triangular-index fit when HTI is known.
+
+    HRV Triangular Index / TINN are already shown as bare numbers in the
+    Time Domain table, with no visual QC element: both are geometric
+    measures of THIS histogram's shape, so a histogram is exactly where
+    they belong."""
+    ax = fig.add_subplot(111)
+    style_axes(ax)
+    ax.hist(rr, bins=50, color=BLUE_MID, alpha=0.7,
+            edgecolor="white", lw=0.3)
+    ax.set_xlabel("RR (ms)")
+    ax.set_ylabel("Count")
+    ax.set_title(title, loc="left")
+    # A fixed 1 ms tick spacing only looks reasonable for a narrow RR
+    # range (e.g. a quiet anesthetized recording). Any recording with
+    # real variability -- an awake mouse, or one containing a
+    # bradycardic/pause episode -- can span 100+ ms, which crams 100+
+    # overlapping tick labels onto the axis. MaxNLocator adapts the
+    # tick count to whatever range this recording actually has.
+    ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(nbins=10))
+
+    # Triangular-index fit overlay -- uses NeuroKit2's own bin width
+    # ((1/128) s = 7.8125 ms) so the mode/height match HRV_HTI/
+    # HRV_TINN exactly rather than this panel's 50-bin display
+    # histogram. The baseline is drawn split symmetrically around
+    # the histogram mode rather than re-running NeuroKit2's
+    # asymmetric least-squares N/M search a second time purely for
+    # this QC overlay -- an honest illustration of TINN's width, not
+    # a pixel-exact reproduction of its fit.
+    if hti and np.isfinite(hti) and hti > 0 and len(rr) > 3:
+        binsize = (1.0 / 128.0) * 1000.0
+        edges = np.arange(0, np.nanmax(rr) + binsize, binsize)
+        counts, edges = np.histogram(rr, bins=edges)
+        if len(counts) and counts.max() > 0:
+            x_mode = float(edges[int(np.argmax(counts))])
+            y_peak = float(counts.max())
+            half = (tinn / 2.0) if (tinn and np.isfinite(tinn) and tinn > 0) else binsize
+            ax.plot([x_mode - half, x_mode, x_mode + half], [0, y_peak, 0],
+                    color=RED, lw=1.3, ls="--", alpha=0.8, zorder=5)
+            label = f"HTI {hti:.2f}"
+            if tinn and np.isfinite(tinn):
+                label += f"  ·  TINN {tinn:.1f} ms"
+            ax.text(0.98, 0.95, label, ha="right", va="top", fontsize=8,
+                    color=RED, transform=ax.transAxes,
+                    bbox=dict(boxstyle="round,pad=0.2",
+                              fc=PLOT["axes"], ec="none", alpha=0.8))
 
 
 class PlotController:
@@ -494,349 +731,6 @@ class PlotController:
 
         slot.update(draw)
 
-    def draw_detail(self, t_start: float | None = None) -> None:
-        """Draw the time-windowed detail view with peak markers.
-
-        The active signal (raw or filtered) is drawn at full opacity; the
-        other signal is drawn as a ghost at 20 % opacity so the filtering
-        effect is always visible.  Peak markers are computed from the filtered
-        signal regardless of mode — they are not re-detected on toggle.
-
-        Also handles two extra states, both display-only (no detection state
-        is touched):
-        • Raw-only (just opened, Preview detection not yet run): signal_flt
-          is None, so only the raw trace is drawn, with no peaks/threshold.
-        • Filter preview overlay (self.app.ui.filter_preview_on): an on-the-fly
-          filtered version of the visible window, computed from the current
-          filter widget values, overlaid on the raw trace so the user can
-          judge filter settings before committing to Preview detection.
-        """
-        if self.app.signal.time is None:
-            return
-
-        sig_flt = self.app.signal.filtered
-        sig_raw = self.app.signal.raw_norm
-        time    = self.app.signal.time
-        fs      = self.app.signal.fs
-        raw_only = sig_flt is None
-        # Force "show raw" while no filtered signal exists yet — there is
-        # nothing else to display, and the toggle would otherwise blank the plot.
-        show_raw = self.app.ui.show_raw or raw_only
-
-        try:
-            win = float(self.app.ent_window.get())
-            if not (0 < win < 1e6):
-                win = 10.0
-        except Exception:
-            win = 10.0
-
-        if t_start is None:
-            t_start = self.app.ui.nav_pos
-        t_end  = min(time[-1], t_start + win)
-        # Index-slice instead of a full-length boolean mask: `time` is always
-        # uniformly spaced (np.arange(n)/fs), so the window bounds map
-        # directly to a sample-index range. A full `(time >= t0) & (time <= t1)`
-        # mask costs O(n_samples_total) on every redraw; in edit mode this
-        # runs up to ~33x/sec (hover throttle), so on long/high-fs recordings
-        # that cost is easily noticeable. Slicing is O(window size) instead.
-        _i0 = max(0, int(t_start * fs))
-        _i1 = min(len(time), int(t_end * fs) + 1)
-        mask_t = slice(_i0, _i1)
-
-        # ── Filter preview overlay (before/after) ──────────────────────────
-        # Computed for the visible window only — cheap, display-only, never
-        # touches signal_flt or detection state. Works both pre- and
-        # post-Preview detection so the user can audition new filter values.
-        filt_preview = None
-        if self.app.ui.filter_preview_on:
-            filt_preview = self.app._compute_filter_preview_segment(t_start, t_end)
-
-        def _time_for(sig: np.ndarray | None) -> np.ndarray:
-            if sig is None or len(sig) == len(time):
-                return time
-            log.warning(
-                "Time axis length %d does not match signal length %d; truncating for plotting",
-                len(time), len(sig)
-            )
-            return time[:len(sig)]
-
-        def _window_mask(sig: np.ndarray | None) -> np.ndarray:
-            if sig is None or len(sig) == len(time):
-                return np.arange(len(time))[mask_t]
-            t = time[:len(sig)]
-            return (t >= t_start) & (t <= t_end)
-
-        rp_ok          = self.app.detection.rpeaks_ok  if self.app.detection.rpeaks_ok  is not None else np.array([])
-        rp_rej         = self.app.detection.rpeaks_rej if self.app.detection.rpeaks_rej is not None else np.array([])
-        rp_excl        = self.app.detection.rpeaks_manual_excl  if self.app.detection.rpeaks_manual_excl  is not None else np.array([])
-        rp_added       = self.app.detection.rpeaks_manual_added if self.app.detection.rpeaks_manual_added is not None else np.array([])
-        t_amp          = self.app.detection.thresh_amp
-        t_frac         = float(self.app.sl_thr.get()) if self.app.sl_thr is not None else 0.0
-        edit_mode      = self.app.detection.edit_mode
-        no_filter_mode  = self.app.signal.no_filter_mode
-        signal_inverted = self.app.signal.inverted
-        _ann_snap       = list(self.app.analysis.annotations)
-        hover_samp      = self.app.detection.hover_samp
-        hover_near      = self.app.detection.hover_samp_near
-
-        def _in_view(idx: np.ndarray) -> np.ndarray:
-            return (idx / fs >= t_start) & (idx / fs <= t_end)
-
-        mask_ok    = _in_view(rp_ok)    if len(rp_ok)    else np.array([], bool)
-        mask_rej   = _in_view(rp_rej)   if len(rp_rej)   else np.array([], bool)
-        mask_excl  = _in_view(rp_excl)  if len(rp_excl)  else np.array([], bool)
-        mask_added = _in_view(rp_added) if len(rp_added) else np.array([], bool)
-        n_in_view  = int(mask_ok.sum())
-        n_excl     = int(mask_excl.sum())
-        n_added_view = int(mask_added.sum())
-
-        _art_snap = list(self.app.analysis.artifact_candidates)
-        _art_removed_by_type: dict[str, np.ndarray] = {}
-        if sig_flt is not None and _art_snap:
-            for _cat in ("nonphysio", "ectopic", "duplicate"):
-                _samps = np.array(
-                    [c["sample"] for c in _art_snap
-                     if c.get("decision") == "remove" and c.get("type") == _cat],
-                    dtype=int)
-                if len(_samps):
-                    _samps = _samps[_in_view(_samps)]
-                    if len(_samps):
-                        _art_removed_by_type[_cat] = _samps
-
-        _noise_snap = list(self.app.analysis.noise_regions)
-
-        # Accepted beats that 0 other detection methods confirmed (Check
-        # Agreement, detection_controller.py) -- cleared whenever detection
-        # re-runs, so a stale set can't linger and mislabel a beat that
-        # moved.
-        _disagree = self.app.detection.agreement_disagree_samples
-        _disagree_view = (_disagree[_in_view(_disagree)]
-                           if _disagree is not None and len(_disagree) else np.array([], dtype=int))
-
-        # ── Per-accepted-peak confidence → marker alpha ─────────────────────
-        # all_candidates/all_prominences are the pre-threshold detector
-        # output (same array position/order); "prominence" is a continuous
-        # per-candidate strength score for every method (the ML detector's
-        # is a real classifier probability, see detect_peaks_ml), previously
-        # only ever used as a single global threshold cutoff. Reusing it
-        # here to fade weak-but-accepted beats lets a user spot "worth
-        # double-checking" beats directly in the trace instead of only via
-        # the pass/fail threshold slider. Purely visual -- doesn't change
-        # which peaks are accepted.
-        # Cached (see _ensure_alpha_cache) -- was rebuilt from whole-
-        # recording arrays with pure-Python dict/list work on every single
-        # redraw, including every hover tick in Edit mode.
-        rp_ok_alpha = self._ensure_alpha_cache()
-        if rp_ok_alpha is None or len(rp_ok_alpha) != len(rp_ok):
-            rp_ok_alpha = np.full(len(rp_ok), 0.95, dtype=float)
-
-        primary_sig   = sig_raw   if show_raw else sig_flt
-        primary_color = PLOT["raw"]      if show_raw else PLOT["filtered"]
-        ghost_sig     = sig_flt   if show_raw else sig_raw
-        ghost_color   = PLOT["filtered"] if show_raw else PLOT["raw"]
-        if raw_only:
-            label_mode = "Raw (not yet analyzed)"
-        elif no_filter_mode:
-            label_mode = "Unfiltered" if not show_raw else "Raw (no filter)"
-        else:
-            label_mode = "Raw" if show_raw else "Filtered"
-
-        def draw(fig):
-            ax = fig.add_subplot(111)
-            style_axes(ax)
-            # Detail-plot-only typography/contrast bump (Phase 3a) — scoped
-            # here, not in style_axes(), so the other plots sharing it are
-            # unaffected: this is the app's single most-stared-at view.
-            ax.tick_params(axis="both", labelsize=10, colors=PLOT["text"])
-            ax.grid(True, axis="x", color=PLOT["grid"], lw=0.5, alpha=0.85)
-
-            # ── Noisy regions (their RR intervals are left out of HR / HRV) ──
-            # Rendered BEHIND the trace (zorder=0.5 < ghost trace's zorder=1),
-            # unlike annotation spans (zorder=6, drawn OVER the trace) -- these
-            # read as ambient background context. Uses ax.get_xaxis_transform()
-            # (data-x, axes-fraction-y) rather than ax.get_ylim() for the label
-            # position -- the annotation block's ax.get_ylim() read below only
-            # works because it runs AFTER the trace is plotted; this block runs
-            # BEFORE, so ax.get_ylim() would still be the (0,1) default here.
-            for pp in _noise_snap:
-                p0, p1 = float(pp["t_start"]), float(pp["t_end"])
-                if p1 < t_start or p0 > t_end:
-                    continue
-                ax.axvspan(max(p0, t_start), min(p1, t_end),
-                           facecolor=NOISE_FILL, edgecolor=NOISE_EDGE, hatch="///",
-                           alpha=0.35, zorder=0.5, linewidth=0)
-                for _px in (p0, p1):
-                    if t_start <= _px <= t_end:
-                        ax.axvline(_px, color=NOISE_EDGE, lw=1.0, ls=":",
-                                   alpha=0.55, zorder=3.5)
-                note = pp.get("note", "") or "noise"
-                if note:
-                    _lx = p0 if t_start <= p0 <= t_end else (p0 + p1) / 2
-                    if t_start <= _lx <= t_end:
-                        ax.text(_lx + 0.01, 0.04, note, transform=ax.get_xaxis_transform(),
-                                ha="left", va="bottom", fontsize=8,
-                                color=NOISE_EDGE, fontweight="bold", zorder=3.5,
-                                bbox=dict(boxstyle="round,pad=0.2", fc="white",
-                                          ec=NOISE_EDGE, alpha=0.75, lw=0.7))
-
-            # Ghost trace — suppressed in no-filter mode (signals identical)
-            # and in raw-only mode (no filtered signal exists yet).
-            if ghost_sig is not None and not no_filter_mode and not raw_only:
-                t_ghost = _time_for(ghost_sig)
-                m_ghost = _window_mask(ghost_sig)
-                ax.plot(t_ghost[m_ghost], ghost_sig[m_ghost],
-                        color=ghost_color, lw=0.5, alpha=0.22, zorder=1,
-                        label="Filtered" if show_raw else "Raw")
-
-            # Primary trace
-            if primary_sig is not None:
-                t_primary = _time_for(primary_sig)
-                m_primary = _window_mask(primary_sig)
-                ax.plot(t_primary[m_primary], primary_sig[m_primary],
-                        color=primary_color, lw=0.9, zorder=2, label=label_mode)
-
-            # ── Filter preview overlay (before/after, current widget values) ───
-            # Independent of raw/filtered toggle and of raw_only state — shows
-            # what Preview detection WOULD produce with the current filter
-            # settings, computed live on just the visible window.
-            if filt_preview is not None:
-                t_fp, raw_fp, filt_fp = filt_preview
-                ax.plot(t_fp, filt_fp, color=PLOT["signal"], lw=1.1,
-                        zorder=3, alpha=0.9, label="Filtered (preview)")
-
-            # Rejected candidates (light grey circles)
-            if mask_rej.any() and sig_flt is not None:
-                ax.scatter(rp_rej[mask_rej] / fs, sig_flt[rp_rej[mask_rej]],
-                           color=PLOT["rpeak_bad"], s=30, zorder=4,
-                           marker="o", label="Rejected", alpha=0.5)
-            # Manually excluded peaks (red X markers)
-            if mask_excl.any() and sig_flt is not None:
-                ax.scatter(rp_excl[mask_excl] / fs, sig_flt[rp_excl[mask_excl]],
-                           color=RED, s=90, zorder=6,
-                           marker="x", linewidths=2,
-                           label=f"Excluded ({n_excl})")
-            # Accepted peaks (green dots, faded by detection confidence —
-            # see rp_ok_alpha above)
-            if mask_ok.any() and sig_flt is not None:
-                _rgb = mcolors.to_rgb(PLOT["rpeak_ok"])
-                _rgba = np.tile(_rgb + (1.0,), (int(mask_ok.sum()), 1))
-                _rgba[:, 3] = rp_ok_alpha[mask_ok]
-                ax.scatter(rp_ok[mask_ok] / fs, sig_flt[rp_ok[mask_ok]],
-                           color=_rgba, s=55, zorder=5,
-                           marker="o", label="Accepted (paler = lower confidence)")
-            # Cross-method disagreement ring — hollow amber ring around an
-            # accepted beat that 0 other detection methods confirmed
-            # (Check Agreement). Drawn OVER the accepted dot (zorder 5.5)
-            # so it reads as "flag on this beat", not a competing marker.
-            if len(_disagree_view) and sig_flt is not None:
-                ax.scatter(_disagree_view / fs, sig_flt[_disagree_view],
-                           s=140, zorder=5.5, marker="o",
-                           facecolors="none", edgecolors=AMBER, linewidths=1.8,
-                           label=f"Unconfirmed ({len(_disagree_view)})")
-            # Manually added peaks (cyan star — rendered on top of everything)
-            if mask_added.any() and sig_flt is not None:
-                ax.scatter(rp_added[mask_added] / fs, sig_flt[rp_added[mask_added]],
-                           color=CYAN, s=140, zorder=7,
-                           marker="*", linewidths=1.2, edgecolors=TEAL_DARK,
-                           label=f"Added ({n_added_view})")
-
-            # ── Artifact-review markers ─────────────────────────────────────
-            # A beat removed via Artifact review otherwise vanishes with no
-            # trace. zorder=4.5 sits just above "rejected" (never-accepted
-            # candidates, z4) and below current-state markers (accepted z5,
-            # excluded z6, added z7) -- these are historical/audit markers, so
-            # a current-state marker at the same position stays dominant.
-            for _cat, _samps in _art_removed_by_type.items():
-                _col = ARTIFACT_TYPE_COLOR[_cat]
-                ax.scatter(_samps / fs, sig_flt[_samps],
-                           color=_col, s=45, zorder=4.5,
-                           marker="v", linewidths=1.0, edgecolors=_col, alpha=0.85,
-                           label=f"Artifact removed ({_cat})")
-
-            # ── Hover preview (edit mode — shows snapped R-peak position) ───
-            if edit_mode and hover_samp is not None and sig_flt is not None:
-                h_t = hover_samp / fs
-                if t_start <= h_t <= t_end:
-                    h_amp = float(sig_flt[hover_samp])
-                    # Color: orange = replaces nearby peak, cyan = free placement
-                    h_color = ORANGE if hover_near else CYAN
-                    h_label = "→ replaces nearby peak" if hover_near else "→ add here"
-                    # Dashed vertical guide line
-                    ax.axvline(h_t, color=h_color, lw=1.0, ls="--",
-                               alpha=0.65, zorder=8)
-                    # Diamond marker at snapped amplitude
-                    ax.scatter([h_t], [h_amp],
-                               color=h_color, s=180, marker="D",
-                               alpha=0.80, zorder=10, linewidths=1.4,
-                               edgecolors="white", label=h_label)
-                    # Small text annotation above the marker
-                    ax.annotate(
-                        f"{h_t:.3f} s",
-                        xy=(h_t, h_amp),
-                        xytext=(0, 14), textcoords="offset points",
-                        ha="center", va="bottom", fontsize=8,
-                        color=h_color, fontweight="bold",
-                        bbox=dict(boxstyle="round,pad=0.25",
-                                  fc="white", ec=h_color, alpha=0.85, lw=0.8),
-                        zorder=11,
-                    )
-
-            # ── Annotation spans ─────────────────────────────────────────
-            for ann in _ann_snap:
-                t0  = float(ann["t_start"])
-                t1  = float(ann["t_end"])
-                col = ann.get("color", ORANGE_DARK)
-                lbl = ann.get("label", "")
-                if t1 < t_start or t0 > t_end:
-                    continue
-                _ylo, _yhi = ax.get_ylim()
-                ax.axvspan(max(t0, t_start), min(t1, t_end),
-                           color=col, alpha=0.12, zorder=6, linewidth=0)
-                for _tx in (t0, t1):
-                    if t_start <= _tx <= t_end:
-                        ax.axvline(_tx, color=col, lw=1.2, ls="-",
-                                   alpha=0.8, zorder=7)
-                # Label: prefer at left edge, else at midpoint
-                _lx = t0 if t_start <= t0 <= t_end else (t0 + t1) / 2
-                if lbl and t_start <= _lx <= t_end:
-                    ax.text(_lx + 0.01, _yhi * 0.96, lbl,
-                            ha="left", va="top", fontsize=8,
-                            color=col, fontweight="bold", zorder=8,
-                            bbox=dict(boxstyle="round,pad=0.2",
-                                      fc="white", ec=col, alpha=0.88, lw=0.8))
-
-            if not raw_only:
-                ax.axhline(t_amp, color=PLOT["threshold"], lw=1.4, ls="--",
-                           label=f"Threshold ({t_frac:.2f} → {t_amp:.2f} norm.)")
-            ax.set_xlabel("Time (s)", fontsize=11, fontweight="bold")
-            ax.set_ylabel("Amplitude (norm.)", fontsize=11, fontweight="bold")
-            filter_tag    = ""   # no_filter is the default — no need for a warning tag
-            inverted_tag  = "  ·  ↕ auto-inverted" if signal_inverted else ""
-            if edit_mode:
-                title_suffix = "  ·  EDIT — L-click: exclude/restore   R-click: add/replace"
-            else:
-                title_suffix = ""
-            title_color  = ORANGE if edit_mode else PLOT["text"]
-            if raw_only:
-                ax.set_title(
-                    f"Detail  {t_start:.1f}–{t_end:.1f} s  ·  {label_mode}"
-                    "  ·  click Detect peaks to filter & find R-peaks",
-                    loc="left", color=title_color)
-            else:
-                ax.set_title(
-                    f"Detail  {t_start:.1f}–{t_end:.1f} s  ·  {n_in_view} peaks"
-                    f"  ·  {label_mode}{filter_tag}{inverted_tag}{title_suffix}",
-                    loc="left", color=title_color)
-            # Lower right, not upper right -- the threshold line (roughly
-            # mid-height on the typical 0-7 amplitude scale) and the tallest
-            # accepted-peak markers both tend to sit under an upper-right
-            # legend in zoomed views. A semi-opaque panel-matched background
-            # keeps it readable over the trace instead of floating text.
-            ax.legend(loc="lower right", framealpha=0.85,
-                      facecolor=PLOT["axes"], edgecolor=PLOT["border"])
-
-        self.app._slots["detail"].update(draw)
-
     def _ensure_beat_corr_cache(self) -> bool:
         """Lazily compute+cache per-beat template correlation for the
         Detection tab's Quality mini-plot.
@@ -897,13 +791,14 @@ class PlotController:
         return self._ensure_alpha_cache()
 
     def _ensure_alpha_cache(self) -> "Optional[np.ndarray]":
-        """Lazily compute+cache draw_detail()'s per-accepted-peak confidence
-        alpha (rp_ok_alpha), same identity-cache pattern as
+        """Lazily compute+cache the per-accepted-peak confidence alpha
+        (accepted_peak_alpha; the Tk detail view's rp_ok_alpha), same
+        identity-cache pattern as
         _ensure_beat_corr_cache() above.
 
         Without this, the dict-build + list-comprehension over
         all_candidates/all_prominences (whole-recording arrays) ran on
-        every single draw_detail() call -- including every ~30ms mouse-
+        every single detail redraw -- including every ~30ms mouse-
         hover tick while in Edit mode -- with a cost that scaled with total
         recording peak count, not window size.
         """
@@ -936,7 +831,7 @@ class PlotController:
         windowed to the current Detection-view range.
 
         RR/HR are computed straight from rpeaks_ok/fs -- no Core Analysis
-        dependency, mirrors draw_detail()'s own data source, so they're live
+        dependency, the same peaks as the detail trace, so they're live
         the moment Detect peaks/Preview has run. Quality comes from
         _ensure_beat_corr_cache() -- same live timing, but cached (see that
         method's docstring) since it's real per-beat linear algebra, not
@@ -1226,41 +1121,10 @@ class PlotController:
         rr_all = ts["RR_ms"].to_numpy(dtype=float)
         hr_all = ts["HR_bpm"].to_numpy(dtype=float)
         valid  = ts["valid"].to_numpy(dtype=bool)
-        idx_v  = np.flatnonzero(valid)
-        t_v, rr_v = t_all[idx_v], rr_all[idx_v]
+        rr_v   = rr_all[valid]
         excl   = ~valid & np.isfinite(rr_all)
         n_excl = int((~valid).sum())
-
-        # ── Detect drastic RR changes ──────────────────────────────────────
-        # A beat is a "spike" if its RR deviates more than spike_thr standard
-        # deviations from the local rolling median (window = 15 beats).
-        # Valid intervals only; the consecutive-jump test only compares two
-        # ADJACENT valid intervals, never across an excluded one.
-        spike_thr  = 2.5   # SD threshold
-        spike_idx  = np.array([], dtype=int)
-        spike_t    = np.array([], dtype=float)
-        spike_rr   = np.array([], dtype=float)
-        spike_mag  = np.array([], dtype=float)  # delta-RR in ms
-
-        if len(rr_v) >= 10:
-            # Rolling median via scipy — O(n·log(w)) au lieu de O(n·w)
-            from scipy.ndimage import median_filter as _median_filter
-            win = min(15, len(rr_v) // 2)
-            roll_med = _median_filter(rr_v.astype(float), size=win, mode="nearest")
-            delta = rr_v - roll_med
-            # Also flag beats where consecutive delta-RR is extreme
-            prev_adjacent = np.r_[False, valid[:-1]][idx_v]
-            drr_padded = np.where(prev_adjacent,
-                                  rr_all[idx_v] - rr_all[np.maximum(idx_v - 1, 0)], 0.0)
-            rr_sd = max(float(rr_v.std()), 1.0)
-            # Spike = large deviation from local median OR large consecutive jump
-            spike_mask = (np.abs(delta) > spike_thr * rr_sd) | \
-                         (np.abs(drr_padded) > spike_thr * rr_sd * 1.2)
-            spike_idx = np.where(spike_mask)[0]
-            if len(spike_idx):
-                spike_t   = t_v[spike_idx]
-                spike_rr  = rr_v[spike_idx]
-                spike_mag = delta[spike_idx]
+        spike_t, spike_rr, spike_mag = rr_spikes(t_all, rr_all, valid)
 
         # Downsample for display -- excluded intervals are NaN in the line
         # arrays so the line breaks there (the gap-preserving decimation
@@ -1269,7 +1133,6 @@ class PlotController:
         t_ds_hr, hr_ds = downsample_xy_for_display(t_all, np.where(valid, hr_all, np.nan))
         rr_mean = float(rr_v.mean())
         hr_mean = mean_hr_bpm(rr_v)          # 60000 / mean NN (app-wide)
-        rr_sd_v = float(rr_v.std())
 
         # Both axes centred on their mean (the dashed line), wide enough for
         # every valid value. Excluded intervals: hollow red markers at their
@@ -1281,136 +1144,45 @@ class PlotController:
         ex_lo, ex_hi = rr_lim
         t_ex      = t_all[excl]
         rr_ex_raw = rr_all[excl]
-        rr_ex     = np.clip(rr_ex_raw, ex_lo, ex_hi)
-        hr_ex     = np.clip(60_000.0 / np.clip(rr_ex_raw, 1.0, None), *hr_lim)
         n_off     = int(((rr_ex_raw > ex_hi) | (rr_ex_raw < ex_lo)).sum())
         ex_label  = f"excluded ({n_excl})"
         if n_off:
             ex_label += f" · {n_off} off-scale at edge"
-        # BLUE_MID/ORANGE_DARK match the right-panel STATISTICS accents for
-        # "RR Intervals" and "Heart Rate" respectively (app.py) -- these were
-        # a hardcoded, non-theme-adaptive green that didn't match either.
-        c_rr, c_hr = BLUE_MID, ORANGE_DARK
-        n_spikes   = len(spike_idx)
-        # Snapshot once -- draw_tachogram is a closure re-invoked on every
-        # redraw (annotations, theme rebuilds, ...), and the toggle button
-        # calls back into this same plot_rr(), so no live-attribute read is
-        # needed inside the closure itself.
-        show_markers = self.app.ui.show_spike_markers
+        # Snapshot once -- draw_tachogram is re-invoked on every redraw
+        # (annotations, theme rebuilds, ...), and the toggle button calls
+        # back into this same plot_rr(), so no live-attribute read is
+        # needed while drawing.
+        view = _TachogramView(
+            t_ds=t_ds, rr_ds=rr_ds, t_ds_hr=t_ds_hr, hr_ds=hr_ds,
+            rr_mean=rr_mean, rr_sd=float(rr_v.std()), hr_mean=hr_mean,
+            rr_lim=rr_lim, hr_lim=hr_lim, t_ex=t_ex,
+            rr_ex=np.clip(rr_ex_raw, ex_lo, ex_hi),
+            hr_ex=np.clip(60_000.0 / np.clip(rr_ex_raw, 1.0, None), *hr_lim),
+            ex_label=ex_label,
+            spike_t=spike_t, spike_rr=spike_rr, spike_mag=spike_mag,
+            show_markers=self.app.ui.show_spike_markers,
+            annotations=list(self.app.analysis.annotations))
+        self.app._slots["rr"].update(lambda fig: draw_tachogram(fig, view))
 
-        # Spike colours: orange = moderate, red = severe
-        def _spike_color(mag: float) -> str:
-            return RED if abs(mag) > 3.5 * rr_sd_v else AMBER
+        self._wire_rr_click(spike_t, t_ex)
+        self._show_rr_stats(rr_v, n_excl)
 
-        def draw_tachogram(fig):
-            axes = fig.subplots(2, 1, sharex=True)
-            for ax in axes:
-                style_axes(ax)
+        # Valid intervals only (already inside the RR bounds the analysis
+        # used); the clip only guards results from older sessions.
+        _hr_b = r.get("hr") or {}
+        rr_clipped = np.clip(
+            rr_v,
+            float(_hr_b.get("rr_min_ms", MouseECG.RR_MIN_MS)),
+            recorded_rr_max(_hr_b))
+        hist_title = ("RR Distribution" if not n_excl else
+                      f"RR Distribution  ·  valid only — {n_excl} excluded")
+        hti, tinn = _hti_tinn(r)
+        self.app._slots["rr_hist"].update(
+            lambda fig: draw_rr_histogram(fig, rr_clipped, hist_title, hti, tinn))
 
-            # ── RR tachogram ────────────────────────────────────
-            axes[0].plot(t_ds, rr_ds, color=c_rr, lw=0.8, zorder=2)
-            axes[0].axhline(rr_mean, color=c_rr, ls="--", lw=0.9, alpha=0.5, zorder=1)
-            if len(t_ex):
-                axes[0].plot(t_ex, rr_ex, "o", ls="none", ms=4.5, mfc="none",
-                             mec=RED, mew=1.1, zorder=6, label=ex_label)
-                axes[0].legend(loc="upper right", fontsize=7, framealpha=0,
-                               labelcolor=PLOT.get("text", GRAY_LIGHT))
-
-            # ±1 SD reference band
-            axes[0].axhspan(rr_mean - rr_sd_v, rr_mean + rr_sd_v,
-                            alpha=0.06, color=c_rr, zorder=0)
-
-            if show_markers:
-                axes[0].axhline(rr_mean + spike_thr * rr_sd_v,
-                                color=AMBER, lw=0.6, ls=":", alpha=0.5, zorder=1)
-                axes[0].axhline(rr_mean - spike_thr * rr_sd_v,
-                                color=AMBER, lw=0.6, ls=":", alpha=0.5, zorder=1)
-
-                # Spike markers
-                if len(spike_t):
-                    for st, sr, sm in zip(spike_t, spike_rr, spike_mag):
-                        col = _spike_color(sm)
-                        axes[0].scatter([st], [sr], s=55, color=col,
-                                        marker="^" if sm < 0 else "v",
-                                        zorder=5, edgecolors="white",
-                                        linewidths=0.6, alpha=0.9)
-
-            spike_note = (f"  ·  {n_spikes} spike{'s' if n_spikes != 1 else ''} detected"
-                          if show_markers and n_spikes else "")
-            axes[0].set_ylim(*rr_lim)
-            axes[0].set_ylabel("RR (ms)")
-            axes[0].set_title(
-                f"RR Intervals  ·  mean {rr_mean:.1f} ms  ·  SD {rr_sd_v:.1f} ms{spike_note}",
-                loc="left", fontsize=9)
-            # Right-hand hint collides with the left title once this figure
-            # is squeezed into the page's card, whose caption says it instead
-            # (exports are wider) -- omit it there.
-            narrow = fig.get_figwidth() < _NARROW_FIG_IN
-            if not narrow:
-                axes[0].set_title("left-click: go to time  ·  right-click: next spike",
-                                  loc="right", fontsize=7,
-                                  color=PLOT.get("muted", "#666"))
-            axes[0].tick_params(labelbottom=False)
-
-            # ── HR trace ────────────────────────────────────────
-            axes[1].plot(t_ds_hr, hr_ds, color=c_hr, lw=0.8, zorder=2)
-            axes[1].axhline(hr_mean, color=c_hr, ls="--", lw=0.9, alpha=0.5, zorder=1)
-            if len(t_ex):
-                axes[1].plot(t_ex, hr_ex, "o", ls="none", ms=4.0, mfc="none",
-                             mec=RED, mew=1.0, zorder=6)
-
-            # Mirror spikes on HR axis
-            if show_markers and len(spike_t):
-                spike_hr = 60_000.0 / np.clip(spike_rr, 1, None)
-                for st, shr, sm in zip(spike_t, spike_hr, spike_mag):
-                    col = _spike_color(sm)
-                    axes[1].scatter([st], [shr], s=45, color=col,
-                                    marker="^" if sm < 0 else "v",
-                                    zorder=5, edgecolors="white",
-                                    linewidths=0.6, alpha=0.9)
-
-            axes[1].set_ylim(*hr_lim)
-            axes[1].set_ylabel("HR (bpm)")
-            # The page's card keeps the caption short: the long marker-legend
-            # form gets clipped there.
-            axes[1].set_xlabel(
-                "Time (s)" if narrow or not show_markers else
-                "Time (s)  —  ▲ sudden acceleration  ▼ sudden deceleration"
-                "  ·  amber >2.5 SD  ·  red >3.5 SD")
-            axes[1].set_title(f"Instantaneous HR  ·  mean {hr_mean:.0f} bpm",
-                              loc="left", fontsize=9)
-
-        # Capture annotations for closure
-        _anns = list(self.app.analysis.annotations)
-        _draw_fn_orig = draw_tachogram
-
-        def draw_tachogram_annotated(fig):
-            _draw_fn_orig(fig)
-            axs = fig.axes
-            if not axs or not _anns:
-                return
-            ax = axs[0]          # RR axis
-            ax2 = axs[1] if len(axs) > 1 else None
-            for ann in _anns:
-                col = ann.get("color", ORANGE_DARK)
-                lbl = ann.get("label", "")
-                ts, te = ann["t_start"], ann["t_end"]
-                for _ax in ([ax] if ax2 is None else [ax, ax2]):
-                    _ax.axvspan(ts, te, alpha=0.10, color=col, zorder=0)
-                    _ax.axvline(ts, color=col, lw=1.2, ls="-", alpha=0.8, zorder=6)
-                    _ax.axvline(te, color=col, lw=0.7, ls="--", alpha=0.5, zorder=6)
-                if lbl:
-                    ylo, yhi = ax.get_ylim()
-                    ax.text((ts + te) / 2, yhi, lbl,
-                            ha="center", va="top", fontsize=7, color=col,
-                            fontweight="bold", zorder=8,
-                            bbox=dict(boxstyle="round,pad=0.15",
-                                      fc=PLOT.get("bg","#1A1A2E"), ec=col,
-                                      alpha=0.8, lw=0.6))
-
-        self.app._slots["rr"].update(draw_tachogram_annotated)
-
-        # ── Wire click-to-navigate ─────────────────────────────────────────
+    def _wire_rr_click(self, spike_t: np.ndarray, t_ex: np.ndarray) -> None:
+        """Click-to-navigate on the tachogram: left-click goes to that time,
+        right-click to the nearest spike or excluded interval."""
         if self.app.ui.rr_click_cid is not None:
             try:
                 self.app._slots["rr"].canvas.mpl_disconnect(self.app.ui.rr_click_cid)
@@ -1463,8 +1235,10 @@ class PlotController:
 
         self.app.ui.rr_click_cid = self.app._slots["rr"].canvas.mpl_connect(
             "button_press_event", _on_rr_click)
-        # Statistics of the valid intervals (the ones HRV used), plus how
-        # many were excluded.
+
+    def _show_rr_stats(self, rr_v: np.ndarray, n_excl: int) -> None:
+        """Statistics of the valid intervals (the ones HRV used), plus how
+        many were excluded."""
         _rr_desc = pd.Series(rr_v).describe()
         _rr_desc["excluded"] = float(n_excl)
         _rr_tsv  = "Metric\tRR_ms\n" + "\n".join(
@@ -1472,76 +1246,6 @@ class PlotController:
         self.app._set_textbox(self.app.txt_rr,
             "\n".join(f"  {k:<14} {v:>10.2f}" for k, v in _rr_desc.items()),
             tsv=_rr_tsv)
-
-        # Valid intervals only (already inside the RR bounds the analysis
-        # used); the clip only guards results from older sessions.
-        _hr_b = r.get("hr") or {}
-        rr_clipped = np.clip(
-            rr_v,
-            float(_hr_b.get("rr_min_ms", MouseECG.RR_MIN_MS)),
-            recorded_rr_max(_hr_b))
-        hist_title = ("RR Distribution" if not n_excl else
-                      f"RR Distribution  ·  valid only — {n_excl} excluded")
-
-        # HRV Triangular Index / TINN -- already computed by nk.hrv_time()
-        # and shown as bare numbers in the Time Domain table, with no visual
-        # QC element (both are geometric measures of THIS histogram's shape,
-        # so a histogram is exactly where they belong).
-        hti = tinn = None
-        _rt = r.get("hrv_time")
-        if _rt is not None and not _rt.empty:
-            try:
-                hti = float(_rt["HRV_HTI"].values[0])
-            except Exception:
-                hti = None
-            try:
-                tinn = float(_rt["HRV_TINN"].values[0])
-            except Exception:
-                tinn = None
-
-        def draw_histogram(fig):
-            ax = fig.add_subplot(111)
-            style_axes(ax)
-            ax.hist(rr_clipped, bins=50, color=c_rr, alpha=0.7,
-                    edgecolor="white", lw=0.3)
-            ax.set_xlabel("RR (ms)")
-            ax.set_ylabel("Count")
-            ax.set_title(hist_title, loc="left")
-            # A fixed 1 ms tick spacing only looks reasonable for a narrow RR
-            # range (e.g. a quiet anesthetized recording). Any recording with
-            # real variability -- an awake mouse, or one containing a
-            # bradycardic/pause episode -- can span 100+ ms, which crams 100+
-            # overlapping tick labels onto the axis. MaxNLocator adapts the
-            # tick count to whatever range this recording actually has.
-            ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(nbins=10))
-
-            # Triangular-index fit overlay -- uses NeuroKit2's own bin width
-            # ((1/128) s = 7.8125 ms) so the mode/height match HRV_HTI/
-            # HRV_TINN exactly rather than this panel's 50-bin display
-            # histogram. The baseline is drawn split symmetrically around
-            # the histogram mode rather than re-running NeuroKit2's
-            # asymmetric least-squares N/M search a second time purely for
-            # this QC overlay -- an honest illustration of TINN's width, not
-            # a pixel-exact reproduction of its fit.
-            if hti and np.isfinite(hti) and hti > 0 and len(rr_clipped) > 3:
-                binsize = (1.0 / 128.0) * 1000.0
-                edges = np.arange(0, np.nanmax(rr_clipped) + binsize, binsize)
-                counts, edges = np.histogram(rr_clipped, bins=edges)
-                if len(counts) and counts.max() > 0:
-                    x_mode = float(edges[int(np.argmax(counts))])
-                    y_peak = float(counts.max())
-                    half = (tinn / 2.0) if (tinn and np.isfinite(tinn) and tinn > 0) else binsize
-                    ax.plot([x_mode - half, x_mode, x_mode + half], [0, y_peak, 0],
-                            color=RED, lw=1.3, ls="--", alpha=0.8, zorder=5)
-                    label = f"HTI {hti:.2f}"
-                    if tinn and np.isfinite(tinn):
-                        label += f"  ·  TINN {tinn:.1f} ms"
-                    ax.text(0.98, 0.95, label, ha="right", va="top", fontsize=8,
-                            color=RED, transform=ax.transAxes,
-                            bbox=dict(boxstyle="round,pad=0.2",
-                                      fc=PLOT["axes"], ec="none", alpha=0.8))
-
-        self.app._slots["rr_hist"].update(draw_histogram)
 
     # Display (label, unit) for the metrics researchers actually read off
     # this table -- bare NeuroKit column names carry no unit and don't say
