@@ -16,7 +16,6 @@ project spans many recordings: opening another file keeps it.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6 import QtWidgets

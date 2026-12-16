@@ -8,10 +8,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
-from types import SimpleNamespace
 
-import numpy as np
-import pytest
 
 import ecg
 from ecg.app.theme import THEME

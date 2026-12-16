@@ -30,7 +30,7 @@ log = logging.getLogger("ecg")
 
 # Optional deps (checked at runtime)
 # neurokit2 is imported on first use (half of the start-up's imports).
-from ecg.lazy_nk import NK_AVAILABLE, nk  # noqa: E402
+from ecg.lazy_nk import NK_AVAILABLE, nk  # noqa: E402, F401  (re-exported)
 
 try:
     import h5py  # type: ignore[import-untyped]

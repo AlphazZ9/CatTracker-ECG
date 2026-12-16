@@ -186,12 +186,10 @@ def detect_candidates(
             )
             peaks_wt  = np.array([], dtype=int)
             proms_wt  = np.array([])
-            t_amp_wt  = 0.0
         except Exception as exc:
             log.warning("Wavelet detection failed, falling back to auto: %s", exc)
             peaks_wt  = np.array([], dtype=int)
             proms_wt  = np.array([])
-            t_amp_wt  = 0.0
 
         _prog(95, f"Wavelet candidates: {len(peaks_wt):,}")
         return {
@@ -232,7 +230,6 @@ def detect_candidates(
             log.warning("SG+derivative detection failed, falling back to auto: %s", exc)
             peaks_sg = np.array([], dtype=int)
             proms_sg = np.array([])
-            t_amp_sg = 0.0
 
         _prog(95, f"SG+Deriv candidates: {len(peaks_sg):,}")
         return {
@@ -268,7 +265,6 @@ def detect_candidates(
             log.warning("Envelope Max detection failed, falling back to auto: %s", exc)
             peaks_em = np.array([], dtype=int)
             proms_em = np.array([])
-            t_amp_em = 0.0
 
         _prog(95, f"Envelope Max candidates: {len(peaks_em):,}")
         return {
@@ -323,7 +319,6 @@ def detect_candidates(
             ml_no_model = True
             peaks_ml = np.array([], dtype=int)
             proms_ml = np.array([])
-            t_amp_ml = 0.0
         except RuntimeError as exc:
             # Degenerate signal -- a clearly different situation from
             # "detection failed on this signal", surfaced distinctly so
@@ -332,12 +327,10 @@ def detect_candidates(
             detector_warning = str(exc)
             peaks_ml = np.array([], dtype=int)
             proms_ml = np.array([])
-            t_amp_ml = 0.0
         except Exception as exc:
             log.warning("ML detection failed, falling back to auto: %s", exc)
             peaks_ml = np.array([], dtype=int)
             proms_ml = np.array([])
-            t_amp_ml = 0.0
 
         _prog(95, f"ML Detector candidates: {len(peaks_ml):,}")
         return {

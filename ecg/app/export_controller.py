@@ -42,7 +42,7 @@ from ecg.core.metric_table import (
 )
 from ecg.core.filtering import filter_description, recorded_filter_text
 from ecg.core.models import (
-    MouseECG, QTC_FORMULA_LABELS, event_kind_label, normalize_qtc_formula,
+    QTC_FORMULA_LABELS, event_kind_label, normalize_qtc_formula,
 )
 from ecg.core.models import QT_REPORTED, QT_NOT_REPORTED_TEXT
 from ecg.app.plots import centered_ylim

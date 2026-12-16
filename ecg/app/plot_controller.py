@@ -13,7 +13,6 @@ but never mutates analysis results themselves.
 from __future__ import annotations
 
 import logging
-import math
 import textwrap
 from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
 
@@ -31,7 +30,6 @@ from ecg.core.analysis import interval_definitions_text
 from ecg.core.filtering import downsample_xy_for_display
 from ecg.core.wave_template import WaveTemplate
 from ecg.core.analysis import (
-    INTERVAL_DEFINITIONS_TEXT,
     ensemble_beats_used, ensemble_short_text,
     intervals_use_legacy_definitions, qt_beat_variability, qtc_rr_column,
     compute_beat_correlation, hrv_freq_is_legacy, hrv_freq_withheld_reason,
@@ -44,16 +42,16 @@ from ecg.core.analysis import (
     spectral_band_metrics,
 )
 from ecg.core.metric_table import (
-    MIN_PAIRS_ASYMMETRY, MISSING, TIER_ALL, MetricTable, _first_value, asymmetry_text,
+    MIN_PAIRS_ASYMMETRY, MISSING, MetricTable, _first_value, asymmetry_text,
     build_metric_table, format_metric, nonlinear_basis_text, quality_tile_texts,
-    results_rr_valid, rhythm_cards, rhythm_rows,
+    results_rr_valid, rhythm_cards,
 )
 from ecg.app.plots import centered_ylim, style_axes, wrap_fig_text
 from ecg.app.state import MIN_VIEW_WINDOW_S
 from ecg.app.wave_landmarks import WaveLandmarks as WaveTemplateMiniEditor
 from ecg.app.theme import (
     THEME, PLOT, RED, AMBER, ORANGE, ORANGE_DARK,
-    CYAN, BLUE, BLUE_DARK, BLUE_MID, PURPLE, TEAL, TEAL_DARK,
+    CYAN, BLUE, BLUE_DARK, BLUE_MID, PURPLE, TEAL_DARK,
     BORDER2, RED_MID, MUTED, GRAY, GRAY_LIGHT, NAVY,
     GREEN, GREEN_DARK, PINK, AMBER_DARK, ARTIFACT_TYPE_COLOR,
 )

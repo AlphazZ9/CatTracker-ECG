@@ -19,7 +19,7 @@ import pandas as pd
 
 from ecg.core.models import (
     MouseECG, ArrhythmiaEvent, QTC_FORMULA_LABELS, normalize_qtc_formula,
-    PREMATURE_KINDS, event_kind_label,
+    event_kind_label,
 )
 from ecg.core.models import reported_interval_columns
 from ecg.core.detection import (
@@ -54,13 +54,9 @@ from ecg.app.autonomic_view import (
     parse_autonomic_inputs, same_window, summary_frame, summary_text,
 )
 from ecg.app.theme import (
-    PLOT, RED, RED_MID, RED_LIGHT, AMBER, BLUE, BLUE_DARK, BLUE_MID,
+    PLOT, RED, RED_MID, AMBER, BLUE, BLUE_DARK, BLUE_MID,
     GREEN, GREEN_DARK, GREEN_MID, ORANGE, ORANGE_DARK, ORANGE_DEEP,
-    PURPLE, CORAL, NAVY, GRAY_LIGHT, CYAN_BRIGHT, MUTED, TEXT, LIGHT,
-    CARD, BORDER, BORDER2, NK_AVAILABLE, nk,
-    FONT_SIDEBAR_HDR, FONT_BADGE, FONT_HINT, FONT_SUBSECTION, FONT_KPI_LABEL,
-    FONT_SMALL,
-    SPACE_XS, SPACE_S, SPACE_L,
+    PURPLE, CORAL, NAVY, GRAY_LIGHT, CYAN_BRIGHT, MUTED, BORDER2, NK_AVAILABLE, SPACE_S,
 )
 from ecg.app.theme import toggle_style
 from ecg.app.freshness import recorded_rr_bounds

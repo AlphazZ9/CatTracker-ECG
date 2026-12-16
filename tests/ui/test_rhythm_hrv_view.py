@@ -27,12 +27,11 @@ from ecg.core.metric_table import (
 )
 from ecg.app import analysis_controller as ac_module
 from ecg.app.analysis_controller import AnalysisController
-from ecg.app.context_fields import tab_states
-from ecg.app.freshness import COMPUTING, NOT_COMPUTED, UP_TO_DATE, FreshnessService
+from ecg.app.freshness import UP_TO_DATE, FreshnessService
 from ecg.app.plot_controller import PlotController
 from ecg.app.session_controller import SessionController, _TAB_KEY_MAP
 from ecg.app.state import AnalysisState, DetectionState, SignalState, UIState
-from ecg.app.tab_keys import TAB_DETECTION, TAB_HRV, TAB_MODULES
+from ecg.app.tab_keys import TAB_HRV
 
 from tests.helpers import add_qrs_pulse, rpeaks_from_rr
 

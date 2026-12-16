@@ -4,7 +4,6 @@ open recording writes the recording open (whole, time course, annotations,
 events, segments) to the table."""
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace as NS
 
 import numpy as np
@@ -12,10 +11,8 @@ import pytest
 
 
 from ecg.io import db
-from ecg.io import group_compare as gc
 from ecg.io import group_data as gd
 from ecg.app import group_helpers as tg
-from tests.io.test_group_compare import _table
 from ecg.app.group_helpers import recording_lines
 
 

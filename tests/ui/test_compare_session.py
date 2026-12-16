@@ -6,10 +6,8 @@ from __future__ import annotations
 
 import json
 import time
-from types import SimpleNamespace
 
 import numpy as np
-import pytest
 
 
 from ecg.core.segment_plan import PAIRS, PAIRWISE

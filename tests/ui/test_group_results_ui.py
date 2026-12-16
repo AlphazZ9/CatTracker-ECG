@@ -6,7 +6,6 @@ from __future__ import annotations
 
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from matplotlib.colors import to_hex
@@ -16,7 +15,6 @@ from ecg.io import group_compare as gc
 from ecg.io import group_data as gd
 from ecg.app import theme
 from ecg.app.group_tab_figure import draw_group_tab_figure, spread_labels
-from ecg.app.session_controller import restore_entry
 from tests.io.test_group_compare import _segments_with_counts, _table
 
 

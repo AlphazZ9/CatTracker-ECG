@@ -7,14 +7,11 @@ import datetime as dt
 from types import SimpleNamespace
 
 import numpy as np
-import pytest
 
 from ecg.core.metric_table import build_metric_table
 from ecg.app.analysis_controller import AnalysisController
 from ecg.app.freshness import NOT_COMPUTED, OUT_OF_DATE, UP_TO_DATE
 from ecg.app.tab_keys import TAB_DETECTION, TAB_EVENTS, TAB_HRV, TAB_MORPHOLOGY
-from ecg.app.theme import THEME
-from ecg.app.context_fields import StripField
 from ecg.app.context_fields import TONE_WARN
 from ecg.app.context_fields import artifact_field
 from ecg.app.context_fields import context_fields
