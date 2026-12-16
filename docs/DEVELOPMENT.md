@@ -168,6 +168,12 @@ own numbers.
 
 ## Notes for contributors
 
+- **Changelog**: a pull request adds its own file in `changelog.d/`
+  (`### Section` headings, then the entries as they will read) and never
+  edits `CHANGELOG.md`, so pull requests open together don't conflict.
+  `python -m tools.changelog` previews the result; before a release,
+  `--collect --version X.Y.Z` writes it into `CHANGELOG.md` and deletes the
+  fragments. See `changelog.d/README.md`.
 - Run `python -m pytest -q` for the automated suite. It covers detection,
   HRV interval validation, segment statistics, and ML persistence/splitting;
   GUI workflows, file-format variations, and wave delineation still need
@@ -177,6 +183,17 @@ own numbers.
   recordings, kept outside the repository, with
   `python tools/golden_master.py check <files.mat> --ref <folder>`. See
   [validation.md](validation.md) (in French) before changing a number.
+- **Detection benchmark** (`python -m tools.detection_benchmark --out bench`):
+  every detector, with the default settings, against the R-peaks corrected
+  by hand that the ML Detector's training examples keep (`~/.ecg_sessions/
+  ml_training`): sensitivity, PPV, F1 and timing error (±10 ms tolerance,
+  `ecg/core/peak_scoring.py`), overall, by heart-rate band and per recording
+  (`bench/benchmark.csv`). The channel, crop and noisy regions come from each
+  recording's saved session; the ML Detector is cross-validated (5 groups of
+  recordings). `--search FOLDER` finds moved recordings by name. Run it
+  before and after a change to detection. `tests/core/test_detection_benchmark.py`
+  does the same in CI on synthetic recordings whose beats are known, with a
+  floor per detector. From Tom ECG Analysis.
 - The speed-ups of `ecg/core` give the numbers of the code they replace:
   NeuroKit's entropy count and DFA windows (`fast_entropy.py`,
   `fast_dfa.py`, each checked against NeuroKit when it is installed), the

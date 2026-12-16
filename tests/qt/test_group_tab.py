@@ -29,7 +29,7 @@ def test_add_open_recording_and_analyses(qtbot, tmp_path, monkeypatch):
     w.detection.detect()
     qtbot.waitUntil(lambda: w.recording.detection.rpeaks_ok is not None, timeout=60000)
     w.analyze()
-    qtbot.waitUntil(lambda: w.statusBar().currentMessage() == "Analysis done", timeout=180000)
+    qtbot.waitUntil(lambda: w.analyses_done, timeout=180000)
     w.compare.run()
     qtbot.waitUntil(lambda: bool(w.compare.segs), timeout=60000)
 

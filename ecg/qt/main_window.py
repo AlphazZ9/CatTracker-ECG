@@ -408,6 +408,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_search.clicked.connect(self.open_palette)
         self.btn_search.hide()
         self._analyzing = False
+        self.analyses_done = 0              # Analyze runs ended (_analysis_chain_done)
         # Rarely used: reached from the menus, not the header.
         self.btn_recording = QtWidgets.QPushButton("Recording…", self)
         self.btn_recording.clicked.connect(self.show_recording_sheet)
@@ -649,9 +650,15 @@ class MainWindow(QtWidgets.QMainWindow):
             return self.session.save_now()
         return True
 
-    def open_path(self, path: str, check_session: bool = True) -> None:
+    def open_path(self, path: str, check_session: bool = True,
+                  channel: "Optional[str]" = None) -> None:
         """Make *path* the recording; results of jobs still running for the
-        previous one are discarded when they land."""
+        previous one are discarded when they land. *channel* (Choose… on the
+        open file): load that channel directly, no session and no question."""
+        if channel:
+            self.figures.ent_channel.set(channel)
+            self._channel_chosen_for = str(path)
+            check_session = False
         self.cancel_jobs()
         self.generation += 1
         self.recording = Recording()
@@ -682,9 +689,125 @@ class MainWindow(QtWidgets.QMainWindow):
         self.recording_changed.emit()
         self.set_status(kept_note or f"Opened {Path(path).name} — click Detect peaks",
                         warn=bool(kept_note))
-        self.detection.load_raw()                      # the signal on screen at once
+        # No channel name is assumed: a saved session reopens on its own
+        # channel; otherwise the channel is chosen (asked, or taken when the
+        # file has one analysable channel), then the raw signal is shown.
+        if channel:
+            self.detection.load_raw()
+            return
+        self._channel_chosen_for = None
         if check_session:
-            self.session.check(str(path))
+            self.session.check(str(path), otherwise=self.choose_channel_and_load)
+        else:
+            self.choose_channel_and_load()
+
+    # ── channel choice (Tom ECG Analysis 6.3: no "ECG" channel assumed) ──
+    def needs_channel_choice(self) -> bool:
+        """True while the open file's channel has not been chosen: neither
+        picked (or taken) nor restored from a saved session."""
+        s = self.recording.signal
+        return bool(s.filepath) and s.channel is None \
+            and getattr(self, "_channel_chosen_for", None) != s.filepath
+
+    def choose_channel_and_load(self) -> None:
+        """Choose the channel of the open file, then show its raw signal."""
+        self.choose_channel(lambda _ch: self.detection.load_raw())
+
+    def ask_channel(self, file_name: str, choices: "list[dict]", current: str
+                    ) -> "Optional[str]":
+        """The channel dialog (ecg.qt.dialogs.channel_dialog): the name
+        picked, None when cancelled."""
+        from ecg.qt.dialogs.channel_dialog import ChannelChoiceDialog
+        dlg = ChannelChoiceDialog(self, file_name, choices, current=current)
+        dlg.exec()
+        return dlg.chosen()
+
+    def choose_channel(self, on_chosen: "Callable[[str], None]",
+                       always_ask: bool = False) -> None:
+        """List the open file's channels in the background, then let the
+        user pick the one to analyse; *on_chosen(name)* once picked (the
+        Channel field then holds it). A file with a single analysable
+        channel takes it without asking; with none, nothing is loaded and
+        the reason is shown. With "Open the most ECG-like channel directly"
+        (Settings) the top channel is taken when it looks like an ECG;
+        *always_ask* (Choose…) shows the list anyway."""
+        from ecg.app.channel_choice import ECG_LIKE_SCORE
+        from ecg.io import channel_prefs
+        from ecg.io.loaders import list_channel_choices
+        path = self.recording.signal.filepath
+        if not path:
+            return
+        gen = self.generation
+        name = Path(path).name
+
+        def _done(choices: "list[dict]") -> None:
+            if gen != self.generation or self.recording.signal.filepath != path:
+                return
+            ok = [c for c in choices if c.get("analysable")]
+
+            def _take(ch: str) -> None:
+                self._channel_chosen_for = path
+                self.figures.ent_channel.set(ch)
+                on_chosen(ch)
+
+            if not ok:
+                lines = "\n".join(f"  • {c['name']}: {c.get('reason')}" for c in choices)
+                self.set_status(f"{name}: no channel can be analysed", warn=True)
+                QtWidgets.QMessageBox.critical(
+                    self, "No analysable channel",
+                    f"No channel of {name} can be analysed.\n\n"
+                    f"{lines or '  (no signal channel)'}")
+                return
+            if len(ok) == 1 and not always_ask:
+                log.info("%s: only analysable channel %r taken", name, ok[0]["name"])
+                _take(ok[0]["name"])
+                return
+            if not always_ask and channel_prefs.open_most_ecg_like() \
+                    and ok[0].get("ecg_score", 0.0) >= ECG_LIKE_SCORE:
+                log.info("%s: most ECG-like channel %r opened (preference)",
+                         name, ok[0]["name"])
+                self._auto_channel_note = (
+                    f"Channel {ok[0]['name']} opened (looks most like an ECG) — "
+                    "Choose… on the Recording sheet to change")
+                _take(ok[0]["name"])
+                return
+            ch = self.ask_channel(name, choices, str(self.figures.ent_channel.get() or ""))
+            if ch is None:
+                self.set_status(f"No channel chosen for {name} — Choose… on the "
+                                "Recording sheet to pick one", warn=True)
+                return
+            _take(ch)
+
+        self.run_job("Reading the channels", list_channel_choices, path, progress=False,
+                     on_done=_done)
+
+    def change_channel(self) -> None:
+        """Choose… (Recording sheet): pick another channel of the open file
+        and load it in place of the current one (its peaks and results are
+        dropped, after a confirmation when there are any)."""
+        path = self.recording.signal.filepath
+        if not path:
+            QtWidgets.QMessageBox.warning(self, "No file", "Open a recording first.")
+            return
+        old = self.recording.signal.channel
+
+        def _chosen(ch: str) -> None:
+            if ch == old and self.recording.signal.raw is not None:
+                return
+            rec = self.recording
+            if rec.detection.rpeaks_ok is not None or rec.analysis.results is not None:
+                B = QtWidgets.QMessageBox.StandardButton
+                answer = QtWidgets.QMessageBox.question(
+                    self, "Change channel",
+                    f"Load channel {ch} in place of {old}?\n\n"
+                    "The peaks and results of the current channel are cleared "
+                    "(a saved session is kept until you save again).", B.Yes | B.No, B.No)
+                if answer != B.Yes:
+                    self.figures.ent_channel.set(old or "")
+                    return
+            self.open_path(path, check_session=False, channel=ch)
+
+        self.choose_channel(_chosen, always_ask=True)
 
     def subject(self) -> str:
         """The Subject ID of the Recording sheet (filled from the file name,
@@ -784,6 +907,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if d.rpeaks_ok is None or len(d.rpeaks_ok) < 5:
             self.set_status("Too few peaks — adjust the detection first.", warn=True)
             return
+        # A slow rhythm beyond Max RR: offer a Max RR that keeps it, before
+        # the parameters are read (AnalysisController.run_analysis does the same).
+        self.figures.analysis_ctrl.offer_max_rr_for_slow_rhythm()
         self._analyzing = True
         self.refresh_primary()
 
@@ -1027,9 +1153,12 @@ class MainWindow(QtWidgets.QMainWindow):
         return True
 
     def _analysis_chain_done(self) -> None:
-        """The end of Analyze; the epochs last when asked (Settings: "Compute
-        epochs after Analyze", AnalysisController.on_analysis_done)."""
+        """The end of Analyze; the epochs last when asked (Time course:
+        "Compute automatically", AnalysisController.on_analysis_done)."""
         self.set_status("Analysis done")
+        # Counted for the tests and the self-test: the status itself is soon
+        # replaced (the epochs computed automatically after Analyze).
+        self.analyses_done += 1
         chain = getattr(self, "_analyze_all", None)
         if chain is not None and chain.running:
             chain.core_ended = True             # the chain computes the epochs itself
@@ -1037,7 +1166,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if getattr(self, "_auto_epochs", False):
             self._auto_epochs = False
-            self.figures.analysis_ctrl.compute_epochs()
+            # Computed in the background: the user stays on the tab shown.
+            self.figures.analysis_ctrl.compute_epochs(show=False)
 
     def redraw_figures(self) -> None:
         """Every figure again in the current theme (after a theme change):

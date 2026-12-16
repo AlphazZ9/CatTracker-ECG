@@ -21,18 +21,18 @@ from matplotlib.figure import Figure
 from matplotlib.text import Text
 
 from ecg.core.analysis import analyse_core, analyse_hrv_freq, analyse_hrv_nonlinear
+from ecg.core.models import MouseECG
 from ecg.core.metric_table import (
     MISSING, MetricTable, build_metric_table, format_metric, metric_text, rhythm_cards,
     rhythm_rows, nonlinear_basis_text, asymmetry_text,
 )
 from ecg.app import analysis_controller as ac_module
 from ecg.app.analysis_controller import AnalysisController
-from ecg.app.context_fields import tab_states
-from ecg.app.freshness import COMPUTING, NOT_COMPUTED, UP_TO_DATE, FreshnessService
+from ecg.app.freshness import UP_TO_DATE, FreshnessService
 from ecg.app.plot_controller import PlotController
 from ecg.app.session_controller import SessionController, _TAB_KEY_MAP
 from ecg.app.state import AnalysisState, DetectionState, SignalState, UIState
-from ecg.app.tab_keys import TAB_DETECTION, TAB_HRV, TAB_MODULES
+from ecg.app.tab_keys import TAB_HRV
 
 from tests.helpers import add_qrs_pulse, rpeaks_from_rr
 
@@ -79,7 +79,8 @@ def recording():
     sig = np.zeros(int(rp[-1]) + int(fs))
     for p in rp:
         add_qrs_pulse(sig, int(p), fs, amp=1.0)
-    r = analyse_core(sig, rp, fs)
+    # The app's default RR bounds (no Max RR), as Analyze would use them.
+    r = analyse_core(sig, rp, fs, rr_max_ms=MouseECG.HRV_RR_MAX_DEFAULT_MS)
     r["hrv_freq"] = analyse_hrv_freq(rp, fs)
     r["hrv_nonlin"] = analyse_hrv_nonlinear(rp, fs)
     return sig, fs, rp, r

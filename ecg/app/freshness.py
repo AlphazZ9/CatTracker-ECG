@@ -121,8 +121,15 @@ def recorded_rr_bounds(results: "Optional[dict]") -> "Optional[tuple[float, floa
     """The bounds core results were computed with, None when not recorded."""
     hr = (results or {}).get("hr") or {}
     try:
-        return float(hr["rr_min_ms"]), float(hr["rr_max_ms"])
+        lo = float(hr["rr_min_ms"])
+        if "rr_max_ms" not in hr:
+            return None
     except (KeyError, TypeError, ValueError):
+        return None
+    from ecg.core.analysis import recorded_rr_max
+    try:
+        return lo, recorded_rr_max(hr)
+    except (TypeError, ValueError):
         return None
 
 

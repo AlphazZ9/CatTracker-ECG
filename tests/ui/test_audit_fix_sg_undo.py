@@ -7,15 +7,11 @@ Audit 2026-11-13, bugs 20 and 21, driven through stub apps (no Tk window):
   manual edits they snapshot, so Ctrl+Z cannot put the previous run's
   exclusions/additions back onto the new detection.
 """
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 
-from ecg.core.models import FilterParams
-from ecg.app import session_controller as sc_module
 from ecg.app.detection_controller import DetectionController
-from ecg.app.session_controller import SessionController
 from ecg.app.signal_controller import SignalController
 from ecg.app.state import (AnalysisState, DetectionState, SessionState,
                           SignalState, UIState)

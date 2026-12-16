@@ -24,7 +24,7 @@ def test_measure_intervals_gives_the_reference_intervals(qtbot):
     w.detection.detect()
     qtbot.waitUntil(lambda: w.recording.detection.rpeaks_ok is not None, timeout=60000)
     w.analyze()
-    qtbot.waitUntil(lambda: w.statusBar().currentMessage() == "Analysis done", timeout=120000)
+    qtbot.waitUntil(lambda: w.analyses_done, timeout=120000)
     assert w.morphology.btn_measure.isEnabled() and w.morphology.sp_ensemble.value() == 32
     w.morphology.measure()
     qtbot.waitUntil(lambda: w.statusBar().currentMessage().startswith(

@@ -14,7 +14,7 @@ draw with the shared figure code. Defaults are those of the Tk tab.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 from PySide6 import QtCore, QtWidgets
 
@@ -78,17 +78,118 @@ class TimeCourseTab(QtWidgets.QTabWidget):
         # The out-of-date banner of the page shown (TimeCourseMixin
         # _refresh_time_banner), above the pages, with its Recompute.
         from ecg.qt.widgets.stale_banner import StaleBanner
-        self.banner = StaleBanner(self, on_recompute=self.recompute_mode)
+        corner = QtWidgets.QWidget()
+        corner_lay = QtWidgets.QHBoxLayout(corner)
+        corner_lay.setContentsMargins(0, 0, 0, 0)
+        self.banner = StaleBanner(corner, on_recompute=self.recompute_mode)
         self.banner.setMaximumWidth(900)
-        self.setCornerWidget(self.banner, QtCore.Qt.Corner.TopRightCorner)
+        corner_lay.addWidget(self.banner, 1)
+        # One rule for the tab (Tom ECG Analysis 6.3, P2-3): what takes under
+        # a second is computed when shown; Event-locked keeps its button.
+        self.chk_auto = QtWidgets.QCheckBox("Compute automatically")
+        self.chk_auto.setChecked(True)
+        self.chk_auto.setToolTip(
+            "Epochs, Sliding (without LF / HF) and Autonomic take under a second: "
+            "computed when shown if missing or out of date, and the epochs after "
+            "an analysis. Off: only their Compute buttons. Event-locked always "
+            "waits for its button.")
+        self.chk_auto.toggled.connect(lambda on: on and self.auto_compute_mode())
+        corner_lay.addWidget(self.chk_auto)
+        self.setCornerWidget(corner, QtCore.Qt.Corner.TopRightCorner)
+        host.sw_epoch = Field(self.chk_auto)
+        # The state of what each Compute button computes, with the tab bar's
+        # signs (● up to date, ◆ out of date, ○ not computed, ◐ computing).
+        self._state_labels = {}
+        for module, btn in (("epochs", self.btn_epochs), ("rolling", self.btn_sliding),
+                            ("autonomic", self.btn_auto), ("event_locked", self.btn_evt)):
+            lbl = QtWidgets.QLabel("")
+            self._state_labels[module] = lbl
+            self._place_state_label(btn, lbl)
         self.currentChanged.connect(lambda _i: self.refresh_banner())
+        self.currentChanged.connect(lambda _i: QtCore.QTimer.singleShot(0, self.auto_compute_mode))
         self.results_changed()
 
     # ── out of date ─────────────────────────────────────────
     PAGE_MODULES = (("epochs",), ("rolling",), ("autonomic", "event_locked"), ("event_locked",))
 
+    @staticmethod
+    def _place_state_label(btn: QtWidgets.QPushButton, lbl: QtWidgets.QLabel) -> None:
+        """*lbl* right after *btn* in the row that holds it."""
+        def find(layout: "QtWidgets.QLayout") -> bool:
+            for i in range(layout.count()):
+                item = layout.itemAt(i)
+                if item.widget() is btn and isinstance(layout, QtWidgets.QBoxLayout):
+                    layout.insertWidget(i + 1, lbl)
+                    return True
+                if item.layout() is not None and find(item.layout()):
+                    return True
+            return False
+        parent = btn.parentWidget()
+        while parent is not None:
+            if parent.layout() is not None and find(parent.layout()):
+                return
+            parent = parent.parentWidget()
+
+    def refresh_states(self) -> None:
+        """The sign beside each Compute button (the shell's tick)."""
+        from ecg.qt import theme
+        from ecg.app.freshness import COMPUTING, OUT_OF_DATE, UP_TO_DATE
+        p = theme.current()
+        glyphs = {UP_TO_DATE: ("●", p.GREEN, "up to date"),
+                  OUT_OF_DATE: ("◆", p.ORANGE, "out of date"),
+                  COMPUTING: ("◐", p.BLUE, "computing")}
+        fresh = self.win.figures.freshness
+        for module, lbl in self._state_labels.items():
+            state = fresh.status(module).state
+            glyph, color, word = glyphs.get(state, ("○", p.MUTED, "not computed"))
+            text = f'<span style="color:{color}">{glyph}</span> {word}'
+            if lbl.text() != text:
+                lbl.setText(text)
+
+    # Computed when shown (Compute automatically); a Welch PSD per window
+    # makes Sliding slow, so it waits for its button when one is ticked.
+    AUTO_MODULES = {0: "epochs", 1: "rolling", 2: "autonomic"}
+    SLOW_SLIDING = frozenset({"LF_nu", "HF_nu", "LF_HF"})
+
+    def auto_compute_mode(self) -> "Optional[str]":
+        """The page shown, computed if it is cheap (under a second on 30
+        min: epochs 0.5 s, autonomic 0.2 s, sliding without LF / HF) and
+        missing or out of date. Not while Analyze all or another job runs,
+        nor before the core analysis, nor when the tab is not shown. Returns
+        the module started, or None (TabTimeCourseMixin._auto_compute_time_mode)."""
+        from ecg.app.freshness import NOT_COMPUTED, UP_TO_DATE
+        win = self.win
+        if not self.chk_auto.isChecked() or not self.isVisible():
+            return None
+        if win.analyze_all_running() or getattr(win, "_active", None):
+            return None
+        rp = win.recording.detection.rpeaks_ok
+        if rp is None or len(rp) < 5:
+            return None
+        module = self.AUTO_MODULES.get(self.currentIndex())
+        if module is None:
+            return None
+        host = win.figures
+        if module == "rolling":
+            ticked = {m for m, cb in getattr(host, "_roll_metrics", {}).items() if cb.get()}
+            if ticked & self.SLOW_SLIDING:
+                return None
+        fresh = host.freshness
+        running = getattr(host.ui, "running_modules", None) or ()
+        if (fresh.status("core").state == NOT_COMPUTED
+                or fresh.status(module).state == UP_TO_DATE or module in running):
+            return None
+        ctl = host.analysis_ctrl
+        {"epochs": ctl.compute_epochs, "rolling": ctl.compute_rolling_hrv,
+         "autonomic": ctl.compute_autonomic}[module]()
+        return module
+
     def refresh_banner(self) -> None:
-        """What is out of date on the page shown: the first module of it."""
+        """What is out of date on the page shown: the first module of it;
+        the Compute buttons' states; and the page computed when it is cheap
+        (Compute automatically)."""
+        self.refresh_states()
+        self.auto_compute_mode()
         from ecg.app.freshness import stale_banner_text
         host = self.win.figures
         a = host.analysis

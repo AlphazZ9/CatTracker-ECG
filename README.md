@@ -90,7 +90,7 @@ Security > Open Anyway*. Step-by-step help:
 
 1. [Launch the app](docs/USER_GUIDE.md#launching-the-app) and
    [load a recording](docs/USER_GUIDE.md#loading-a-recording) (`.mat` file,
-   choose the ECG channel).
+   then choose the channel to analyse).
 2. [Detect the R peaks](docs/USER_GUIDE.md#r-peak-detection) and
    [check the detection](docs/USER_GUIDE.md#reading-the-detection-view):
    correct missed or extra beats, review artifacts.
@@ -110,8 +110,13 @@ Security > Open Anyway*. Step-by-step help:
   thresholds, caveats, changes between versions, references.
 - [Glossary of variables](docs/GLOSSAIRE_VARIABLES.md) — every computed
   variable explained (in French).
+- [Troubleshooting](docs/TROUBLESHOOTING.md) — the log, the self-test, the app
+  that does not open, the wrong channel, no peaks.
+- [Changelog](CHANGELOG.md) — what changed from one version to the next.
 - [Development](docs/DEVELOPMENT.md) — running from source, project layout,
   tests, launcher internals.
+- [Dependencies](docs/DEPENDENCIES.md) — every library, its use, tested version
+  and licence.
 - [Building and publishing the apps](packaging/README_BUILD.md) — how a new
   version is released (in French).
 

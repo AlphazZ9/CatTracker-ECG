@@ -25,7 +25,7 @@ def test_classification_list_and_event_view(qtbot):
     w.detection.detect()
     qtbot.waitUntil(lambda: w.recording.detection.rpeaks_ok is not None, timeout=60000)
     w.analyze()
-    qtbot.waitUntil(lambda: w.statusBar().currentMessage() == "Analysis done", timeout=120000)
+    qtbot.waitUntil(lambda: w.analyses_done, timeout=120000)
     w.morphology.measure()
     qtbot.waitUntil(lambda: w.statusBar().currentMessage().startswith(
         "Interval delineation done"), timeout=120000)

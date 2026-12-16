@@ -47,7 +47,6 @@ def _no_template_writes(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_tk_widgets(monkeypatch):
     """The "No abnormal events" placeholder is a CTkLabel: no Tk here."""
-    from ecg.app import analysis_controller as ac
 
 
 class _Label:

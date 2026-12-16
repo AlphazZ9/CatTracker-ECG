@@ -99,7 +99,7 @@ def test_rhythm_charts_and_report_buttons(window, qtbot):
     """The Rhythm charts follow Analyze; the Report has the Tk export buttons."""
     _detect(qtbot, window)
     window.analyze()
-    qtbot.waitUntil(lambda: window.statusBar().currentMessage() == "Analysis done",
+    qtbot.waitUntil(lambda: window.analyses_done,
                     timeout=120000)
     charts = window.rhythm.charts
     x, _y = charts.t_line.getData()
@@ -125,7 +125,7 @@ def test_signal_quality_sheet_and_silent_host_attributes(window, qtbot, caplog):
     import logging
     _detect(qtbot, window)
     window.analyze()
-    qtbot.waitUntil(lambda: window.statusBar().currentMessage() == "Analysis done",
+    qtbot.waitUntil(lambda: window.analyses_done,
                     timeout=120000)
     vals = window.figures._quality_vals
     assert vals["sq_corr"].text() not in ("", "—")
@@ -150,7 +150,7 @@ def test_the_quality_and_distribution_charts_are_drawn_on_screen(window, qtbot):
     screen, their Matplotlib figures kept hidden for the exports."""
     _detect(qtbot, window)
     window.analyze()
-    qtbot.waitUntil(lambda: window.statusBar().currentMessage() == "Analysis done",
+    qtbot.waitUntil(lambda: window.analyses_done,
                     timeout=60000)
     det, rh, mo = window.detection, window.rhythm, window.morphology
     assert det.quality_charts._series is not None
@@ -174,7 +174,7 @@ def test_no_controller_call_falls_into_the_void(window, qtbot, caplog):
     caplog.set_level(logging.INFO, logger="ecg")
     _detect(qtbot, window)
     window.analyze()
-    qtbot.waitUntil(lambda: window.statusBar().currentMessage() == "Analysis done",
+    qtbot.waitUntil(lambda: window.analyses_done,
                     timeout=120000)
     for i in range(window.tabs.count()):
         window.tabs.setCurrentIndex(i)

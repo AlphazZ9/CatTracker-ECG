@@ -25,7 +25,7 @@ from ecg.core.ml_detector import MLPeakModel
 from ecg.services.agreement_service import method_agreement
 from ecg.app.ml_examples import NO_MODEL_STATUS
 from ecg.app.theme import (
-    BLUE, BORDER, BORDER2, GREEN, LIGHT, MUTED, ORANGE, ORANGE_DEEP, RED,
+    BLUE, GREEN, MUTED, ORANGE, RED,
 )
 from ecg.app.theme import toggle_style
 

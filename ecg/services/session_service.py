@@ -22,7 +22,7 @@ Nothing here may import the interface (ecg.app, ecg.qt).
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 import numpy as np
 import pandas as pd

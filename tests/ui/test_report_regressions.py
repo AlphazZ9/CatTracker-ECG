@@ -6,16 +6,11 @@ change leaves no focus restore on a destroyed widget.
 """
 import ast
 import re
-import zipfile
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import pytest
-from matplotlib.figure import Figure
 
 from ecg.core.metric_table import REPORT_AUTONOMIC, REPORT_INTERVALS, REPORT_RHYTHM
-from ecg.app.export_controller import ExportController
 from ecg.app.freshness import FreshnessService
 from ecg.app.signal_controller import SignalController
 from ecg.app.state import AnalysisState, UIState

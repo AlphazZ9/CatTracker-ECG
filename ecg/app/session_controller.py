@@ -19,6 +19,7 @@ from ecg.app.dialogs import messagebox
 import numpy as np
 
 from ecg.core.analysis import ENSEMBLE_BEATS_DEFAULT, normalize_ensemble_beats
+from ecg.core.models import max_rr_entry_text
 from ecg.core.models import FilterParams, QTC_FORMULA_LABELS, normalize_qtc_formula
 from ecg.core.analysis import (
     mean_hr_bpm, rebuild_beat_corr_times,
@@ -437,7 +438,7 @@ class SessionController:
             # the next Analyze should use (the restored results record the
             # bounds they were computed with in hr["rr_min_ms"/"rr_max_ms"]).
             for attr, val in (("ent_minrr", f"{fp.min_rr_ms:g}"),
-                              ("ent_maxrr", f"{fp.max_rr_ms:g}")):
+                              ("ent_maxrr", max_rr_entry_text(fp.max_rr_ms))):
                 w = getattr(self.app, attr, None)
                 if w is None:
                     continue

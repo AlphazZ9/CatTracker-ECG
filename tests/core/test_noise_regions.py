@@ -4,7 +4,6 @@ spanning a removed beat is."""
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 from ecg.core.analysis import noise_breaks, rr_interval_series
 

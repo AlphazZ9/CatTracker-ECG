@@ -253,8 +253,9 @@ def test_filter_params_round_trip_max_rr():
     d = FilterParams(max_rr_ms=500.0).to_dict()
     assert d["max_rr_ms"] == 500.0
     assert FilterParams.from_dict(d).max_rr_ms == 500.0
-    # sessions saved before the field existed keep the awake-mouse default
-    assert FilterParams.from_dict({}).max_rr_ms == MouseECG.RR_MAX_MS
+    # Default: no upper bound; strict JSON (database) stores +inf as None.
+    assert FilterParams.from_dict({}).max_rr_ms == MouseECG.HRV_RR_MAX_DEFAULT_MS
+    assert FilterParams.from_dict({"max_rr_ms": None}).max_rr_ms == float("inf")
 
 
 # ── Removed beats are breaks (NN-interval rule) ──────────────────────────

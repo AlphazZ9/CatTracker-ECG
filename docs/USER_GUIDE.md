@@ -72,8 +72,8 @@ sets it back to the whole signal.
 The window opens on the **Signal & Detection** page. Along the top, whatever
 the page:
 - the recording as a chip (file, channel, rate, subject, project): click it
-  for the Recording sheet (Subject ID, sex, project, notes, the file's
-  channels);
+  for the Recording sheet (Subject ID, sex, project, notes, **Choose
+  channel…** to load another channel of the file);
 - whether the session is saved, **Open** and **Recent** (recent recordings),
   **Detect peaks**, **Analyze all** (red), **Save session**, **Export**,
   **Undo** / **Redo**, **Settings**;
@@ -109,9 +109,21 @@ tooltip.
 
 ## Loading a recording
 
-Click **Open** and pick a MATLAB `.mat` file — legacy v5/v6 or v7.3/HDF5
-(Spike2 exports), both are handled automatically, including channel and
-sampling-rate detection. The signal appears at once, as read from the file
+Click **Open** and pick a Spike2 `.smr` file or a MATLAB `.mat` file —
+legacy v5/v6 or v7.3/HDF5 (Spike2 exports), both are handled automatically,
+including sampling-rate detection. No channel name is assumed: the first
+time a file is opened, the app lists its channels and asks which one to
+analyse. The analysable ones can be picked (with their rate and duration;
+the one that looks like an ECG is marked and selected first, or the channel
+chosen last when the file has it); the others are greyed out with the
+reason (an empty input that only shows a few ADC steps of noise, a flat
+channel, under 5 s). A file with a single analysable channel takes it
+without asking, and a restored session keeps its own channel. To skip the
+question, tick **Open the most ECG-like channel directly** in Settings
+(Signal): the channel that looks like an ECG then opens at once (the list is
+still shown when none does). **Choose channel…** on the Recording sheet
+loads another channel of the open file (its peaks and results are cleared,
+after a confirmation). The signal appears as soon as the channel is chosen, as read from the file
 (**Raw** is selected above the trace); **Detect peaks** then filters it and
 finds the beats. **Settings…** (header **More**) holds the channel and the
 sampling rate (editable if auto-detection guesses wrong), and the
@@ -489,8 +501,23 @@ click **Compute epochs**; the table of epochs (sortable; right click: *Copy as
 table*) is under the plot.
 Low-beat-count windows are visually flagged (hollow points) so
 a noisy stretch doesn't get read as a real physiological change. Annotations are
-drawn on every panel. **Compute epochs after Analyze** (in **Settings…**) runs
-them with every Analyze.
+drawn on every panel. With **Compute automatically** on (top right of the
+Time course page, on by default), the epochs follow every Analyze and the page
+shown is computed when it is missing or out of date (see below).
+
+### When a view computes itself (Time course and the Compute buttons)
+
+One rule across the page. What takes under a second is computed without a
+click: with **Compute automatically** on, showing **Epochs**, **Sliding** or
+**Autonomic** computes it when it is missing or out of date, once the core
+analysis is done (about 0.5 s and 0.2 s on 30 min of recording). Sliding waits
+for its button when LF / HF (n.u.) is ticked: a power spectrum per window is
+slow. A core analysis run alone is followed by the epochs; inside **Analyze
+all** its own Epochs step does it. **Compute event-locked** always waits for
+its button. Each Compute button of the page is followed by the state of what
+it computes, with the tab bar's signs: ● up to date, ◆ out of date, ○ not
+computed, ◐ computing. Switch Compute automatically off to compute only on a
+click; a session keeps the choice.
 
 Epochs and Sliding share their metrics, their low-confidence rule (hollow points) and
 their layout, but keep two separate compute loops: the mockup's "same engine" is not
@@ -1595,7 +1622,9 @@ length).
 
 Open **Settings…** (header) for every setting that affects the analysis:
 channel, sampling rate (used when the file has none), crop, filter cutoffs
-and NeuroKit2 cleaning, RR bounds, signal inversion, automatic artifact
+and NeuroKit2 cleaning, RR bounds (Max RR is **none** by default: every
+long interval stays in the heart rate and HRV; type a value to exclude
+longer ones, e.g. 333 ms = 180 bpm for an awake mouse), signal inversion, automatic artifact
 correction on Analyze, epochs after Analyze and the SG + Derivative options
 (window, resampling rate); **Reset to mouse ECG defaults** puts the numbers
 back. The settings apply at the next Detect peaks / Analyze; the subject's details are in
@@ -1707,9 +1736,13 @@ Noise**) works on the Trace:
   click on a noise stretch removes it. A moment after you mark or remove one,
   the breaths are found again (same settings) with the noise left out: none
   is looked for there, and the breathing rhythm and the thresholds come from
-  the rest of the trace. A movement of a second or two, left in, can make the
-  rhythm read several times too slow and most breaths go missing; marked as
-  noise, it no longer counts.
+  the rest of the trace. A movement of a second or two (activity far above
+  its usual level for longer than a breath: its running median over 0.5 s
+  above 4× the usual one for at least 0.3 s) is **left out automatically**,
+  0.2 s wider on each side: left in, it made the rhythm read several times
+  too slow and most breaths go missing. The status line says how many
+  stretches were left out (and the notes of the export when they were);
+  mark them as noise to see them and to keep them out of the other results.
 
 **Undo** takes back the last annotation (a noise stretch removed by a click
 comes back). The annotations are kept by time:
@@ -1772,7 +1805,10 @@ to four 60 s windows spread over the recording it picks
   on the R peaks (where it stands above 3× its level between the beats);
 - the **band**, among 50 / 100 / 150 / 250 Hz × 400 / 600 / 900 / 1500 Hz
   (below 0.45 × the sampling rate), whose activity has the clearest breathing
-  rhythm (*rhythm clarity*: the share of its power at the breathing rhythm);
+  rhythm (*rhythm clarity*: the share of its power at the breathing rhythm),
+  among the bands that agree (within 15 %) on the rhythm most of them find —
+  a band starting at 50 Hz can let in the ECG's own energy and show a clear
+  but slow "rhythm" (~0.2 Hz) that is not the breathing;
 - the **sensitivity k** giving one burst per cycle, as regularly as possible
   (*regularity*: the share of intervals within 0.6–1.6× the local median).
 
@@ -1791,8 +1827,13 @@ to change). On synthetic mouse recordings whose breaths are known
 breaths, two movements marked as noise, R peaks jittered by up to 3
 samples), it found more of the breaths at every burst size — F1 0.94 vs
 0.93 for clear bursts, 0.79 vs 0.54 for medium ones, 0.43 vs 0.24 for faint
-ones — and placed them 2–3× closer to the true time; without the movements
-marked, the blanking found 13 % of them.
+ones — and placed them 2–3× closer to the true time. Since movement is left
+out automatically and the band must agree with the rhythm most bands find
+(the cause of the breathing found at ~40 instead of ~300 on the synthetic
+reference recording), the benchmark gives, with the beat subtracted,
+F1 0.94 / 0.89 / 0.88 for clear / medium / faint bursts (before: 0.94 /
+0.79 / 0.49), and with no movement marked, 0.93 for clear bursts (before:
+0.23).
 
 The sampling rate must be at least ~400 Hz (the bursts are above 150 Hz).
 Still being developed: check the shaded bursts on your recordings.

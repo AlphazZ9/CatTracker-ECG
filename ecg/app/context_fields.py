@@ -14,6 +14,7 @@ from typing import Any, Iterable, Optional
 
 from ecg.app.freshness import COMPUTING, NOT_COMPUTED, UP_TO_DATE, combine_states
 from ecg.app.tab_keys import TAB_COMPARE, TAB_DETECTION, TAB_MODULES, TAB_REPORT
+from ecg.core.analysis import rr_bounds_text
 from ecg.core.analysis import QTC_FORMULA_LABELS, normalize_qtc_formula
 from ecg.core.metric_table import MISSING, MetricTable
 from ecg.core.models import QT_REPORTED
@@ -116,7 +117,7 @@ def context_fields(results: "Optional[dict]", table: "Optional[MetricTable]",
         StripField("head", head, TONE_HEAD),
         StripField("window", f"Window {window_text(window, signal_end_s) if has_signal else MISSING}"),
         StripField("beats", f"{n_peaks if n_peaks is not None else MISSING} peaks"),
-        StripField("rr", f"RR bounds {float(lo):.1f}–{float(hi):.1f} ms"),
+        StripField("rr", f"RR bounds {rr_bounds_text(lo, hi, 1)}"),
         exclusion_field(table, noisy),
         artifact_field(artifact_table),
     ] + ([StripField("qtc", "QTc: " + QTC_FORMULA_LABELS[normalize_qtc_formula(qtc_formula)])]

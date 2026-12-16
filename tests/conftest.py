@@ -7,3 +7,13 @@ QT by default is checked in a separate process (tests/core/test_qt_hidden.py).
 import ecg.core.models as _models
 
 _models.QT_REPORTED = True
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _channel_prefs_in_tmp(tmp_path, monkeypatch):
+    """How a file's channel is chosen (a preference file in the home
+    folder): never read from or written to the real one by a test."""
+    from ecg.io import channel_prefs
+    monkeypatch.setattr(channel_prefs, "PREFS_PATH", tmp_path / "channel_choice.json")

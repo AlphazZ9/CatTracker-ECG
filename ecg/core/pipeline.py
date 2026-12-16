@@ -29,6 +29,10 @@ from ecg.core.detection import (
 from ecg.core.filtering import bandpass, filter_description, notch, normalize
 from ecg.core.gaps import drop_in_gaps
 from ecg.core.ml_detector import NO_MODEL_STATUS, MLPeakModel, NoModelError, detect_peaks_ml
+from ecg.core.ml_detector import (
+    list_training_files, out_of_range_status, rate_outside_training, recording_rate_bpm,
+    training_rate_range,
+)
 from ecg.core.models import FilterParams, MouseECG
 
 # neurokit2 is imported on first use (ecg.lazy_nk): see ecg.core.analysis.
@@ -182,12 +186,10 @@ def detect_candidates(
             )
             peaks_wt  = np.array([], dtype=int)
             proms_wt  = np.array([])
-            t_amp_wt  = 0.0
         except Exception as exc:
             log.warning("Wavelet detection failed, falling back to auto: %s", exc)
             peaks_wt  = np.array([], dtype=int)
             proms_wt  = np.array([])
-            t_amp_wt  = 0.0
 
         _prog(95, f"Wavelet candidates: {len(peaks_wt):,}")
         return {
@@ -228,7 +230,6 @@ def detect_candidates(
             log.warning("SG+derivative detection failed, falling back to auto: %s", exc)
             peaks_sg = np.array([], dtype=int)
             proms_sg = np.array([])
-            t_amp_sg = 0.0
 
         _prog(95, f"SG+Deriv candidates: {len(peaks_sg):,}")
         return {
@@ -264,7 +265,6 @@ def detect_candidates(
             log.warning("Envelope Max detection failed, falling back to auto: %s", exc)
             peaks_em = np.array([], dtype=int)
             proms_em = np.array([])
-            t_amp_em = 0.0
 
         _prog(95, f"Envelope Max candidates: {len(peaks_em):,}")
         return {
@@ -302,6 +302,14 @@ def detect_candidates(
         try:
             model = MLPeakModel.load()
             peaks_ml, proms_ml, t_amp_ml = detect_peaks_ml(sig, fs, model, progress_cb=_ml_prog)
+            # A rate the model never saw in training: its peaks deserve a look.
+            if model is not None:
+                rate_range = (training_rate_range(model.meta)
+                              or training_rate_range(model.meta, list_training_files()))
+                rate = recording_rate_bpm(peaks_ml, fs)
+                if rate is not None and rate_range is not None \
+                        and rate_outside_training(rate, rate_range):
+                    detector_warning = out_of_range_status(rate, rate_range)
         except NoModelError as exc:
             # No trained model yet: the status bar points at the ML
             # detector… dialog, which says what to do (the whole
@@ -311,7 +319,6 @@ def detect_candidates(
             ml_no_model = True
             peaks_ml = np.array([], dtype=int)
             proms_ml = np.array([])
-            t_amp_ml = 0.0
         except RuntimeError as exc:
             # Degenerate signal -- a clearly different situation from
             # "detection failed on this signal", surfaced distinctly so
@@ -320,12 +327,10 @@ def detect_candidates(
             detector_warning = str(exc)
             peaks_ml = np.array([], dtype=int)
             proms_ml = np.array([])
-            t_amp_ml = 0.0
         except Exception as exc:
             log.warning("ML detection failed, falling back to auto: %s", exc)
             peaks_ml = np.array([], dtype=int)
             proms_ml = np.array([])
-            t_amp_ml = 0.0
 
         _prog(95, f"ML Detector candidates: {len(peaks_ml):,}")
         return {

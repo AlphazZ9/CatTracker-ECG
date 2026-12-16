@@ -101,7 +101,6 @@ def test_the_session_keeps_subject_sex_and_project(qtbot, tmp_path):
 
 
 def test_recent_recordings_and_cohort_trends(qtbot, tmp_path, monkeypatch):
-    from ecg.qt.dialogs import recent_dialog as rd
     a, b = _named(tmp_path, "a.mat"), _named(tmp_path, "b.mat")
     db.upsert_recording(a, "fa", "", {"hr_mean": 512.4, "sdnn": 4.25, "duration_s": 150.0},
                         notes="baseline", project_name="P1")
