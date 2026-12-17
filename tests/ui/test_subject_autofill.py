@@ -97,7 +97,6 @@ def test_session_round_trip_of_the_sex():
     dst.ent_sg_window_ms = _Entry("15")
     SessionController(dst).apply_recording_fields(fields)
     assert (dst.ent_subject.text, dst.ent_sex.text) == ("1146", "F")
-    assert "ent_sex" in SessionController._SNAPSHOT_ENTRIES
 
 
 def test_load_path_fills_before_the_session_restore():

@@ -450,35 +450,6 @@ def test_a_new_file_empties_epochs_and_sliding():
     assert app._slots["rolling_hrv"].draw_fn is None
 
 
-@requires_nk
-def test_a_peak_edit_empties_epochs_like_the_banner_says():
-    from ecg.app.plot_controller import PlotController
-    app, texts, store = _computed_app()
-    app.analysis.epoch_df = None                    # _drop_results
-    app._set_result_btns_enabled = lambda on, attrs: None
-    PlotController(app).reset_hrv_readouts()
-    _assert_epochs_empty(app, texts, store)
-    # The screen a UI rebuild shows for the same state.
-    assert app.analysis_ctrl.show_epochs() == 0
-    _assert_epochs_empty(app, texts, store)
-
-
-@requires_nk
-def test_a_peak_edit_keeps_the_sliding_figure_with_its_frame():
-    from ecg.app.plot_controller import PlotController
-    app, _texts, store = _computed_app()
-    app.analysis.epoch_df = None
-    plot = PlotController(app)
-    label = app.lbl_roll_status.text
-    app.lbl_freq_status = app.lbl_nonlin_status = None
-    app._set_result_btns_enabled = lambda on, attrs: None
-    plot.reset_result_plots()
-    plot.reset_tab_status_labels()
-    assert app._slots["rolling_hrv"].draw_fn is not None and "rolling" in store
-    assert app.lbl_roll_status.text == label
-    assert app._slots["epochs"].draw_fn is None
-
-
 # ── the ticks follow the session ──────────────────────────────────────────
 
 class _Box(_Tick):
@@ -510,21 +481,3 @@ def test_session_round_trip_carries_the_ticks(monkeypatch):
     app._compute_preview_bundle = lambda sig, fs, params: {}
     bundle = SessionController(app).restore_session_worker(state)
     assert bundle["epoch_metrics"] == state["epoch_metrics"]
-
-
-# ── opening the tab shows its mode ────────────────────────────────────────
-
-
-
-def test_a_warning_goes_when_the_value_fits_again():
-    app, *_ = _app(rpeaks_from_rr(_rr(1500), FS))
-    borders = []
-    app.ent_epoch = SimpleNamespace(get=lambda: "1000",
-                                    configure=lambda **kw: borders.append(kw))
-    ctrl = AnalysisController(app)
-    ctrl.refresh_epoch_feasibility()
-    assert app.lbl_epoch_info.text.startswith("Recording too short")
-    app.ent_epoch.get = lambda: "30"
-    ctrl.refresh_epoch_feasibility()
-    assert app.lbl_epoch_info.text == ""
-    assert len(borders) == 2

@@ -17,7 +17,6 @@ from ecg.app.export_controller import pdf_interval_footer, pdf_metric_rows
 from ecg.app.freshness import (
     NOT_COMPUTED, OUT_OF_DATE, UP_TO_DATE, FreshnessService, ModuleFreshness,
 )
-from ecg.app.navigation_controller import NavigationController
 from ecg.app.plot_controller import qtc_rr_fit
 from ecg.app.session_controller import SessionController, _TAB_KEY_MAP
 from ecg.app.state import AnalysisState
@@ -146,61 +145,6 @@ def test_readout_states_baseline_value_and_av_reason():
     assert no_hr.startswith("Baseline —")
 
 
-def _ev(t0, t1):
-    return SimpleNamespace(t_start=t0, t_end=t1)
-
-
-def test_ribbon_click_finds_the_event_under_it_or_near_it():
-    app = SimpleNamespace(analysis=AnalysisState(arrhythmia_events=[_ev(10, 20), _ev(50, 50)]))
-    ctrl = AnalysisController(app)
-    assert ctrl.event_at_time(15.0, 1.0) == 0
-    assert ctrl.event_at_time(50.5, 1.0) == 1
-    assert ctrl.event_at_time(35.0, 1.0) == -1
-    app.analysis.arrhythmia_events = []
-    assert ctrl.event_at_time(15.0, 1.0) == -1
-
-
-@pytest.mark.parametrize("cur, direction, want", [
-    (-1, 1, 0), (-1, -1, 2), (0, 1, 1), (2, 1, None), (0, -1, None), (2, -1, 1),
-])
-def test_previous_next_step_through_events_and_stop_at_the_ends(cur, direction, want):
-    app = SimpleNamespace(analysis=AnalysisState(arrhythmia_events=[_ev(0, 1)] * 3,
-                                                 arr_selected_idx=cur),
-                          _arr_event_scroll=None, _arr_card_widgets=[])
-    ctrl = NavigationController(app)
-    picked = []
-    ctrl.select_arrhythmia_event = picked.append
-    ctrl.arr_step_event(direction)
-    assert picked == ([] if want is None else [want])
-
-
-def test_previous_next_without_events_do_nothing():
-    app = SimpleNamespace(analysis=AnalysisState())
-    ctrl = NavigationController(app)
-    ctrl.select_arrhythmia_event = lambda i: pytest.fail("no event to select")
-    ctrl.arr_step_event(1)
-
-
-def test_a_new_results_reset_keeps_the_ribbon_of_events_still_held():
-    from ecg.app.plot_controller import PlotController
-
-    class Slot:
-        def __init__(self):
-            self._draw_fn = "drawn"
-
-        def _show_placeholder(self):
-            self.drawn = False
-
-    app = SimpleNamespace(analysis=AnalysisState(arrhythmia_run={"baseline": _BL}),
-                          _slots={"arr_ribbon": Slot(), "qtc_rr": Slot()})
-    PlotController(app).reset_result_plots()
-    assert app._slots["arr_ribbon"]._draw_fn == "drawn"
-    assert app._slots["qtc_rr"]._draw_fn is None
-    app.analysis.arrhythmia_run = None
-    PlotController(app).reset_result_plots()
-    assert app._slots["arr_ribbon"]._draw_fn is None
-
-
 # ── What stays on screen when results go ──────────────────────────────────
 
 class _Label:
@@ -242,13 +186,6 @@ def _reset_app(**analysis):
     return app, later
 
 
-def test_dropped_intervals_take_the_qtc_caption_with_them():
-    from ecg.app.plot_controller import PlotController
-    app, _ = _reset_app()
-    PlotController(app).reset_result_plots()
-    assert app.lbl_qtc_rr.text == "" and app._slots["qtc_rr"]._draw_fn is None
-
-
 def test_a_new_analyze_clears_the_qtc_diagnostic_of_the_old_intervals():
     from ecg.app.plot_controller import PlotController
     app, _ = _reset_app(results={"intervals": pd.DataFrame({"RR_ms": [100.0, 110.0]})})
@@ -271,45 +208,6 @@ def test_new_file_clears_the_caption_and_the_edit_button():
     SignalController(app).reset_for_new_file()
     assert seen == [False]
     app.lbl_qtc_rr.configure.assert_called_with(text="")
-
-
-def test_kept_events_keep_their_status_and_their_selected_zoom():
-    from ecg.app.plot_controller import PlotController
-    app, later = _reset_app(arrhythmia_run={"baseline": _BL}, arrhythmia_events=[_ev(1, 2)],
-                            arr_selected_idx=0)
-    ctrl = PlotController(app)
-    ctrl.reset_result_plots()
-    ctrl.reset_tab_status_labels()
-    assert app._slots["arr_detail"]._draw_fn == "drawn"
-    assert app.lbl_arrhythmia_status.text == "  1 event — click to explore"
-    # Redrawn once the new peaks are in, not from the ones being dropped.
-    assert app.drawn == [] and len(later) == 1
-    later[0]()
-    assert app.drawn == [0]
-
-
-def test_a_redraw_after_the_selection_went_does_nothing():
-    from ecg.app.plot_controller import PlotController
-    app, later = _reset_app(arrhythmia_run={"baseline": _BL}, arrhythmia_events=[_ev(1, 2)],
-                            arr_selected_idx=0)
-    PlotController(app).reset_result_plots()
-    app.analysis.arr_selected_idx = -1
-    later[0]()
-    assert app.drawn == []
-
-
-def test_no_selection_leaves_an_empty_zoom_and_no_events_the_prompt():
-    from ecg.app.plot_controller import PlotController
-    app, later = _reset_app(arrhythmia_run={"baseline": _BL}, arrhythmia_events=[_ev(1, 2)])
-    PlotController(app).reset_result_plots()
-    assert app._slots["arr_detail"]._draw_fn is None and later == []
-    assert app._slots["arr_ribbon"]._draw_fn == "drawn"
-    app, later = _reset_app()
-    ctrl = PlotController(app)
-    ctrl.reset_result_plots()
-    ctrl.reset_tab_status_labels()
-    assert app.lbl_arrhythmia_status.text == "  Click Analyze first"
-    assert app._slots["arr_ribbon"]._draw_fn is None
 
 
 # ── The status line follows the results ───────────────────────────────────

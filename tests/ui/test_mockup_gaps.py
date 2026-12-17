@@ -14,7 +14,7 @@ from ecg.core.metric_table import REPORT_INTERVALS, REPORT_RHYTHM
 from ecg.app.analysis_controller import draw_windowed_panels
 from ecg.app.event_locked_view import event_rows
 from ecg.app.freshness import COMPUTING, NOT_COMPUTED, OUT_OF_DATE, UP_TO_DATE, ModuleFreshness
-from ecg.app.plot_controller import landmark_label_levels, overview_rr
+from ecg.app.plot_controller import landmark_label_levels
 from ecg.app.report_view import report_states
 from ecg.app.morphology_helpers import morphology_steps, step_tip
 from ecg.app.wave_landmarks import dragged_landmark, hit_landmark
@@ -107,15 +107,3 @@ def test_event_rows_read_the_result_and_dash_what_is_invalid():
     assert rows[1].csi == "—" and rows[1].valid == "no · 62 % coverage" and not rows[1].is_valid
     assert rows[2].hr == "—" and rows[2].valid == "no · annotation in window"
 
-
-def test_overview_rr_is_the_interval_between_peaks():
-    time = np.arange(1000) / 100.0
-    peaks = np.array([0, 20, 40, 65, 85])
-    t, rr, lo, hi = overview_rr(time, peaks, 100.0)
-    assert list(t) == [0.2, 0.4, 0.65, 0.85]
-    assert list(rr) == [200.0, 200.0, 250.0, 200.0]
-    assert lo < 200.0 and hi > 240.0
-    assert overview_rr(time, None, 100.0) is None
-    assert overview_rr(time, np.array([0, 20]), 100.0) is None
-    many = np.arange(0, 1000, 2)
-    assert len(overview_rr(time, many, 100.0, max_points=50)[0]) == 50

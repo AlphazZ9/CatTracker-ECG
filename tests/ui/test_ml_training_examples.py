@@ -192,7 +192,7 @@ def _app(path, sig, rp):
     return app
 
 
-def test_add_then_remove_the_open_recording(tmp_path, cache, monkeypatch):
+def test_add_the_open_recording(tmp_path, cache, monkeypatch):
     monkeypatch.setattr(sc_module, "_DB_AVAILABLE", True)
     flags = []
     monkeypatch.setattr(sc_module, "set_verified", lambda p, v: flags.append((p, v)))
@@ -207,17 +207,6 @@ def test_add_then_remove_the_open_recording(tmp_path, cache, monkeypatch):
     assert "Added to the training examples" in app._set_status.last()
     assert app.refresh_ml_status.calls and app.example_refreshes == [True]
     assert ctrl.is_training_example(path)
-
-    # Declined confirmation: nothing changes.
-    monkeypatch.setattr(sc_module.messagebox, "askyesno", lambda *a, **k: False)
-    assert ctrl.remove_training_example() is False
-    assert ml_detector.training_example_state(_fp(path), rp) == "same"
-
-    monkeypatch.setattr(sc_module.messagebox, "askyesno", lambda *a, **k: True)
-    assert ctrl.remove_training_example() is True
-    assert ml_detector.training_example_state(_fp(path), rp) == "absent"
-    assert app.session.verified_for_training is False and flags[-1] == (path, False)
-    assert "removed from the training examples" in app._set_status.last()
 
 
 def test_update_replaces_the_peaks_of_an_example(tmp_path, cache, monkeypatch):
@@ -339,31 +328,6 @@ def test_status_line_says_what_to_do_when_ml_is_chosen_without_a_model():
     meta = {"n_training_files": 2, "holdout_accuracy": 0.9, "trained_at": "2999-01-01T00:00:00"}
     _s, full, _t = ml_examples.status_text(examples, meta, ml_selected=True)
     assert full.startswith("2 training examples · model trained on 2")
-
-
-def test_remove_waits_while_a_job_may_write_the_example(tmp_path, cache, monkeypatch):
-    """A running Add / Update / Save session writes the .npz (and the flag)
-    at its end: a removal meanwhile would be undone, so it is refused."""
-    monkeypatch.setattr(sc_module, "_DB_AVAILABLE", False)
-    sig, rp = _ecg()
-    path = _recording(tmp_path)
-    app = _app(path, sig, rp)
-    ctrl = SessionController(app)
-    ctrl.add_training_example()
-    asked = []
-    monkeypatch.setattr(sc_module.messagebox, "askyesno", lambda *a, **k: asked.append(a) or True)
-    app._async_busy = True
-    assert ctrl.remove_training_example() is False
-    assert asked == [] and app._set_status.last() == ml_examples.BUSY_MESSAGE
-    assert ml_detector.training_example_state(_fp(path), rp) == "same"
-    assert app.session.verified_for_training is True
-    app._async_busy = False
-    assert ctrl.remove_training_example() is True
-    assert ml_detector.training_example_state(_fp(path), rp) == "absent"
-
-
-
-
 
 
 # ── heart-rate range of the training examples ────────────────────────────

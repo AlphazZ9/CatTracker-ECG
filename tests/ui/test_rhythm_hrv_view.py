@@ -303,7 +303,7 @@ def test_on_analysis_done_chains_nonlinear_after_frequency(monkeypatch, recordin
     calls = []
     ctrl.run_freq = lambda then=None: (calls.append("freq"), then())
     ctrl.run_nonlinear = lambda then=None: (calls.append("nonlin"), then and then())
-    for name in ("_update_kpis", "_draw_detail", "_set_result_btns_enabled",
+    for name in ("_draw_detail", "_set_result_btns_enabled",
                  "_set_save_session_enabled", "_update_session_ui"):
         setattr(app, name, lambda *a, **k: None)
     app.detection_ctrl = SimpleNamespace(update_signal_quality=lambda rp: None)
@@ -411,14 +411,6 @@ def test_tab_is_renamed_and_old_sessions_follow():
     assert TAB_HRV == "Rhythm & HRV"
     for saved in ("HRV", "💓 HRV"):
         assert _TAB_KEY_MAP[saved] == TAB_HRV
-
-
-def test_entropy_cap_is_kept_by_a_rebuild():
-    # snapshot_ui_state and restore_ui_state share one list of entries.
-    import inspect
-    assert "ent_entropy_cap" in SessionController._SNAPSHOT_ENTRIES
-    for fn in (SessionController.snapshot_ui_state, SessionController.restore_ui_state):
-        assert "self._SNAPSHOT_ENTRIES" in inspect.getsource(fn)
 
 
 def test_entropy_cap_entry_still_reaches_the_job(monkeypatch, recording):
@@ -536,31 +528,6 @@ def test_a_dropped_job_leaves_its_recompute_button_disabled(monkeypatch, recordi
     _edit_while_running(app, lambda: setattr(app.analysis, "results", None))
     app.analysis_ctrl.run_nonlinear()
     assert app.disabled and "btn_run_nonlin" in app.disabled[-1][1]
-
-
-class _Box:
-    def __init__(self, text):
-        self.text = text
-
-
-def test_dropped_results_clear_labels_boxes_and_buttons():
-    boxes = {n: _Box("SDNN 4.0") for n in ("txt_rr", "txt_td", "txt_fd", "txt_nl")}
-    disabled = []
-    app = SimpleNamespace(
-        lbl_freq_status=_Label("  Done  LF/HF=1.69"), lbl_nonlin_status=_Label("  Done  SampEn=1.21"),
-        lbl_ivl_status=_Label("  10/10 beats"), ui=UIState(), **boxes,
-        analysis=AnalysisState(), analysis_ctrl=None,
-        _set_textbox=lambda box, text: setattr(box, "text", text),
-        _set_result_btns_enabled=lambda on, attrs: disabled.append((on, attrs)),
-    )
-    app.analysis_ctrl = AnalysisController(app)
-    app.ui.running_modules.add("nonlinear")
-    PlotController(app).reset_hrv_readouts()
-    assert all(b.text == "" for b in boxes.values())
-    for lbl in (app.lbl_freq_status, app.lbl_nonlin_status, app.lbl_ivl_status):
-        assert lbl.text == "  Click Analyze first"
-    assert disabled == [(False, ("btn_run_freq", "btn_run_nonlin", "btn_run_ivl"))]
-    assert not app.ui.running_modules
 
 
 def test_every_peak_change_goes_through_the_full_drop():

@@ -1,15 +1,14 @@
 """
-The Report tab's text report (report_view.report_text) and duration tile:
-VLF / LF / HF are absolute powers in ms² (n.u. only for LFn / HFn), the
-duration is the analysed one (window end − start) rather than the absolute
-time of the last beat, everything is in English with units, the QTc label
+The Report tab's text report (report_view.report_text): VLF / LF / HF are
+absolute powers in ms² (n.u. only for LFn / HFn), the duration is the
+analysed one (window end − start) rather than the absolute time of the last
+beat, everything is in English with units, the QTc label
 comes from the formula used, and a PROVENANCE block states the window,
 filters, RR bounds / exclusions, artifact correction, QTc formula,
 interval definitions and wave template.
 """
 import re
 from datetime import datetime
-from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -17,9 +16,7 @@ import pytest
 
 from ecg.core.analysis import INTERVAL_DEFINITIONS_TEXT
 from ecg.core.models import QTC_FORMULA_LABELS
-from ecg.app.plot_controller import PlotController
 from ecg.app.report_view import report_text
-from ecg.app.state import AnalysisState, DetectionState, SignalState
 
 
 def _results(t0_s: float = 100.0, n: int = 500) -> dict:
@@ -119,33 +116,6 @@ def test_withheld_spectrum_says_why():
 
 # ── Duration tile ────────────────────────────────────────────────────────────
 
-class _Label:
-    def __init__(self) -> None:
-        self.text = ""
-
-    def configure(self, **kw) -> None:
-        self.text = kw.get("text", self.text)
-
-    def cget(self, key):
-        return self.text
-
-
-def test_duration_tile_shows_analysed_duration():
-    r = _results(t0_s=100.0)
-    app = SimpleNamespace(
-        analysis=AnalysisState(results=r, analysed_window=(100.0, 160.0)),
-        detection=DetectionState(),
-        signal=SignalState(time=np.linspace(0.0, 600.0, 1201)),
-        _kpi={"dur": _Label()}, _topbar_vals={}, quality_gauge=None)
-    PlotController(app).update_kpis()   # type: ignore[arg-type]
-    assert app._kpi["dur"].text == "60"
-
-    # Full recording: window end = end of the signal.
-    app.analysis.analysed_window = (0.0, 0.0)
-    PlotController(app).update_kpis()   # type: ignore[arg-type]
-    assert app._kpi["dur"].text == "600"
-
-
 def test_missing_values_are_a_bare_dash():
     r = _results()
     r["hrv_time"] = None
@@ -179,18 +149,6 @@ def test_provenance_starts_with_the_signal_crop_when_recorded():
     assert prov.strip().startswith("Signal crop")
     assert "file time 30.0 – 630.0 s" in prov
     assert "Signal crop" not in _report()
-
-
-def test_pnn6_tile_key_is_pnn6():
-    r = _results()
-    app = SimpleNamespace(
-        analysis=AnalysisState(results=r, analysed_window=(100.0, 160.0)),
-        detection=DetectionState(),
-        signal=SignalState(time=np.linspace(0.0, 600.0, 1201)),
-        _kpi={"pnn6": _Label()}, _topbar_vals={}, quality_gauge=None)
-    PlotController(app).update_kpis()   # type: ignore[arg-type]
-    assert app._kpi["pnn6"].text == "10.0"
-    assert "pnn50" not in app._kpi
 
 
 def test_legacy_intervals_block_carries_its_own_note():

@@ -32,7 +32,7 @@ from ecg.core.wave_template import WaveTemplate
 from ecg.core.analysis import (
     ensemble_beats_used, ensemble_short_text,
     intervals_use_legacy_definitions, qt_beat_variability, qtc_rr_column,
-    compute_beat_correlation, hrv_freq_is_legacy, hrv_freq_withheld_reason,
+    hrv_freq_is_legacy, hrv_freq_withheld_reason,
     rr_bounds_label, LEGACY_SPECTRAL_TEXT,
     rr_exclusion_text,
     rr_interval_series, rr_timeseries,
@@ -114,30 +114,6 @@ def landmark_label_levels(centers: "Sequence[float]", names: "Sequence[str]",
         right_ends[level] = centers[i] + half
         levels[i] = level
     return levels
-
-
-def overview_rr(time: "np.ndarray", peaks: "Optional[np.ndarray]", fs: float,
-                max_points: int = 5000) -> "Optional[tuple[np.ndarray, np.ndarray, float, float]]":
-    """(time s, RR ms, y low, y high) of the strip over the whole recording: every
-    interval between the current peaks, as a picture (no bound applied). The y range
-    leaves out the extreme 0.5 %, so that one pause does not flatten the rest."""
-    if peaks is None or len(peaks) < 3 or not fs:
-        return None
-    pk = np.asarray(peaks, dtype=int)
-    pk = pk[(pk >= 0) & (pk < len(time))]
-    if len(pk) < 3:
-        return None
-    t, rr = time[pk[1:]], np.diff(pk) / float(fs) * 1000.0
-    lo, hi = np.percentile(rr, [0.5, 99.5])
-    # Centred on the mean RR (of the intervals inside that range).
-    core = rr[(rr >= lo) & (rr <= hi)]
-    c = float(np.mean(core)) if len(core) else float(np.mean(rr))
-    half = max(c - lo, hi - c)
-    half += max(0.15 * half, 0.5)
-    if len(rr) > max_points:
-        keep = np.linspace(0, len(rr) - 1, max_points).astype(int)
-        t, rr = t[keep], rr[keep]
-    return t, rr, float(c - half), float(c + half)
 
 
 def qtc_rr_fit(ivl: "pd.DataFrame") -> "Optional[dict]":
@@ -446,8 +422,6 @@ def draw_rr_histogram(fig: Any, rr: np.ndarray, title: str,
 class PlotController:
     def __init__(self, app: "ECGApp") -> None:
         self.app = app
-        # draw_overview()'s artist-mutation cache -- see that method.
-        self._ov_cache: "Optional[dict]" = None
 
     # ── Gap-aware RR helpers ──────────────────────────────────────────
     # analyse_core keeps every RR interval in r["rr_ms"] and marks the ones
@@ -603,188 +577,6 @@ class PlotController:
 
         self.app._slots["arr_detail"].update(draw)
 
-
-    def _draw_overview_cursor(self, ax, t_start: float, t_end: float) -> list:
-        """Draw the current-window highlight (the scrubber's draggable
-        "cursor": a shaded span + two boundary lines) on *ax*.
-
-        Returns the created artists so draw_overview()'s fast path can
-        .remove() them before drawing the next position, instead of
-        clearing/rebuilding the whole figure for a cursor move.
-        """
-        span  = ax.axvspan(t_start, t_end, color=ORANGE, alpha=0.16, zorder=6, linewidth=0)
-        line1 = ax.axvline(t_start, color=ORANGE, lw=1.0, alpha=0.8, zorder=7)
-        line2 = ax.axvline(t_end, color=ORANGE, lw=1.0, alpha=0.8, zorder=7)
-        return [span, line1, line2]
-
-    def draw_overview(self) -> None:
-        """Full-recording scrubber strip above the detail plot.
-
-        The RR intervals of the whole recording once there are peaks (a flat
-        line before), plus a "current
-        window" highlight recomputed fresh from live ui.nav_pos/ent_window on
-        every call (never cached, so drag/scrub always reflects the true
-        position) -- the highlight is the scrubber's draggable "cursor".
-        Click/drag navigation is wired by NavigationController.on_overview_*,
-        not here -- this method only renders. No-ops gracefully if no
-        signal is loaded yet.
-
-        The STATIC parts of this plot (baseline, annotation/noise marks,
-        axis/tick/spine setup) only depend on the recording and the
-        annotation/noise lists, which change far less often than nav_pos
-        does -- they used to be torn down and rebuilt via a full
-        fig.clear() + add_subplot() + constrained-layout resolve on EVERY
-        navigation step (arrow key, Go, spike stepper, minimap drag tick).
-        Cached here (self._ov_cache, keyed on what actually invalidates
-        them) and only the 3 small cursor artists get removed/redrawn on an
-        ordinary nav-pos update -- far cheaper. Falls back to a full
-        rebuild whenever the cache key changes OR the cached axes is no
-        longer part of the slot's current figure (resize/theme-rebuild/
-        first draw), so a missed invalidation case degrades to the
-        (correct, just slower) old behaviour rather than drawing wrong.
-        """
-        time = self.app.signal.time
-        if time is None:
-            return
-        t_max = float(time[-1])
-
-        try:
-            win = float(self.app.ent_window.get())
-            if not (0 < win < 1e6):
-                win = 10.0
-        except Exception:
-            win = 10.0
-        t_start = self.app.ui.nav_pos
-        t_end   = min(t_max, t_start + win)
-        _ann_snap  = list(self.app.analysis.annotations)
-        _noise_snap = list(self.app.analysis.noise_regions)
-
-        slot = self.app._slots.get("overview")
-        if slot is None:
-            return
-        peaks = self.app.detection.rpeaks_ok
-
-        # Everything that affects the STATIC parts of this plot -- NOT
-        # t_start/t_end, which the fast path below handles on every call.
-        key = (
-            id(time), t_max, id(peaks), len(peaks) if peaks is not None else 0,
-            tuple((a.get("t_start"), a.get("color")) for a in _ann_snap),
-            tuple(p.get("t_start") for p in _noise_snap),
-        )
-
-        cache = self._ov_cache
-        if (cache is not None and cache["key"] == key and cache["ax"] in slot.fig.axes
-                and slot._pending is None):     # a deferred draw would undo the fast path
-            ax = cache["ax"]
-            for artist in cache["cursor_artists"]:
-                try:
-                    artist.remove()
-                except Exception as e:
-                    log.debug("cursor artist not removed: %s", e)
-            cache["cursor_artists"] = self._draw_overview_cursor(ax, t_start, t_end)
-            slot.canvas.draw_idle()
-            return
-
-        # Full (re)build -- first draw, recording/annotations changed, or
-        # the cached axes was invalidated by something external (resize,
-        # theme rebuild).
-        def draw(fig):
-            ax = fig.add_subplot(111)
-            style_axes(ax)
-            rr = overview_rr(time, peaks, self.app.signal.fs)
-            if rr is None:
-                ax.plot([float(time[0]), t_max], [0, 0], color=PLOT["signal"], lw=1.5,
-                        alpha=0.6, zorder=2)
-            else:
-                ax.plot(rr[0], rr[1], color=PLOT["signal"], lw=0.8, zorder=2)
-                ax.text(0.004, 0.94, f"RR · whole recording · {rr[2]:.0f}–{rr[3]:.0f} ms",
-                        transform=ax.transAxes, ha="left", va="top", fontsize=7,
-                        color=PLOT["muted"], zorder=8)
-
-            # Event marks -- annotation/noisy-region start times across the
-            # WHOLE recording, not just the current window. Cheap: a handful
-            # of axvline calls off lists already in memory, no per-sample
-            # signal work (that's what made the old envelope-plot minimap
-            # slow) -- gives the scrubber some context beyond a flat line.
-            for ann in _ann_snap:
-                ax.axvline(float(ann["t_start"]), color=ann.get("color", ORANGE_DARK),
-                           lw=1.4, alpha=0.7, zorder=4)
-            for pp in _noise_snap:
-                ax.axvspan(float(pp["t_start"]), float(pp["t_end"]), color=NOISE_EDGE,
-                           alpha=0.35, zorder=3, linewidth=0)
-
-            cursor_artists = self._draw_overview_cursor(ax, t_start, t_end)
-
-            ax.set_xlim(float(time[0]), t_max)
-            ax.set_ylim(*(rr[2:] if rr is not None else (-1, 1)))
-            ax.set_yticks([])
-            # Strip is short and wide -- a handful of adaptive ticks stay
-            # readable, where matplotlib's default spacing would crowd or
-            # get clipped entirely at this height.
-            ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(nbins=6))
-            ax.tick_params(axis="x", labelsize=8, colors=PLOT["muted"])
-            ax.margins(x=0)
-            for sp in ("top", "right", "left"):
-                ax.spines[sp].set_visible(False)
-
-            self._ov_cache = {"ax": ax, "key": key, "cursor_artists": cursor_artists}
-
-        slot.update(draw)
-
-    def _ensure_beat_corr_cache(self) -> bool:
-        """Lazily compute+cache per-beat template correlation for the
-        Detection tab's Quality mini-plot.
-
-        Identity-checked against rpeaks_ok, not recomputed on every redraw:
-        rpeaks_ok is always reassigned (never mutated in place) at its one
-        recompute point (detection_controller.py's run_detection(), which
-        every Edit peaks/Undo/Redo/Free placement/threshold change funnels
-        through), so an `is` check here is a correct, self-invalidating
-        cache-validity test.
-
-        The actual recompute is debounced (250ms), not run inline the
-        moment the cache goes stale: compute_beat_correlation() is real
-        per-beat linear algebra over every accepted beat in the WHOLE
-        recording, and run_detection() reassigns rpeaks_ok on every single
-        threshold-slider tick / peak-edit click, so without debouncing this
-        ran synchronously on the main thread on every one of those -- for a
-        long/high-beat-count recording, easily tens to hundreds of ms of
-        stutter per tick during a drag. While a recompute is pending, the
-        PREVIOUS peak set's cached correlation is returned (a brief, bounded
-        staleness during active editing -- the same trade-off the minimap's
-        scroll-zoom resync and drag-scrub already make elsewhere in this
-        file) rather than blocking; draw_detail_rrhr() gets redrawn once the
-        debounced recompute actually lands. Returns False if there's no
-        data to compute from / show yet.
-        """
-        d = self.app.detection
-        if d.rpeaks_ok is d._beat_corr_for:
-            return d.beat_corr is not None
-        if d.corr_debounce_id is not None:
-            self.app.after_cancel(d.corr_debounce_id)
-        d.corr_debounce_id = self.app.after(250, self._flush_beat_corr_recompute)
-        return d.beat_corr is not None
-
-    def _flush_beat_corr_recompute(self) -> None:
-        d = self.app.detection
-        d.corr_debounce_id = None
-        sig_flt = self.app.signal.filtered
-        fs = self.app.signal.fs
-        if sig_flt is None or fs is None or d.rpeaks_ok is None or len(d.rpeaks_ok) < 3:
-            d.beat_corr = d.beat_corr_peaks = None
-            d._beat_corr_for = d.rpeaks_ok
-        else:
-            # Beat window sized from the shortest interval inside the user's
-            # RR bounds -- the same ones Analyze's beat template uses.
-            rr_lo, rr_hi = self.app.analysis_ctrl.hrv_rr_bounds(quiet=True)
-            r = compute_beat_correlation(sig_flt, d.rpeaks_ok, fs, rr_lo, rr_hi)
-            d.beat_corr = r["beat_corr"]
-            d.beat_corr_peaks = r["valid_rp"]
-            d._beat_corr_for = d.rpeaks_ok
-        # Redraw just the RR/HR/Quality panel so the fresh (or now-cleared)
-        # correlation data actually appears once it lands.
-        self.draw_detail_rrhr()
-
     def accepted_peak_alpha(self) -> "Optional[np.ndarray]":
         """The opacity of each accepted peak on the trace (0.35 to 0.95:
         paler, the detector was less sure of it), cached for the peaks."""
@@ -792,9 +584,9 @@ class PlotController:
 
     def _ensure_alpha_cache(self) -> "Optional[np.ndarray]":
         """Lazily compute+cache the per-accepted-peak confidence alpha
-        (accepted_peak_alpha; the Tk detail view's rp_ok_alpha), same
-        identity-cache pattern as
-        _ensure_beat_corr_cache() above.
+        (accepted_peak_alpha; the Tk detail view's rp_ok_alpha), cached on
+        the rpeaks_ok array it was built from (an identity check: rpeaks_ok
+        is reassigned, never mutated, on every peak change).
 
         Without this, the dict-build + list-comprehension over
         all_candidates/all_prominences (whole-recording arrays) ran on
@@ -825,86 +617,6 @@ class PlotController:
         d.rp_ok_alpha = rp_ok_alpha
         d._alpha_cache_for = d.rpeaks_ok
         return d.rp_ok_alpha
-
-    def draw_detail_rrhr(self, t_start: float | None = None) -> None:
-        """RR interval + instantaneous HR + beat-template Quality, stacked,
-        windowed to the current Detection-view range.
-
-        RR/HR are computed straight from rpeaks_ok/fs -- no Core Analysis
-        dependency, the same peaks as the detail trace, so they're live
-        the moment Detect peaks/Preview has run. Quality comes from
-        _ensure_beat_corr_cache() -- same live timing, but cached (see that
-        method's docstring) since it's real per-beat linear algebra, not
-        free arithmetic like RR/HR.
-        """
-        if "detail_rrhr" not in self.app._slots:
-            return
-        fs = self.app.signal.fs
-        rp = self.app.detection.rpeaks_ok
-        if fs is None or rp is None or len(rp) < 2:
-            self.app._slots["detail_rrhr"].update(lambda fig: None)
-            return
-
-        try:
-            win = float(self.app.ent_window.get())
-            if not (0 < win < 1e6):
-                win = 10.0
-        except Exception:
-            win = 10.0
-        t0 = self.app.ui.nav_pos if t_start is None else t_start
-        t1 = t0 + win
-
-        # Full-array RR/HR (cheap -- rp is beat-count sized, not
-        # sample-count), associated with the SECOND peak of each pair so a
-        # beat whose interval started just before the window edge still
-        # shows correctly.
-        rr_ms = np.diff(rp) / fs * 1000.0
-        rr_t = rp[1:] / fs
-        hr_bpm = 60000.0 / rr_ms
-        in_view = (rr_t >= t0) & (rr_t <= t1)
-
-        self._ensure_beat_corr_cache()
-        d = self.app.detection
-        has_quality = d.beat_corr is not None and d.beat_corr_peaks is not None
-        if has_quality:
-            q_t = d.beat_corr_peaks / fs
-            in_view_q = (q_t >= t0) & (q_t <= t1)
-
-        def draw(fig):
-            gs = fig.add_gridspec(3, 1, hspace=0.15)
-            ax_rr = fig.add_subplot(gs[0])
-            ax_hr = fig.add_subplot(gs[1], sharex=ax_rr)
-            ax_q  = fig.add_subplot(gs[2], sharex=ax_rr)
-            style_axes(ax_rr)
-            style_axes(ax_hr)
-            style_axes(ax_q)
-            ax_rr.plot(rr_t[in_view], rr_ms[in_view], color=PLOT["signal"],
-                       lw=1.2, marker=".")
-            ax_hr.plot(rr_t[in_view], hr_bpm[in_view], color=BLUE,
-                       lw=1.2, marker=".")
-            if has_quality:
-                ax_q.plot(q_t[in_view_q], d.beat_corr[in_view_q], color=GREEN,
-                          lw=1.2, marker=".")
-                # 0.90 matches the "Beats < 0.90 corr." threshold already
-                # used by the Statistics panel and the Report tab.
-                ax_q.axhline(0.90, color=PLOT["muted"], lw=0.6, ls="--")
-            ax_rr.set_ylabel("RR (ms)", fontsize=7, color=PLOT["muted"])
-            ax_hr.set_ylabel("HR (bpm)", fontsize=7, color=PLOT["muted"])
-            ax_q.set_ylabel("Quality", fontsize=7, color=PLOT["muted"])
-            ax_q.set_xlabel("Time (s)", fontsize=7, color=PLOT["muted"])
-            ax_rr.tick_params(labelbottom=False, labelsize=7)
-            ax_hr.tick_params(labelbottom=False, labelsize=7)
-            ax_q.tick_params(labelsize=7)
-            ax_rr.set_xlim(t0, t1)
-            ax_hr.set_xlim(t0, t1)
-            # Centred on the mean of what is in view.
-            for ax_, vals in ((ax_rr, rr_ms[in_view]), (ax_hr, hr_bpm[in_view])):
-                lim = centered_ylim(vals)
-                if lim is not None:
-                    ax_.set_ylim(*lim)
-            ax_q.set_xlim(t0, t1)
-
-        self.app._slots["detail_rrhr"].update(draw)
 
     def run_plot_chain(
         self,
@@ -1021,8 +733,8 @@ class PlotController:
         the current accepted peaks, without needing a full Core Analysis
         run.
 
-        Mirrors draw_detail_rrhr()'s "no Core Analysis dependency" RR/HR
-        computation (rp/fs only, same np.diff(rp)/fs*1000 arithmetic) --
+        Same "no Core Analysis dependency" RR/HR computation as the
+        Detection tab's strip (rp/fs only, np.diff(rp)/fs*1000) --
         the Detection tab's own RR/HR/Quality mini-strip already updates
         live on every peak add/remove/threshold change; this brings the
         HRV tab's full tachogram in line instead of it going blank
@@ -2048,9 +1760,8 @@ class PlotController:
         reference ranges. The score itself follows detection, not results
         (TabDetectionMixin._refresh_quality_live).
         """
-        # sq_noisy_time: duration-weighted counterpart of sq_badbeats -- see
-        # update_kpis() for why a beat-count percentage can understate noise
-        # burden on rodent ECG.
+        # sq_noisy_time: duration-weighted counterpart of sq_badbeats (a
+        # beat-count percentage can understate noise burden on rodent ECG).
         for key, text in quality_tile_texts(t).items():
             lbl = self.app._quality_vals.get(key)
             if lbl is not None:
@@ -2270,172 +1981,5 @@ class PlotController:
         if t is not None and cb is not None:
             cb(t)
 
-    def fit_rhythm_table(self) -> None:
-        """The interface's table sizes itself."""
-
     def reset_rhythm_view(self) -> None:
         self.plot_rhythm_view(MetricTable())
-
-    def reset_result_plots(self) -> None:
-        """Clear stored draw_fn on every result-plot slot.
-
-        Prevents stale draw functions from a previous file replaying
-        on window resize after a new file is loaded. A frame that outlives the
-        change (Sliding keeps its frame through a peak edit, under the banner)
-        keeps its figure: the same state shows the same screen. The events
-        stay with their selection, so the zoom follows once the change is done.
-        """
-        a = self.app.analysis
-        run = getattr(a, "arrhythmia_run", None)
-        selected = run is not None and self._event_selected()
-        kept = {"epochs": a.epoch_df, "rolling_hrv": a.rolling_hrv_df,
-                "arr_ribbon": run, "arr_detail": run if selected else None}
-        result_slots = (
-            "rr", "rr_hist",
-            "poincare", "psd",
-            "intervals", "qtc_rr",
-            "beat", "beat_dist",
-            "epochs", "rolling_hrv", "autonomic", "event_locked",
-            "arr_detail", "arr_ribbon",
-            # Rhythm & HRV tab: non-linear details
-            "asymmetry",
-            # Signal & Detection tab: quality panel
-            "quality_time", "quality_hist",
-        )
-        for name in result_slots:
-            slot = self.app._slots.get(name)
-            if slot is not None and kept.get(name) is None:
-                slot._draw_fn = None
-                slot._show_placeholder()
-        lbl_qtc = getattr(self.app, "lbl_qtc_rr", None)
-        if lbl_qtc is not None:
-            lbl_qtc.configure(text="")
-        if selected:
-            self.app.after(0, self._redraw_selected_event)
-
-    def _event_selected(self) -> bool:
-        a = self.app.analysis
-        return 0 <= a.arr_selected_idx < len(a.arrhythmia_events)
-
-    def _redraw_selected_event(self) -> None:
-        """The zoom on the selected event, with the peaks now current."""
-        if self._event_selected():
-            self.app._draw_arr_detail()
-
-    def reset_tab_status_labels(self) -> None:
-        """Reset per-tab status labels and disable action buttons.
-
-        Called on new file load so labels from the previous analysis
-        (e.g. "Done LFn=25.0%") don't persist after loading a new file.
-        """
-        _neutral = "  Click Analyze first"
-        if self.app.lbl_freq_status is not None:
-            self.app.lbl_freq_status.configure(text=_neutral, text_color=PLOT["muted"])  # type: ignore[union-attr]
-        if self.app.lbl_nonlin_status is not None:
-            self.app.lbl_nonlin_status.configure(text=_neutral, text_color=PLOT["muted"])  # type: ignore[union-attr]
-        lbl_ivl = getattr(self.app, "lbl_ivl_status", None)
-        if lbl_ivl is not None:
-            lbl_ivl.configure(text=_neutral, text_color=PLOT["muted"])
-        lbl_arr = getattr(self.app, "lbl_arrhythmia_status", None)
-        # Still true of the events kept on screen (as for Sliding below).
-        if lbl_arr is not None and getattr(self.app.analysis, "arrhythmia_run", None) is None:
-            lbl_arr.configure(text="  Click Analyze first", text_color=PLOT["muted"])
-        lbl_roll = getattr(self.app, "lbl_roll_status", None)
-        if lbl_roll is not None and self.app.analysis.rolling_hrv_df is None:
-            lbl_roll.configure(text="  Click Analyze first", text_color=PLOT["muted"])
-        lbl_auto = getattr(self.app, "lbl_auto_status", None)
-        if lbl_auto is not None:
-            lbl_auto.configure(text=self.app.analysis_ctrl.AUTONOMIC_IDLE_TEXT,
-                               text_color=PLOT["muted"])
-        self.app._set_result_btns_enabled(
-            False, ("btn_run_freq", "btn_run_nonlin", "btn_run_ivl", "btn_run_arrhythmia"))
-
-    def reset_hrv_readouts(self) -> None:
-        """Results dropped on the same file (peak edit, artifact review): the
-        status labels and raw text boxes follow the cards, with the same text
-        as after a UI rebuild, and the Recompute buttons wait for Analyze. No
-        job's result will land any more, so the tabs stop reading computing."""
-        for attr in ("lbl_freq_status", "lbl_nonlin_status", "lbl_ivl_status"):
-            lbl = getattr(self.app, attr, None)
-            if lbl is not None:
-                lbl.configure(text="  Click Analyze first", text_color=PLOT["muted"])
-        for attr in ("txt_rr", "txt_td", "txt_fd", "txt_nl"):
-            box = getattr(self.app, attr, None)
-            if box is not None:
-                self.app._set_textbox(box, "")   # its TSV for Copy goes with it
-        if self.app.analysis.epoch_df is None:
-            self.app.analysis_ctrl.clear_epochs_view()
-        self.app._set_result_btns_enabled(
-            False, ("btn_run_freq", "btn_run_nonlin", "btn_run_ivl"))
-        self.app.ui.running_modules.clear()
-
-    def reset_kpis(self) -> None:
-        """Reset all KPI labels to dash when results are invalidated."""
-        for key in ("hr_mean", "hr_range", "rr_mean", "n_beats",
-                    "sdnn", "rmssd", "pnn6", "dur",
-                    "sq_score", "sq_corr", "sq_badbeats", "sq_noisy_time",
-                    "sq_artifact"):
-            widget = self.app._kpi.get(key)
-            if widget is not None:
-                widget.configure(text="--")
-        # The quality panel's result-based values (the score and the detector
-        # agreement follow the peaks: _refresh_quality_live).
-        for key, widget in getattr(self.app, "_quality_vals", {}).items():
-            if key not in ("sq_score", "sq_agree"):
-                widget.configure(text="—")
-        for key in ("hr_mean", "n_beats", "dur"):
-            widget = self.app._topbar_vals.get(key)
-            if widget is not None:
-                widget.configure(text="—")
-        self.reset_rhythm_view()
-
-    def update_kpis(self) -> None:
-        if self.app.analysis.results is None:
-            return
-        t = build_metric_table(
-            self.app.analysis.results, sig_quality=self.app.detection.sig_quality,
-            artifact_report=self.app.analysis.artifact_report,
-            window=self._report_window(), signal_end_s=self._signal_end_s(),
-            asymmetry=None, quality_coverage=self.app.detection.quality_coverage())
-
-        # Tiles are optional: only those a view registered in _kpi are
-        # written (the right panel's STATISTICS, which held them all, is
-        # gone -- Rhythm & HRV, the quality panel and Report read the table).
-        kpi = self.app._kpi
-
-        def put(key: str, text: str) -> None:
-            widget = kpi.get(key)
-            if widget is not None:
-                widget.configure(text=text)
-
-        # Value text is bare (no unit suffix) -- units are baked into the
-        # tiles once at construction (make_stat_tile's unit=).
-        put("hr_mean", t.raw_text("hr.mean", 0))
-        put("hr_range", f"{t.raw_text('hr.min', 0)}–{t.raw_text('hr.max', 0)}")
-        put("rr_mean", t.raw_text("rr.mean", 0))
-        put("n_beats", str(t.value("hr.n_valid", "—")))
-        put("sdnn", t.raw_text("hrv_time.HRV_SDNN", 1))
-        put("rmssd", t.raw_text("hrv_time.HRV_RMSSD", 1))
-        put("pnn6", t.raw_text("hrv_time.HRV_pNN6", 1))
-        # Analysed duration (window end − start) -- not rdf's last Time_s,
-        # the absolute time of the last beat.
-        put("dur", t.raw_text("core.duration_s", 0))
-
-        # Compact mirrors of a few tiles -- same source numbers.
-        for key, widget in self.app._topbar_vals.items():
-            src = kpi.get(key)
-            if src is not None:
-                widget.configure(text=src.cget("text"))
-
-        # ── Signal Quality tiles ────────────────────────────────────────────
-        # Same texts as plot_quality_panel()'s Signal Quality panel.
-        score = self.app.detection.sig_quality
-        put("sq_score", f"{score}" if score is not None else "—")
-        # sq_noisy_time: duration-weighted counterpart to sq_badbeats: rodent ECG is prone
-        # to EMG contamination from near-constant movement/grooming, so a
-        # beat-count percentage alone can understate how much of the actual
-        # recording TIME is unreliable (a corrupted stretch may have very
-        # few beats detected at all). Each RR interval's duration goes to
-        # the quality of the scored beat it starts at (noisy_time_pct).
-        for key, text in quality_tile_texts(t).items():
-            put(key, text)

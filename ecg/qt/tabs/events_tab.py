@@ -250,11 +250,10 @@ class EventsTab(QtWidgets.QWidget):
         host._run_detection = lambda _thr=None: window.detection.apply_threshold()
         host._update_undo_btns = lambda: window.detection._update_undo_buttons()
         host._draw_detail = lambda *_a: None        # apply_threshold redraws it
-        host.btn_arr_edit = Value(lambda: None)
-        host.lbl_arr_edit_hint = Value(lambda: None)
 
     def _edit_toggled(self, on: bool) -> None:
-        """AnalysisController.toggle_arr_edit_mode, the button holding the state."""
+        """The Edit peaks mode (Tk's toggle_arr_edit_mode), the button holding
+        the state."""
         a = self.win.recording.analysis
         a.arr_edit_mode = bool(on)
         self.btn_edit.setText("Edit mode on" if on else "Edit peaks here")
@@ -262,7 +261,8 @@ class EventsTab(QtWidgets.QWidget):
             self.win.figures._draw_arr_detail()
 
     def step_event(self, direction: int) -> None:
-        """NavigationController.arr_step_event, the table row selected with it."""
+        """Previous / Next event (Tk's arr_step_event), the table row selected
+        with it."""
         a = self.win.recording.analysis
         n = len(a.arrhythmia_events)
         if not n:

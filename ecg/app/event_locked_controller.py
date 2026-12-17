@@ -152,8 +152,7 @@ class EventLockedController:
         change. *reason* "peaks", "autonomic" or "annotations" says why a
         result went stale; None shows the idle hint. Main thread only."""
         a = self.app.analysis
-        # From the state, not the slot: _reset_result_plots() may already
-        # have blanked the slot.
+        # From the state, not the slot: the slot may already be blank.
         had = a.event_locked is not None
         a.event_locked = None
         a.event_locked_df = None
