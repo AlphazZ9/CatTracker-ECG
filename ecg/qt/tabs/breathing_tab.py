@@ -777,7 +777,8 @@ class BreathingTab(QtWidgets.QWidget):
             self._drag = self._drag_last = float(event.xdata) - t0
             return
         if self._which == bv.V_TRACE and self._edit:
-            self.edit_at(float(event.xdata) - t0)
+            self.edit_at(float(event.xdata) - t0, pick_s=bv.pick_s(event),
+                         exact=bv.shift_held(event))
             return
         if self._which == bv.V_RATE:
             self._view = float(event.xdata) - t0 - self._width / 2
@@ -837,8 +838,8 @@ class BreathingTab(QtWidgets.QWidget):
                    round(pv.get("t_off", 0.0), 3))
             layer_for(self.canvas).show(key, lambda fig: bv.noise_hover_marker(fig, pv, t0))
             return
-        pv = resp.edit_preview(res, at)
-        key = (pv["op"], round(pv["t"], 3), id(res))
+        pv = resp.edit_preview(res, at, bv.pick_s(event), bv.shift_held(event))
+        key = (pv["op"], round(pv["t"], 3), bool(pv.get("exact")), id(res))
         layer_for(self.canvas).show(key, lambda fig: bv.breath_hover_marker(fig, res, pv, t0))
 
     def unhover(self) -> None:
@@ -858,16 +859,19 @@ class BreathingTab(QtWidgets.QWidget):
             self.show_view(bv.V_TRACE)
         self._update_edit_bar()
 
-    def edit_at(self, t: float) -> None:
-        """Add a breath at *t* (s from the trace start), or remove the one there."""
+    def edit_at(self, t: float, pick_s: float = resp.EDIT_MATCH_S,
+                exact: bool = False) -> None:
+        """Add a breath at *t* (s from the trace start), or remove the one
+        there (within *pick_s*); *exact* (Shift+click): add one right there."""
         res = self.current()
         if res is None:
             return
         edits = self.edits()
         before = list(edits)
-        if resp.toggle_edit(edits, res, t) == "exists":
+        if resp.toggle_edit(edits, res, t, pick_s, exact) == "exists":
             self.lbl_edits.setText("a breath is already at the top of the activity there: "
-                                   "click its dot to remove it")
+                                   "click its dot to remove it, or Shift+click to add one "
+                                   "exactly where you click")
             self.lbl_edits.setStyleSheet(_warn_css())
             return
         if len(edits) < len(before):

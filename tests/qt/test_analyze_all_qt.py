@@ -83,8 +83,9 @@ def test_steps_left_out_in_settings(qtbot, window):
 
 def test_prefs_round_trip_and_defaults(tmp_path):
     p = tmp_path / "aa.json"
-    assert analyze_all_prefs.load(p) == {"intervals": True, "breathing": True}
+    defaults = {"intervals": True, "breathing": True, "save_session": False}
+    assert analyze_all_prefs.load(p) == defaults
     analyze_all_prefs.save({"intervals": False, "breathing": True}, p)
-    assert analyze_all_prefs.load(p) == {"intervals": False, "breathing": True}
+    assert analyze_all_prefs.load(p) == {**defaults, "intervals": False}
     p.write_text("{not json", encoding="utf-8")
-    assert analyze_all_prefs.load(p) == {"intervals": True, "breathing": True}
+    assert analyze_all_prefs.load(p) == defaults

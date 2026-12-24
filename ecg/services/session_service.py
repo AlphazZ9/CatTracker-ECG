@@ -147,7 +147,8 @@ def _breathing_edit(d: Any) -> "Optional[dict]":
         return None
     try:
         if d.get("op") in ("add", "remove"):
-            return {"op": str(d["op"]), "t": float(d["t"])}
+            return {"op": str(d["op"]), "t": float(d["t"]),
+                    **({"exact": True} if d.get("exact") else {})}
         if d.get("op") == "noise":
             return {"op": "noise", "t_start": float(d["t_start"]), "t_end": float(d["t_end"])}
     except (KeyError, TypeError, ValueError):

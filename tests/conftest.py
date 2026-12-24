@@ -17,3 +17,12 @@ def _channel_prefs_in_tmp(tmp_path, monkeypatch):
     folder): never read from or written to the real one by a test."""
     from ecg.io import channel_prefs
     monkeypatch.setattr(channel_prefs, "PREFS_PATH", tmp_path / "channel_choice.json")
+
+
+@pytest.fixture(autouse=True)
+def _analyze_all_prefs_in_tmp(tmp_path, monkeypatch):
+    """What Analyze all includes (a preference file in the home folder):
+    never read from or written to the real one by a test."""
+    from ecg.io import analyze_all_prefs, experiments
+    monkeypatch.setattr(analyze_all_prefs, "PREFS_PATH", tmp_path / "analyze_all.json")
+    monkeypatch.setattr(experiments, "REGISTRY_PATH", tmp_path / "experiments.json")
