@@ -2168,6 +2168,17 @@ class AnalysisController:
         note, color, _, _ = self._measured_note(ivl, wt.provenance() if wt is not None else "")
         return note, color
 
+    def delineation_inputs(self, rp: "np.ndarray") -> "tuple[np.ndarray, str, float]":
+        """(signal, its description, amplitude scale) the intervals are
+        measured on: a signal that keeps the waves' shape, since the
+        detection filters (when on) reshape them (filtering.delineation_signal),
+        and the factor back to the recording's units (delineation_scale)."""
+        s = self.app.signal
+        sig, text = delineation_signal(
+            s.raw, s.filtered, s.fs, bool(s.no_filter_mode), rp,
+            notch_on=bool((s.prepare_params or {}).get("notch", False)))
+        return sig, text, delineation_scale(s.raw, sig, rp)
+
     def run_intervals(self) -> None:
         """Compute interval delineation (PR/QRS/QT/QTc) for every beat."""
         if self.app.analysis.results is None or self.app.signal.filtered is None or self.app.detection.rpeaks_ok is None:
@@ -2178,13 +2189,7 @@ class AnalysisController:
             messagebox.showwarning("Not ready", "Not enough peaks in the analysis window.")
             return
         fs  = self.app.signal.fs
-        # Landmarks on a signal that keeps the waves' shape: the detection
-        # filters (when on) reshape them (filtering.delineation_signal).
-        sig, delin_text = delineation_signal(
-            self.app.signal.raw, self.app.signal.filtered, fs,
-            bool(self.app.signal.no_filter_mode), rp,
-            notch_on=bool((self.app.signal.prepare_params or {}).get("notch", False)))
-        amp_scale = delineation_scale(self.app.signal.raw, sig, rp)
+        sig, delin_text, amp_scale = self.delineation_inputs(rp)
         # Recompute rr_ms from the windowed rp — do NOT use self.app.analysis.results["rr_ms"]
         # which came from a potentially different window in Core Analysis.
         rr  = np.diff(rp).astype(float) / fs * 1000

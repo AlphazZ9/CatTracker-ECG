@@ -3842,6 +3842,8 @@ def segment_interval_stats(intervals: "Optional[pd.DataFrame]", t_lo: float,
     t = pd.to_numeric(intervals["R_peak_s"], errors="coerce").to_numpy(dtype=float)
     inside = (t >= t_lo) & (t < t_hi)
     for key, col in SEGMENT_INTERVAL_KEYS:
+        if key == "t_amp" and not _models.QT_REPORTED:   # read now, not at import
+            continue                        # rests on the T wave the QT uses
         if col in intervals.columns:
             v = pd.to_numeric(intervals[col], errors="coerce").to_numpy(dtype=float)[inside]
             v = v[np.isfinite(v)]

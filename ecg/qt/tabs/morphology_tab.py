@@ -307,7 +307,8 @@ class MorphologyTab(QtWidgets.QScrollArea):
         rp = host._windowed_peaks()
         if rec.analysis.results is None or rp is None or len(rp) < 5:
             return
-        fs, sig = rec.signal.fs, rec.signal.filtered
+        fs = rec.signal.fs
+        sig, delin_text, amp_scale = ctl.delineation_inputs(rp)
         rr = np.diff(rp).astype(float) / fs * 1000
         wt = self.wave_template().copy()
         qtc = ctl.qtc_formula()
@@ -318,17 +319,21 @@ class MorphologyTab(QtWidgets.QScrollArea):
         self.win.run_job("Measure intervals", analyse_intervals, sig, rp, fs, rr,
                          wave_template=wt, permissive_bounds=self.chk_permissive.isChecked(),
                          qtc_formula=qtc, rr_min_ms=lo, rr_max_ms=hi,
-                         ensemble_beats=ctl.ensemble_beats(), peaks_bound=True,
-                         on_done=lambda df: self._measured(df, wt, qtc, basis),
+                         ensemble_beats=ctl.ensemble_beats(), amplitude_scale=amp_scale,
+                         peaks_bound=True,
+                         on_done=lambda df: self._measured(df, wt, qtc, basis, delin_text),
                          on_end=lambda: self.btn_measure.setEnabled(
                              self.win.recording.analysis.results is not None))
 
-    def _measured(self, df, wt: WaveTemplate, qtc: str, basis: "dict | None" = None) -> None:
+    def _measured(self, df, wt: WaveTemplate, qtc: str, basis: "dict | None" = None,
+                  delin_text: str = "") -> None:
         """AnalysisController.run_intervals's landing."""
         a = self.win.recording.analysis
         host = self.win.figures
         if a.results is None:
             return
+        if delin_text:
+            df.attrs["delineation_signal"] = delin_text
         if host.analysis_ctrl.qtc_formula() != qtc:
             df = recompute_qtc_column(df, host.analysis_ctrl.qtc_formula())
         a.results["intervals"] = df

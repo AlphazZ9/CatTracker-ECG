@@ -20,3 +20,13 @@ def test_artifact_rows_are_counted_and_named():
     assert "2 rows left out as artifacts" in artifact_rows_text(2)
     assert artifact_rows_text(0) == ""
     assert intervals_artifact_rows(_ivl().drop(columns="ensemble_n")) == 0
+
+
+def test_segment_t_amplitude_stays_hidden_with_qt(monkeypatch):
+    import pandas as pd
+    from ecg.core import models
+    from ecg.core.analysis import segment_interval_stats
+    ivl = pd.DataFrame({"R_peak_s": [1.0, 2.0], "PR_ms": [35.0, 36.0], "T_amp": [0.2, 0.3]})
+    assert segment_interval_stats(ivl, 0, 10)["t_amp"] == 0.25
+    monkeypatch.setattr(models, "QT_REPORTED", False)
+    assert np.isnan(segment_interval_stats(ivl, 0, 10)["t_amp"])
