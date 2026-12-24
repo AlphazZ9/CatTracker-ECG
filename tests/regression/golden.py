@@ -301,7 +301,12 @@ def _intervals(app: _StubApp, ensemble_beats: int) -> pd.DataFrame:
     rp = app._windowed_peaks()
     fs = app.signal.fs
     lo, hi = ctl.results_rr_bounds()
-    return analyse_intervals(app.signal.filtered, rp, fs, np.diff(rp).astype(float) / fs * 1000,
+    from ecg.core.filtering import delineation_signal
+    s = app.signal
+    sig, _desc = delineation_signal(
+        s.raw, s.filtered, fs, bool(s.no_filter_mode), rp,
+        notch_on=bool((s.prepare_params or {}).get("notch", False)))
+    return analyse_intervals(sig, rp, fs, np.diff(rp).astype(float) / fs * 1000,
                              wave_template=ctl.recording_wave_template().copy(),
                              permissive_bounds=False, qtc_formula=ctl.qtc_formula(),
                              rr_min_ms=lo, rr_max_ms=hi, ensemble_beats=ensemble_beats)

@@ -38,7 +38,7 @@ from ecg.core.analysis import (
     noise_breaks, spectrum_segments_text,
 )
 from ecg.core.autonomic import COV_METHODS
-from ecg.core.filtering import break_line_at_gaps
+from ecg.core.filtering import break_line_at_gaps, delineation_signal
 from ecg.core.metric_table import MISSING, format_metric
 from ecg.services.analysis_service import run_core_analysis
 from ecg.services.autonomic_service import run_autonomic
@@ -2171,7 +2171,12 @@ class AnalysisController:
             messagebox.showwarning("Not ready", "Not enough peaks in the analysis window.")
             return
         fs  = self.app.signal.fs
-        sig = self.app.signal.filtered
+        # Landmarks on a signal that keeps the waves' shape: the detection
+        # filters (when on) reshape them (filtering.delineation_signal).
+        sig, delin_text = delineation_signal(
+            self.app.signal.raw, self.app.signal.filtered, fs,
+            bool(self.app.signal.no_filter_mode), rp,
+            notch_on=bool((self.app.signal.prepare_params or {}).get("notch", False)))
         # Recompute rr_ms from the windowed rp — do NOT use self.app.analysis.results["rr_ms"]
         # which came from a potentially different window in Core Analysis.
         rr  = np.diff(rp).astype(float) / fs * 1000
@@ -2201,13 +2206,15 @@ class AnalysisController:
             def _prog(p: int, m: str) -> None:
                 self.app.after(0, lambda pp=p, mm=m: self.app._set_progress(pp, mm))
 
-            return analyse_intervals(sig, rp, fs, rr,
-                                     progress_cb=_prog,
-                                     wave_template=wt_for_worker,
-                                     permissive_bounds=permissive_for_worker,
-                                     qtc_formula=qtc_formula_for_worker,
-                                     rr_min_ms=rr_lo, rr_max_ms=rr_hi,
-                                     ensemble_beats=ensemble_for_worker)
+            df = analyse_intervals(sig, rp, fs, rr,
+                                   progress_cb=_prog,
+                                   wave_template=wt_for_worker,
+                                   permissive_bounds=permissive_for_worker,
+                                   qtc_formula=qtc_formula_for_worker,
+                                   rr_min_ms=rr_lo, rr_max_ms=rr_hi,
+                                   ensemble_beats=ensemble_for_worker)
+            df.attrs["delineation_signal"] = delin_text
+            return df
 
         def _done(df: "pd.DataFrame") -> None:
             if self.app.analysis.results is None or getattr(self.app, "_generation", 0) != _gen:

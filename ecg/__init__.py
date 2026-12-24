@@ -37,4 +37,4 @@ ecg/
   qt/                — the interface (PySide6 + PyQtGraph):  python -m ecg
 """
 
-__version__ = "7.6.0"
+__version__ = "7.7.0"
