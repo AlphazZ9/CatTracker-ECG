@@ -272,10 +272,12 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
             self._append_row(lbl, lo, hi)
         self.btn_add.setEnabled(self.rows.rowCount() < MAX_SEGMENTS)
 
-    def _append_row(self, lbl: str, lo: float, hi: float) -> None:
+    def _append_row(self, lbl: str, lo: "Optional[float]", hi: "Optional[float]") -> None:
+        """A row; None leaves a time empty, to type."""
         r = self.rows.rowCount()
         self.rows.insertRow(r)
-        for c, v in enumerate((lbl, fmt_s(lo), fmt_s(hi))):
+        for c, v in enumerate((lbl, "" if lo is None else fmt_s(lo),
+                               "" if hi is None else fmt_s(hi))):
             self.rows.setItem(r, c, QtWidgets.QTableWidgetItem(v))
 
     def read_rows(self) -> "list[tuple[str, float, float]]":
@@ -291,7 +293,9 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         return out
 
     def add_segment(self) -> None:
-        """A new row after the last one (as long as the last, to the end)."""
+        """A new row after the last one (as long as the last, to the end);
+        its times empty, to type, when no room is left after the last one
+        (the default two halves fill the recording)."""
         n = self.rows.rowCount()
         if n >= MAX_SEGMENTS:
             return
@@ -302,7 +306,10 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
             length = (rows[-1][2] - rows[-1][1]) if rows else dur
         except ValueError:
             lo, length = 0.0, dur
-        self._append_row(f"Segment {chr(65 + n)}", lo, min(dur, lo + length) if dur else lo)
+        if dur and dur - lo < 1.0:
+            self._append_row(f"Segment {chr(65 + n)}", None, None)
+        else:
+            self._append_row(f"Segment {chr(65 + n)}", lo, min(dur, lo + length) if dur else lo)
         self.btn_add.setEnabled(self.rows.rowCount() < MAX_SEGMENTS)
 
     def remove_segments(self) -> None:

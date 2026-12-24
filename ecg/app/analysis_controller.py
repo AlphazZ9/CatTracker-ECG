@@ -38,8 +38,9 @@ from ecg.core.analysis import (
     noise_breaks, spectrum_segments_text,
 )
 from ecg.core.autonomic import COV_METHODS
-from ecg.core.filtering import break_line_at_gaps, delineation_signal
-from ecg.core.metric_table import MISSING, format_metric
+from ecg.core.filtering import break_line_at_gaps, delineation_scale, delineation_signal
+from ecg.core.metric_table import (MISSING, artifact_rows_text, format_metric,
+                                   intervals_artifact_rows)
 from ecg.services.analysis_service import run_core_analysis
 from ecg.services.autonomic_service import run_autonomic
 from ecg.services.events_service import (av_delay_input, classify_events, event_settings,
@@ -2126,15 +2127,19 @@ class AnalysisController:
                          if c in ivl.columns]
         n_ok    = int((~ivl[interval_cols].isna().any(axis=1)).sum()) if interval_cols else 0  # type: ignore[arg-type]
         n_total = len(ivl)
-        pct     = 100.0 * n_ok / n_total if n_total else 0.0
+        n_art   = intervals_artifact_rows(ivl)
+        readable = n_total - n_art
+        pct_read = 100.0 * n_ok / readable if readable > 0 else 0.0
         # Graded by completion ratio, not "any beat succeeded" -- a
         # measurement drawn from a small, possibly-biased subset (wave
         # delineation tends to fail on exactly the abnormal beats) is a
         # very different result from a near-complete one, and both used
         # to render identically as plain green.
-        if pct >= 90:
+        # (of the rows that could be read: artifact rows, often the breaths,
+        # are left out on purpose, not failures).
+        if pct_read >= 90:
             note_color = GREEN
-        elif pct >= 50:
+        elif pct_read >= 50:
             note_color = ORANGE
         else:
             note_color = RED
@@ -2142,10 +2147,12 @@ class AnalysisController:
         # per-beat figure's title): this line says only what it adds -- the
         # template used and, when beats fail, how many and what to try.
         parts = [f"Template: {provenance}"] if provenance else []
-        if n_ok < n_total:
+        if n_art:
+            parts.append(artifact_rows_text(n_art))
+        if n_ok < readable:
             remedy = ("check template / filters" if n_ok == 0
                       else "try Permissive bounds or adjust Landmarks")
-            parts.append(f"{n_total - n_ok} outside bounds: {remedy}")
+            parts.append(f"{readable - n_ok} outside bounds: {remedy}")
         note = "  " + "  ·  ".join(parts) if parts else ""
         return note, note_color, n_ok, n_total
 
@@ -2177,6 +2184,7 @@ class AnalysisController:
             self.app.signal.raw, self.app.signal.filtered, fs,
             bool(self.app.signal.no_filter_mode), rp,
             notch_on=bool((self.app.signal.prepare_params or {}).get("notch", False)))
+        amp_scale = delineation_scale(self.app.signal.raw, sig, rp)
         # Recompute rr_ms from the windowed rp — do NOT use self.app.analysis.results["rr_ms"]
         # which came from a potentially different window in Core Analysis.
         rr  = np.diff(rp).astype(float) / fs * 1000
@@ -2212,7 +2220,8 @@ class AnalysisController:
                                    permissive_bounds=permissive_for_worker,
                                    qtc_formula=qtc_formula_for_worker,
                                    rr_min_ms=rr_lo, rr_max_ms=rr_hi,
-                                   ensemble_beats=ensemble_for_worker)
+                                   ensemble_beats=ensemble_for_worker,
+                                   amplitude_scale=amp_scale)
             df.attrs["delineation_signal"] = delin_text
             return df
 

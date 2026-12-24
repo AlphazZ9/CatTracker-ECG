@@ -72,7 +72,9 @@ HELP = (
     "movement or the cable). The Flagged breaths bar only shows where they are (◀ ▶); what "
     "you see there you settle by annotating.\n\n"
     "Annotate (Trace view): Breath — a click where a breath was missed adds one, on "
-    "the top of the activity nearby; a click on a breath (its dot) removes it. "
+    "the top of the activity nearby that is not a breath yet; a click on a breath "
+    "(its dot) removes it. Between two breaths close together, zoom in, or "
+    "Shift+click: the breath is added exactly where you click. "
     "Noise — drag over a stretch too noisy to trust: its breaths leave every "
     "statistic, the intervals touching it leave the interval statistics; a click "
     "on a noise stretch removes it. The annotations are kept by time: they apply "
@@ -527,7 +529,31 @@ def draw_breathing(fig: Any, res: "resp.Breaths", x: np.ndarray, fs: float, t0: 
 
 
 HOVER_TEXT = {"add": "click: add a breath here", "remove": "click: remove this breath",
-              "exists": "a breath is already here"}
+              "exists": "a breath is already here · Shift+click: add one exactly here"}
+HOVER_TEXT_EXACT = "Shift+click: add a breath exactly here"
+PICK_PX = 8     # a click removes a breath within this many pixels of its dot
+
+
+def pick_s(event: Any) -> float:
+    """How near a breath (s) a click at *event* removes it: PICK_PX on
+    the axes clicked, at most resp.EDIT_MATCH_S (zoomed in, close breaths
+    can be told apart)."""
+    ax = getattr(event, "inaxes", None)
+    try:
+        lo, hi = ax.get_xlim()
+        width = float(ax.bbox.width)
+        if width > 0:
+            return min(resp.EDIT_MATCH_S, PICK_PX * abs(hi - lo) / width)
+    except Exception:
+        pass
+    return resp.EDIT_MATCH_S
+
+
+def shift_held(event: Any) -> bool:
+    """Shift held during the mouse *event* (an exact addition)."""
+    mods = getattr(event, "modifiers", None) or ()
+    return ("shift" in {str(m).lower() for m in mods}
+            or "shift" in str(getattr(event, "key", "") or "").lower())
 
 
 def breath_hover_marker(fig: Any, res: "resp.Breaths", pv: dict, t0: float) -> list:
@@ -562,7 +588,8 @@ def breath_hover_marker(fig: Any, res: "resp.Breaths", pv: dict, t0: float) -> l
         [t0 + p], [y], ls="none", zorder=11, color=col,
         **(dict(marker="x", ms=11, mew=2.4) if op == "remove" else
            dict(marker="o", ms=10, mfc="none", mew=2.0)))))
-    out.append(ax2.annotate(HOVER_TEXT[op], xy=(t0 + p, y), xytext=(0, 12),
+    text = HOVER_TEXT_EXACT if op == "add" and pv.get("exact") else HOVER_TEXT[op]
+    out.append(ax2.annotate(text, xy=(t0 + p, y), xytext=(0, 12),
                             textcoords="offset points", ha="center", va="bottom",
                             fontsize=8, fontweight="bold", color=col, zorder=12,
                             annotation_clip=False,

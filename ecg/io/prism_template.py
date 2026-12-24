@@ -24,6 +24,14 @@ Table titles (the same protocol gives the same titles in every file):
   tags, "(B vs A)", when the labels are not the tags: repeated labels),
   the reference segment's column first.
 
+Grouped tables (group card, two groups or conditions or more): a frame whose
+columns are a MultiIndex (data set, subcolumn title) is written as a Prism
+*Grouped* table: one row per segment, one data set per group (or condition),
+one subcolumn per animal, titled by it, the empty subcolumns of a smaller
+group left blank. That is the layout of Prism's two-way ANOVA with repeated
+measures by row ("matched values are stacked into a subcolumn"), or of its
+mixed-effects model when values are missing.
+
 Rows (group tables) are titled by the subject, with the animal's sex in
 brackets when the group table gives one ("1146 (F)", "206" when unknown); the
 project notes list the animals by sex (``sex_notes``). The tests run on every
@@ -35,6 +43,7 @@ from __future__ import annotations
 
 import codecs
 import json
+import logging
 import math
 import os
 import re
@@ -54,6 +63,8 @@ from ecg.io.group_stats import (
     segment_labels, segment_tags, sex_text, subject_text,
 )
 from ecg.io.safe_write import write_text_atomic
+
+log = logging.getLogger("ecg")
 
 # The last template filled, remembered per user (read at call time, so a
 # test can point it elsewhere).
@@ -161,6 +172,27 @@ def sex_notes(df: "Optional[pd.DataFrame]") -> "list[tuple[str, str]]":
     order = sorted(groups, key=lambda k: (k == "not given", k))
     return [("Sex", "; ".join(f"{k}: {', '.join(groups[k])}" for k in order)),
             ("Row titles", "subject (sex), e.g. 1146 (F)")]
+
+
+def is_grouped(spec: Any) -> bool:
+    """A table spec (or _Table) written as a Prism Grouped table."""
+    frame = spec.frame if isinstance(spec, _Table) else spec[1]
+    return isinstance(frame.columns, pd.MultiIndex)
+
+
+def grouped_notes(tables: "Iterable[Any]") -> "list[tuple[str, str]]":
+    """How to read the Grouped tables of *tables*, for the project notes;
+    none when there is no such table."""
+    specs = list(tables)
+    if not any(is_grouped(t) for t in specs):
+        return []
+    out = [("Grouped tables", "rows: segments; one data set per group (or condition); one "
+            "subcolumn per animal, titled by it (blank: a smaller group)"),
+           ("Grouped tables in Prism", "Analyze > Two-way ANOVA (or Mixed-effects model when "
+            "values are missing). Groups: \"Each row represents a different time point, so "
+            "matched values are stacked into a subcolumn\". By condition (the same animal "
+            "in every data set): \"Repeated measures by both factors\"")]
+    return out
 
 
 def _owner(col: str, tags: "Sequence[str]") -> "Optional[str]":
@@ -299,13 +331,82 @@ def result_tables(res: Any, layout: str = "auto") -> "list[tuple[str, pd.DataFra
     return _unique_titles(out)
 
 
+def delta_tables(res: Any, index: "Optional[pd.Index]" = None
+                 ) -> "list[tuple[str, pd.DataFrame]]":
+    """The Δ % of the main measures of one comparison, a table per metric:
+    "Δ % SDNN", one row (the recording), one column per compared pair
+    ("Post vs Pre"), then course_tables. The titles carry no segment label,
+    so that one template serves every protocol."""
+    from ecg.io.segment_export import DELTA_PREFIX, delta_pct, main_metrics, pair_names
+    if not res.pairs:
+        return []
+    if index is None:
+        index = pd.Index([_result_subject(res)], name="subject")
+    cols = _unique([_clean(c) for c in pair_names(res)],
+                   [f"{k + 1} vs {j + 1}" for j, k in res.pairs])
+
+    def val(seg: dict, key: str) -> float:
+        try:
+            return float(seg.get(key))
+        except (TypeError, ValueError):
+            return math.nan
+    out = []
+    for key, label, _unit in main_metrics(res):
+        data = {}
+        for c, (j, k) in zip(cols, res.pairs):
+            d = delta_pct(val(res.segs[j], key), val(res.segs[k], key))
+            data[c] = [d if math.isfinite(d) else math.nan]
+        out.append((f"{DELTA_PREFIX}{_clean(label)}", pd.DataFrame(data, index=index)))
+    return out + course_tables(res, index)
+
+
+def course_tables(res: Any, index: "Optional[pd.Index]" = None
+                  ) -> "list[tuple[str, pd.DataFrame]]":
+    """With one reference for every comparison (Pre against Stim and Post):
+    the Δ % of each main measure along all the segments, "Δ % SDNN · all
+    segments", one row (the recording), the reference first at 0 % then the
+    others in % of it -- the Pre / Stim / Post graph, the animals linked.
+    Nothing with fewer than 2 comparisons or several references."""
+    from ecg.io.segment_export import (
+        COURSE_SUFFIX, DELTA_PREFIX, delta_pct, main_metrics)
+    refs = {j for j, _k in res.pairs}
+    if len(res.pairs) < 2 or len(refs) != 1:
+        return []
+    ref = refs.pop()
+    order = [ref] + [k for _j, k in res.pairs if k != ref]
+    if index is None:
+        index = pd.Index([_result_subject(res)], name="subject")
+    tags = [_clean(res.tags[i]) for i in order]
+    names = [_clean(res.segs[i].get("label", "")) or t for i, t in zip(order, tags)]
+    cols = _unique(names, tags)
+
+    def val(seg: dict, key: str) -> float:
+        try:
+            return float(seg.get(key))
+        except (TypeError, ValueError):
+            return math.nan
+    out = []
+    for key, label, _unit in main_metrics(res):
+        r = val(res.segs[ref], key)
+        data = {}
+        for c, i in zip(cols, order):
+            d = delta_pct(r, val(res.segs[i], key))
+            data[c] = [d if math.isfinite(d) else math.nan]
+        out.append((f"{DELTA_PREFIX}{_clean(label)}{COURSE_SUFFIX}",
+                    pd.DataFrame(data, index=index)))
+    return out
+
+
 def recording_tables(res: Any, layout: str = "auto") -> "list[tuple]":
     """Everything the Prism export of one comparison holds: the comparison
-    table, the per-metric tables (result_tables), then the HR block means,
+    table and the Δ % of its main measures, the per-metric tables
+    (result_tables) and their Δ % (delta_tables), then the HR block means,
     the RR series and the Poincaré pairs (segment_export.prism_tables)."""
     from ecg.io.segment_export import prism_tables
     old = [(name, df, (x or None)) for name, df, x, _rows in prism_tables(res)]
-    return _unique_titles(old[:1] + list(result_tables(res, layout)) + old[1:])
+    head = [t for t in old if _norm(t[0]) in _EXTRA_TITLES[:2]]
+    rest = [t for t in old if t not in head]
+    return _unique_titles(head + list(result_tables(res, layout)) + delta_tables(res) + rest)
 
 
 def metric_tables(source: Any, layout: str = "auto", **kw: Any) -> "list[tuple]":
@@ -378,6 +479,30 @@ class _Table:
     x: "Optional[str]" = None
 
     @property
+    def grouped(self) -> bool:
+        """A Grouped table: columns (data set, subcolumn title)."""
+        return isinstance(self.frame.columns, pd.MultiIndex)
+
+    def _positions(self, col: str) -> "list[int]":
+        return [i for i, c in enumerate(self.frame.columns) if str(c[0]) == col]
+
+    def subcolumns(self, col: str) -> "list[list[Any]]":
+        """The values of each subcolumn of the data set *col*."""
+        if not self.grouped:
+            return [self.frame[col].tolist()]
+        return [self.frame.iloc[:, i].tolist() for i in self._positions(col)]
+
+    def subcolumn_titles(self, col: str) -> "list[str]":
+        if not self.grouped:
+            return [""]
+        return [_clean(self.frame.columns[i][1]) for i in self._positions(col)]
+
+    @property
+    def replicates(self) -> int:
+        return max((len(self._positions(c)) for c in self.y_columns), default=1) \
+            if self.grouped else 1
+
+    @property
     def row_titles(self) -> "Optional[list[str]]":
         idx = self.frame.index
         if isinstance(idx, pd.RangeIndex) and idx.start == 0 and idx.step == 1:
@@ -386,6 +511,8 @@ class _Table:
 
     @property
     def y_columns(self) -> "list[str]":
+        if self.grouped:
+            return list(dict.fromkeys(str(c[0]) for c in self.frame.columns))
         return [str(c) for c in self.frame.columns if c != self.x]
 
 
@@ -396,6 +523,9 @@ def _tables(specs: "Iterable[Any]") -> "list[_Table]":
             out.append(spec)
             continue
         title, frame = spec[0], spec[1].copy()
+        if isinstance(frame.columns, pd.MultiIndex):
+            out.append(_Table(str(title), frame))
+            continue
         frame.columns = [str(c) for c in frame.columns]
         x = spec[2] if len(spec) > 2 and spec[2] not in (0, "", None) else None
         x = str(x) if x is not None else None
@@ -408,11 +538,32 @@ def _width(texts: "Iterable[str]", lo: int, hi: int = 240) -> int:
     return int(min(hi, max(lo, 7 * longest + 16)))
 
 
+def _subcolumn_titles_xml(t: _Table, cols: "Sequence[Optional[str]]", n: int,
+                          nl: str) -> "Optional[str]":
+    """The <SubColumnTitles> of a Grouped table: for each Y column in *cols*
+    (None: a template column without data) its *n* subcolumn titles, each
+    data set its own (OwnSet 1). None when no subcolumn has a title."""
+    flat: "list[str]" = []
+    for c in cols:
+        titles = t.subcolumn_titles(c) if c is not None else []
+        flat += (titles + [""] * n)[:n]
+    if not any(flat):
+        return None
+    parts = [f"<SubColumnTitles{_attrs(OwnSet=1)}>"]
+    for title in flat:
+        parts.append(nl.join(["<Subcolumn>", _d(title or None, text=True), "</Subcolumn>"]))
+    parts.append("</SubColumnTitles>")
+    return nl.join(parts)
+
+
 def _new_table_xml(t: _Table, table_id: str, nl: str) -> str:
     """A table of the export, written as Prism writes one."""
     xy = t.x is not None
+    n = t.replicates
     head = (_attrs(ID=table_id, XFormat="numbers", YFormat="replicates", Replicates=1,
                    TableType="XY", EVFormat="AsteriskAfterNumber") if xy else
+            _attrs(ID=table_id, XFormat="none", YFormat="replicates", Replicates=n,
+                   TableType="TwoWay", EVFormat="AsteriskAfterNumber") if t.grouped else
             _attrs(ID=table_id, XFormat="none", YFormat="replicates", Replicates=1,
                    TableType="OneWay", EVFormat="AsteriskAfterNumber"))
     parts = [f"<Table{head}>", f"<Title>{escape(t.title)}</Title>"]
@@ -420,6 +571,17 @@ def _new_table_xml(t: _Table, table_id: str, nl: str) -> str:
     if rows is not None:
         parts += [f"<RowTitlesColumn{_attrs(Width=_width(rows, 39))}>",
                   _subcolumn(rows, nl, text=True), "</RowTitlesColumn>"]
+    if t.grouped:
+        st = _subcolumn_titles_xml(t, t.y_columns, n, nl)
+        if st:
+            parts.append(st)
+        for c in t.y_columns:
+            parts.append(_column_xml(
+                f"<YColumn{_attrs(Width=_width([c], 89), Decimals=4, Subcolumns=n)}>",
+                f"<Title>{escape(c)}</Title>", None, n, len(t.frame), "YColumn", nl,
+                subs=t.subcolumns(c)))
+        parts.append("</Table>")
+        return nl.join(parts)
     if xy:
         parts += [f"<XColumn{_attrs(Width=_width([t.x], 89), Decimals=4, Subcolumns=1)}>",
                   f"<Title>{escape(str(t.x))}</Title>",
@@ -432,13 +594,43 @@ def _new_table_xml(t: _Table, table_id: str, nl: str) -> str:
     return nl.join(parts)
 
 
+# Prism 10 crashes (stack buffer overflow) when it saves a .pzfx whose project
+# notes hold a long value, "Template tables filled" of a 51-table template for
+# one: 775 bytes crash it, 80 don't. A long value goes on several rows, each
+# short enough for a 256-byte buffer.
+_INFO_VALUE_MAX = 200  # UTF-8 bytes, once escaped
+
+
+def _info_values(value: str) -> "list[str]":
+    """*value* in pieces of at most _INFO_VALUE_MAX bytes, cut after a comma or
+    a space when there is one, else between two characters."""
+    def size(s: str) -> int:
+        return len(escape(s).encode("utf-8"))
+
+    out: "list[str]" = []
+    while size(value) > _INFO_VALUE_MAX:
+        n = used = 0
+        for ch in value:
+            used += size(ch)
+            if used > _INFO_VALUE_MAX:
+                break
+            n += 1
+        cut = value.rfind(", ", 0, n) + 1 or max(value.rfind(" ", 0, n), 0) or n
+        out.append(value[:cut].rstrip())
+        value = value[cut:].lstrip()
+    return out + [value] if value or not out else out
+
+
 def _info_xml(rows: "Sequence[tuple[Any, Any]]", info_id: str, nl: str) -> str:
     parts = [f"<Info{_attrs(ID=info_id)}>", f"<Title>{escape(NOTES_TITLE)}</Title>", "<Notes/>"]
     for name, value in rows:
         v = "" if value is None or (isinstance(value, float) and not math.isfinite(value)) \
             else str(value)
-        parts.append(f"<Constant><Name>{escape(str(name))}</Name>"
-                     + (f"<Value>{escape(v)}</Value>" if v else "<Value/>") + "</Constant>")
+        for k, piece in enumerate(_info_values(v), start=1):
+            label = str(name) if k == 1 else f"{name} ({k})"
+            parts.append(f"<Constant><Name>{escape(label)}</Name>"
+                         + (f"<Value>{escape(piece)}</Value>" if piece else "<Value/>")
+                         + "</Constant>")
     parts.append("</Info>")
     return nl.join(parts)
 
@@ -556,13 +748,26 @@ def _title_xml(raw: "Optional[str]", kept: str, new: str) -> "Optional[str]":
 
 
 def _column_xml(head: str, title_xml: "Optional[str]", values: "Optional[list]",
-                n_sub: int, n_rows: int, tag: str, nl: str) -> str:
+                n_sub: int, n_rows: int, tag: str, nl: str,
+                subs: "Optional[list[list]]" = None) -> str:
+    """A column element: *values* in its first subcolumn (or each of *subs*
+    in its own), the other subcolumns up to *n_sub* empty."""
     parts = [head] + ([title_xml] if title_xml else [])
-    first = _subcolumn(values, nl) if values is not None else _empty_subcolumn(n_rows, nl)
-    parts.append(first)
-    parts += [_empty_subcolumn(n_rows, nl) for _ in range(n_sub - 1)]
+    if subs is None:
+        subs = [values] if values is not None else []
+    parts += [_subcolumn(v, nl) for v in subs]
+    parts += [_empty_subcolumn(n_rows, nl) for _ in range(max(1, n_sub) - len(subs))]
     parts.append(f"</{tag}>")
     return nl.join(parts)
+
+
+def _set_attr(head: str, name: str, value: Any) -> str:
+    """The start tag *head* with the attribute *name* set to *value*."""
+    pat = rf'(\s{name}\s*=\s*)"[^"]*"'
+    if re.search(pat, head):
+        return re.sub(pat, lambda m: f'{m.group(1)}"{value}"', head, count=1)
+    end = len(head) - (2 if head.endswith("/>") else 1)
+    return head[:end].rstrip() + f' {name}="{value}"' + head[end:]
 
 
 @dataclass
@@ -641,6 +846,7 @@ def _fill_table(sub: str, t: _Table, nl: str, report: FillReport, ttitle: str) -
     ys = _child_spans(sub, "YColumn")
     fn = _child_spans(sub, "FloatingNote")
     body_end = sub.rfind(f"</{tag}>")
+    rows_at: "Optional[int]" = None
     # Row titles.
     if rt:
         a, b = rt[0]
@@ -650,6 +856,7 @@ def _fill_table(sub: str, t: _Table, nl: str, report: FillReport, ttitle: str) -
     elif rows is not None:
         firsts = [s for s, _e in (xa + xc + ys + fn)]
         at = min(firsts) if firsts else body_end
+        rows_at = at
         edits.append((at, at, nl.join([f"<RowTitlesColumn{_attrs(Width=_width(rows, 39))}>",
                                        _subcolumn(rows, nl, text=True),
                                        "</RowTitlesColumn>"]) + nl))
@@ -675,6 +882,10 @@ def _fill_table(sub: str, t: _Table, nl: str, report: FillReport, ttitle: str) -
     # template columns in order.
     produced = t.y_columns
     tmpl = [_column_parts(sub[a:b], "YColumn") for a, b in ys]
+    # A Grouped table: every data set as many subcolumns as the largest
+    # group, or as the template had (its extra ones left empty).
+    grouped = t.grouped
+    n_rep = max([t.replicates] + [p_[3] for p_ in tmpl]) if grouped else 1
     ttitles = [_norm(p[2]) for p in tmpl]
     assign: "dict[int, int]" = {}            # produced column -> template column
     for i, c in enumerate(produced):
@@ -694,10 +905,17 @@ def _fill_table(sub: str, t: _Table, nl: str, report: FillReport, ttitle: str) -
     by_tmpl = {j: i for i, j in assign.items()}
     for j, ((a, b), (head, raw, title, n_sub)) in enumerate(zip(ys, tmpl)):
         i = by_tmpl.get(j)
-        values = t.frame[produced[i]].tolist() if i is not None else None
+        values = (t.frame[produced[i]].tolist() if i is not None and not grouped
+                  else None)
         if i is None:
             report.notes.append(f"{ttitle}: column '{title or j + 1}' has no data, left empty")
         new_title = produced[i] if i is not None else ""
+        if grouped:
+            edits.append((a, b, _column_xml(
+                _set_attr(head, "Subcolumns", n_rep), _title_xml(raw, title, new_title),
+                None, n_rep, n_rows, "YColumn", nl,
+                subs=t.subcolumns(produced[i]) if i is not None else None)))
+            continue
         edits.append((a, b, _column_xml(head, _title_xml(raw, title, new_title),
                                         values, n_sub, n_rows, "YColumn", nl)))
     extra = [i for i in range(len(produced)) if i not in assign]
@@ -705,12 +923,12 @@ def _fill_table(sub: str, t: _Table, nl: str, report: FillReport, ttitle: str) -
         if ys:
             last = sub[ys[-1][0]: ys[-1][1]]
             head0 = _open_tag(last, "YColumn")
-            head0 = re.sub(r'\sSubcolumns\s*=\s*"\d+"', ' Subcolumns="1"', head0)
+            head0 = _set_attr(head0, "Subcolumns", n_rep)
             at, lead = ys[-1][1], True
         else:
             # After the row titles and X columns (the schema's order), else
             # before the floating notes or at the end.
-            head0 = f"<YColumn{_attrs(Width=89, Decimals=4, Subcolumns=1)}>"
+            head0 = f"<YColumn{_attrs(Width=89, Decimals=4, Subcolumns=n_rep)}>"
             ends = [e for _s, e in (rt + xc + xa)]
             if ends:
                 at, lead = max(ends), True
@@ -719,10 +937,30 @@ def _fill_table(sub: str, t: _Table, nl: str, report: FillReport, ttitle: str) -
         new = []
         for i in extra:
             new.append(_column_xml(head0, _title_xml(None, "", produced[i]),
-                                   t.frame[produced[i]].tolist(), 1, n_rows, "YColumn", nl))
+                                   None, n_rep, n_rows, "YColumn", nl,
+                                   subs=t.subcolumns(produced[i])))
             report.notes.append(f"{ttitle}: column '{produced[i]}' added")
         text = nl.join(new)
         edits.append((at, at, nl + text if lead else text + nl))
+    if grouped:
+        # The table: Grouped, with replicates; the animals' names over the
+        # subcolumns, in the order of the Y columns written.
+        h = sub[: sub.find(">") + 1]
+        edits.append((0, len(h), _set_attr(_set_attr(h, "YFormat", "replicates"),
+                                           "Replicates", n_rep)))
+        order = [produced[by_tmpl[j]] if j in by_tmpl else None for j in range(len(tmpl))]
+        order += [produced[i] for i in extra]
+        st = _subcolumn_titles_xml(t, order, n_rep, nl)
+        sc = _child_spans(sub, "SubColumnTitles")
+        if sc:
+            edits.append((sc[0][0], sc[0][1], st or ""))
+        elif st and rt:
+            edits.append((rt[0][1], rt[0][1], nl + st))
+        elif st and rows_at is not None:
+            edits.append((rows_at, rows_at, st + nl))
+        elif st:
+            at = min([s_ for s_, _e in (xc + xa + ys)] or [body_end])
+            edits.append((at, at, st + nl))
     return _apply(sub, edits)
 
 
@@ -739,11 +977,16 @@ def _clear_table(sub: str, nl: str) -> str:
         for a, b in _child_spans(sub, ctag):
             head, raw, _title, n_sub = _column_parts(sub[a:b], ctag)
             edits.append((a, b, _column_xml(head, raw, None, n_sub, 0, ctag, nl)))
+    # The animals' names over a Grouped table's subcolumns: gone with them.
+    for a, b in _child_spans(sub, "SubColumnTitles")[:1]:
+        edits.append((a, b, ""))
     return _apply(sub, edits)
 
 
 # Titles of a recording's extra tables (segment_export.prism_tables).
-_EXTRA_TITLES = ("comparison", "hr block means (bpm)")
+_EXTRA_TITLES = ("comparison", "δ % (main metrics)", "hr block means (bpm)")
+# The Δ % of a recording's main measures (delta_tables): "Δ % SDNN".
+_DELTA_PREFIX = "δ % "
 _EXTRA_XY_PREFIXES = ("rr ", "poincaré ")
 
 
@@ -752,13 +995,27 @@ def _metric_key(title: str) -> str:
     return _norm(_clean(title).split(PAIR_SEP.strip(), 1)[0])
 
 
+def _is_main_delta(n: str, keys: "set[str]") -> bool:
+    """*n* (a normalised title) is the Δ % table of a main measure, as
+    Compare segments and the Group tab make it ("Δ % SDNN", "Δ % SDNN ·
+    Grouped"...), or of a metric of this export (*keys*, units dropped) --
+    not just any title that starts with "Δ %"."""
+    from ecg.io.segment_export import MAIN_DELTA_LABELS
+    if not n.startswith(_DELTA_PREFIX):
+        return False
+    rest = n[len(_DELTA_PREFIX):].split(PAIR_SEP.strip(), 1)[0].strip()
+    known = {_norm(lbl) for lbl in MAIN_DELTA_LABELS}
+    known |= {re.sub(r"\s*\([^()]*\)\s*$", "", k).strip() for k in keys}
+    return rest in known
+
+
 def _is_ours(title: str, head: str, keys: "set[str]") -> bool:
     """A template table this app makes: a metric of the tables written (all
     segments or a pair), or one of a recording's extra tables."""
     n = _norm(title)
     if not n:
         return False
-    if _metric_key(title) in keys or n in _EXTRA_TITLES:
+    if _metric_key(title) in keys or n in _EXTRA_TITLES or _is_main_delta(n, keys):
         return True
     xy = re.search(r'\bTableType\s*=\s*"XY"', head) is not None
     return xy and n.startswith(_EXTRA_XY_PREFIXES)
@@ -1000,8 +1257,10 @@ def write_metric_pzfx(tables: "Iterable[Any]", path: str,
 # ── Reading back (tests, the live check) ─────────────────────────────────
 
 def read_tables(path: str) -> "dict[str, dict]":
-    """{title: {"id", "rows", "columns": {title: values}, "x"}} of each data
-    table of a .pzfx (values as text, None for an empty cell)."""
+    """{title: {"id", "rows", "columns": {title: values}, "x", "type",
+    "subcolumns": {title: [values of each subcolumn]}, "subcolumn_titles"}}
+    of each data table of a .pzfx (values as text, None for an empty cell;
+    "columns" holds the first subcolumn)."""
     root = ET.parse(path).getroot()
 
     def local(tag: str) -> str:
@@ -1019,7 +1278,9 @@ def read_tables(path: str) -> "dict[str, dict]":
     for el in root:
         if local(el.tag) not in _DATA_TAGS:
             continue
-        info: "dict[str, Any]" = {"id": el.get("ID"), "rows": None, "columns": {}, "x": None}
+        info: "dict[str, Any]" = {"id": el.get("ID"), "rows": None, "columns": {}, "x": None,
+                                  "type": el.get("TableType"), "subcolumns": {},
+                                  "subcolumn_titles": None}
         title = ""
         for ch in el:
             tag = local(ch.tag)
@@ -1028,6 +1289,8 @@ def read_tables(path: str) -> "dict[str, dict]":
             elif tag == "RowTitlesColumn":
                 subs = sub_values(ch)
                 info["rows"] = subs[0] if subs else []
+            elif tag == "SubColumnTitles":
+                info["subcolumn_titles"] = [v[0] if v else None for v in sub_values(ch)]
             elif tag in ("XColumn", "YColumn"):
                 t = next((c for c in ch if local(c.tag) == "Title"), None)
                 ct = _clean("".join(t.itertext())) if t is not None else ""
@@ -1035,27 +1298,51 @@ def read_tables(path: str) -> "dict[str, dict]":
                 if tag == "XColumn":
                     info["x"] = (ct, subs[0] if subs else [])
                 else:
-                    info["columns"][ct or f"#{len(info['columns']) + 1}"] = subs[0] if subs else []
+                    key = ct or f"#{len(info['columns']) + 1}"
+                    info["columns"][key] = subs[0] if subs else []
+                    info["subcolumns"][key] = subs
         tables[title] = info
     return tables
 
 
 # ── The last template, remembered ────────────────────────────────────────
 
-def load_last_template(prefs: "Optional[Path]" = None) -> str:
-    """The template filled last ('' when none, or it is gone)."""
+def _load_prefs(prefs: "Optional[Path]" = None) -> "dict[str, Any]":
     p = Path(prefs) if prefs is not None else PREFS_PATH
     try:
         with open(p, encoding="utf-8") as fh:
-            path = str(json.load(fh).get("template", ""))
-    except (OSError, ValueError, AttributeError):
-        return ""
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_prefs(changes: "dict[str, Any]", prefs: "Optional[Path]" = None,
+                what: str = "Prism preference") -> None:
+    """*changes* written over the remembered preferences (the others kept)."""
+    p = Path(prefs) if prefs is not None else PREFS_PATH
+    data = {**_load_prefs(p), **changes}
+    try:
+        write_text_atomic(p, json.dumps(data))
+    except OSError as exc:
+        log.warning("%s not remembered (%s): %s", what, p, exc)
+
+
+def load_last_template(prefs: "Optional[Path]" = None) -> str:
+    """The template filled last ('' when none, or it is gone)."""
+    path = str(_load_prefs(prefs).get("template", "") or "")
     return path if path and os.path.exists(path) else ""
 
 
 def save_last_template(template: str, prefs: "Optional[Path]" = None) -> None:
-    p = Path(prefs) if prefs is not None else PREFS_PATH
-    try:
-        write_text_atomic(p, json.dumps({"template": str(template)}))
-    except OSError:
-        pass
+    _save_prefs({"template": str(template)}, prefs, "Last Prism template")
+
+
+def load_fill_directly(prefs: "Optional[Path]" = None) -> bool:
+    """Whether Prism… fills the last template at once (no menu, no template
+    to choose): off until the user turns it on."""
+    return _load_prefs(prefs).get("fill_directly") is True
+
+
+def save_fill_directly(on: bool, prefs: "Optional[Path]" = None) -> None:
+    _save_prefs({"fill_directly": bool(on)}, prefs, "Prism one-click setting")

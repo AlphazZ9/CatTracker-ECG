@@ -11,6 +11,7 @@ import os
 import warnings
 from datetime import datetime
 from pathlib import Path
+from copy import copy
 from typing import Any, Optional, cast
 
 import numpy as np
@@ -23,13 +24,13 @@ from openpyxl.utils import get_column_letter
 from ecg.core.models import (
     AnalysisResults, PREMATURE_DEFINITION_TEXT, event_kind_label,
 )
-from ecg.core.models import QT_REPORTED, reported_intervals
+from ecg.core.models import QT_REPORTED, reported_interval_columns, reported_intervals
 from ecg.core.detection import premature_summary_rows
 from ecg.core.analysis import (
     HR_RANGE_TEXT, LEGACY_SPECTRAL_TEXT, SPECTRAL_METHOD_TEXT, spectrum_segments_text,
     analysed_duration_s, analysis_provenance_rows, analysis_window_span,
-    ensemble_short_text, hrv_freq_is_legacy, hrv_freq_withheld_reason,
-    interval_disclosure_rows,
+    hrv_freq_is_legacy, hrv_freq_withheld_reason,
+    interval_bins, interval_disclosure_rows, interval_sheet_frames,
     nonlinear_subset_text, qtc_formula_text, rr_exclusion_report,
     RR_ASYMMETRY_TEXT,
     rr_timeseries,
@@ -323,6 +324,20 @@ def _round_or_none(v: "Optional[float]", nd: int) -> "Optional[float]":
     return round(float(v), nd) if v is not None and np.isfinite(v) else None
 
 
+
+def _cell_kind(value: Any) -> str:
+    """Which of write_dataframe's cell formats *value* takes (its style)."""
+    if isinstance(value, (bool, np.bool_)):
+        return "bool"
+    if isinstance(value, float):
+        if pd.isna(value):
+            return "nan"
+        return "sci" if abs(value) >= 1e6 or (abs(value) < 0.001 and value != 0) else "fix"
+    if isinstance(value, (int, np.integer)):
+        return "int"
+    return "other"
+
+
 class ExcelExporter:
     """Pure utility — builds formatted openpyxl workbooks with no GUI dependency.
 
@@ -402,14 +417,43 @@ class ExcelExporter:
 
         ws.row_dimensions[start_row].height = 18
 
+        # Each cell's style is one of a few (fill x number format): styled
+        # once the slow way, then copied (openpyxl hashes every style object
+        # on each assignment: ~1 s per 10 000 cells otherwise).
+        fills = {"even": cls.alt_fill(True), "odd": cls.alt_fill(False), "peak": cls.peak_fill()}
+        done: "dict[tuple[str, str], Any]" = {}
+
+        def _styled(cell: Any, fill_key: str, kind: str) -> bool:
+            """Copy the cached style of (fill, kind) onto *cell*; False when
+            not cached yet (then style it and call _remember)."""
+            st = done.get((fill_key, kind))
+            if st is None:
+                return False
+            cell._style = copy(st)
+            return True
+
         for row_idx, (_, series) in enumerate(df.iterrows(), start=1):
             is_peak = (peak_col is not None and peak_set is not None
                        and series.get(peak_col, None) in peak_set)
-            fill = cls.peak_fill() if is_peak else cls.alt_fill(row_idx % 2 == 0)
+            fill_key = "peak" if is_peak else ("even" if row_idx % 2 == 0 else "odd")
+            fill = fills[fill_key]
 
             for col_idx, (col_name, value) in enumerate(series.items(), start=1):
                 xrow = start_row + row_idx
                 cell = ws.cell(row=xrow, column=col_idx)
+                kind = _cell_kind(value)
+                if _styled(cell, fill_key, kind):
+                    if kind == "bool":
+                        cell.value = bool(value)
+                    elif kind in ("fix", "sci"):
+                        cell.value = float(value)  # type: ignore[assignment]
+                    elif kind == "int":
+                        cell.value = int(value)  # type: ignore[assignment]
+                    elif kind == "nan":
+                        cell.value = None
+                    else:
+                        cell.value = value
+                    continue
                 cell.font   = data_font
                 cell.fill   = fill
                 cell.border = border
@@ -439,6 +483,7 @@ class ExcelExporter:
                     cell.alignment = num_align
                 else:
                     cell.value = value
+                done[(fill_key, kind)] = copy(cell._style)
 
         ws.freeze_panes = ws.cell(row=start_row + 1, column=1)  # type: ignore[assignment]
 
@@ -654,7 +699,17 @@ class ExcelExporter:
             ("HRV_Time",      results.get("hrv_time"),    "1565C0"),
             ("HRV_Frequency", hrv_freq_sheet_frame(cast(dict, results)), "6A1B9A"),
             ("HRV_NonLinear", results.get("hrv_nonlin"),  "00695C"),
-            ("ECG_Intervals", reported_intervals(results.get("intervals")), "AD1457"),
+        ]
+        # The intervals: their values per beat / row, a median per minute,
+        # and the wave positions on a sheet of their own.
+        ivl_vals, ivl_marks = interval_sheet_frames(reported_intervals(results.get("intervals")))
+        sheet_specs += [
+            ("ECG_Intervals", ivl_vals, "AD1457"),
+            ("ECG_Intervals_per_min", interval_bins(reported_intervals(results.get("intervals")),
+                                                    columns=reported_interval_columns(
+                                                        ("PR_ms", "QRS_ms", "QT_ms", "QTc_ms"))),
+             "AD1457"),
+            ("ECG_Landmarks", ivl_marks, "AD1457"),
         ]
         for name, df, color in sheet_specs:
             if df is None or df.empty:
@@ -1245,53 +1300,21 @@ def _prism_hrv_nonlin(out: _PrismTables, results: "AnalysisResults") -> None:
     })
 
 
-_PRISM_INTERVAL_COLS = [
-    ("PR_ms",  "PR (ms)"),
-    ("QRS_ms", "QRS (ms)"),
-    ("QT_ms",  "QT (ms)"),
-    ("QTc_ms", "QTc (ms)"),
-]
-
-
 def _prism_intervals(out: _PrismTables, results: "AnalysisResults") -> None:
-    """5. ECG intervals per beat (OneWay — distributions) and
-    6. their timeline (XY)."""
-    ivl = reported_intervals(results.get("intervals"))
-    if ivl is None or ivl.empty:
-        return
-    ivl_cols = {
-        label: ivl[col].dropna().values
-        for col, label in _PRISM_INTERVAL_COLS
-        if col in ivl.columns and ivl[col].notna().sum() > 0
-    }
-    if ivl_cols:
-        # OneWay: pad shorter columns with NaN so DataFrame is rectangular
-        max_len = max(len(v) for v in ivl_cols.values())
-        df = pd.DataFrame({
-            k: pd.Series(
-                np.pad(np.asarray(v, dtype=float),
-                       (0, max_len - len(v)),
-                       constant_values=np.nan)
-            )
-            for k, v in ivl_cols.items()
-        })
-        # Rows of a rolling median are not one value per beat.
-        out.add("ECG Intervals (rolling median)" if ensemble_short_text(ivl)
-                else "ECG Intervals per Beat", df, x_col=0, row_name=False)
+    """5. ECG intervals per minute (XY).
 
-    # analyse_intervals times each beat by its R peak (R_peak_s); it has
-    # no Time_s column, so keying on Time_s alone never wrote this table.
-    t_col = next((c for c in ("Time_s", "R_peak_s") if c in ivl.columns), None)
-    if t_col is None:
-        return
-    tl_cols = {
-        label: ivl[col].fillna(np.nan).values
-        for col, label in _PRISM_INTERVAL_COLS
-        if col in ivl.columns
-    }
-    if tl_cols:
-        tl_df = pd.DataFrame({"Time (s)": ivl[t_col].values, **tl_cols})
-        out.add("ECG Intervals — Timeline", tl_df, x_col="Time (s)")
+    One median per minute of PR / QRS (QT / QTc when reported): what a
+    Prism graph of the recording needs. The rows themselves (thousands,
+    and overlapping when they are rolling medians) stay in the Excel
+    export, where n and SEM of a column of them are not offered."""
+    ivl = reported_intervals(results.get("intervals"))
+    ivl_min = interval_bins(ivl, columns=reported_interval_columns(
+        ("PR_ms", "QRS_ms", "QT_ms", "QTc_ms")))
+    if ivl_min is not None and not ivl_min.empty:
+        out.add("ECG Intervals — median per minute",
+                ivl_min.drop(columns=["n"]), x_col="Time (min)")
+        out.add("ECG Intervals — rows per minute", ivl_min[["Time (min)", "n"]],
+                x_col="Time (min)")
 
 
 def _prism_rolling(out: _PrismTables,
@@ -1322,7 +1345,8 @@ def _prism_epochs(out: _PrismTables, epoch_df: "Optional[pd.DataFrame]") -> None
     df_e.insert(0, "Time (s)",
                 ((df_e["Epoch_start_s"] + df_e["Epoch_end_s"]) / 2).round(2))
     rename_e = {"HR_mean": "HR (bpm)", "MeanNN": "MeanNN (ms)",
-                "SDNN": "SDNN (ms)", "RMSSD": "RMSSD (ms)"}
+                "SDNN": "SDNN (ms)", "RMSSD": "RMSSD (ms)",
+                "PR_median": "PR (ms)", "QRS_median": "QRS (ms)"}
     df_e = df_e.rename(columns={k: v for k, v in rename_e.items()
                                 if k in df_e.columns})
     # Keep only numeric columns
@@ -1458,11 +1482,11 @@ class PrismExporter:
     Tables exported
     ───────────────
     XY        — RR intervals & HR tachogram (+ its HRV-validity flag),
-                ECG intervals timeline, Rolling HRV timeline, Epoch HRV
+                ECG intervals (median per minute, + rows per minute),
+                Rolling HRV timeline, Epoch HRV
                 (+ their per-window / per-epoch interval counts)
     Column    — HRV time-domain summary, frequency-domain summary,
                 non-linear summary  (with named row titles)
-    OneWay    — ECG intervals per beat (PR / QRS / QT / QTc distributions)
     """
 
     @staticmethod
