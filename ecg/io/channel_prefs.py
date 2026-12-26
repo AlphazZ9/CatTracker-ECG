@@ -1,6 +1,7 @@
-"""How the channel is chosen when a file opens: asked each time (default), or
-the channel that looks most like an ECG opened directly (it can still be
-changed with Choose... beside Channel). Kept in ~/.ecg_channel_choice.json,
+"""How the channel is chosen when a file opens: the channel that looks most
+like an ECG opened directly (default since 7.8.0, as Tom ECG Analysis 6.5:
+the list only when no channel looks like one; Open ▾ > Change channel...
+loads another), or asked each time (Settings). Kept in ~/.ecg_channel_choice.json,
 like the other preferences of the app."""
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from typing import Optional
 log = logging.getLogger("ecg")
 
 PREFS_PATH: Path = Path.home() / ".ecg_channel_choice.json"
-DEFAULTS = {"open_most_ecg_like": False}
+DEFAULTS = {"open_most_ecg_like": True}
 
 
 def load(path: "Optional[Path]" = None) -> "dict[str, bool]":
@@ -27,7 +28,7 @@ def load(path: "Optional[Path]" = None) -> "dict[str, bool]":
             if isinstance(raw.get(key), bool):
                 out[key] = raw[key]
     except (OSError, ValueError, AttributeError) as exc:
-        log.warning("Channel choice preferences not read (%s): asked each time", exc)
+        log.warning("Channel choice preferences not read (%s): the defaults", exc)
     return out
 
 

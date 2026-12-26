@@ -57,6 +57,7 @@ def test_single_analysable_channel_is_taken_without_asking(qtbot, window, monkey
 
 def test_the_channels_are_listed_and_the_one_picked_is_loaded(qtbot, window, monkeypatch,
                                                               two_channel_file):
+    channel_prefs.save({"open_most_ecg_like": False})     # asked each time (Settings)
     asked = []
 
     def ask(name, choices, current):
@@ -75,6 +76,7 @@ def test_the_channels_are_listed_and_the_one_picked_is_loaded(qtbot, window, mon
 
 def test_cancel_loads_nothing_and_detect_asks_again(qtbot, window, monkeypatch,
                                                     two_channel_file):
+    channel_prefs.save({"open_most_ecg_like": False})     # asked each time (Settings)
     answers = [None, "Lead_II"]
     monkeypatch.setattr(window, "ask_channel", lambda *a: answers.pop(0))
     window.open_path(str(two_channel_file))
@@ -89,9 +91,9 @@ def test_cancel_loads_nothing_and_detect_asks_again(qtbot, window, monkeypatch,
     assert window.recording.signal.channel == "Lead_II"
 
 
-def test_preference_opens_the_most_ecg_like_channel(qtbot, window, monkeypatch,
-                                                    two_channel_file):
-    channel_prefs.save({"open_most_ecg_like": True})
+def test_the_most_ecg_like_channel_opens_directly_by_default(qtbot, window, monkeypatch,
+                                                             two_channel_file):
+    assert channel_prefs.open_most_ecg_like()
     monkeypatch.setattr(window, "ask_channel",
                         lambda *a: pytest.fail("asked despite the preference"))
     window.open_path(str(two_channel_file))
@@ -102,6 +104,7 @@ def test_preference_opens_the_most_ecg_like_channel(qtbot, window, monkeypatch,
 
 def test_choose_loads_another_channel_of_the_open_file(qtbot, window, monkeypatch,
                                                        two_channel_file):
+    channel_prefs.save({"open_most_ecg_like": False})     # asked each time (Settings)
     answers = ["Lead_II", "Lead_I"]
     monkeypatch.setattr(window, "ask_channel", lambda *a: answers.pop(0))
     window.open_path(str(two_channel_file))
@@ -128,3 +131,18 @@ def test_channel_dialog_greys_out_what_cannot_be_analysed(qtbot):
     b = dlg.list.item(1)
     assert not b.flags() & QtCore.Qt.ItemFlag.ItemIsEnabled
     assert "too short" in b.text()
+
+
+def test_open_menu_offers_change_channel(qtbot, window, monkeypatch):
+    called = []
+    monkeypatch.setattr(window, "change_channel", lambda: called.append(1))
+    window._fill_recent_menu()
+    act = next(a for a in window.menu_recent.actions() if a.text() == "Change channel…")
+    assert not act.isEnabled()                          # no recording open
+    window.recording.signal.filepath = str(FIXTURE)
+    window._fill_recent_menu()
+    act = next(a for a in window.menu_recent.actions() if a.text() == "Change channel…")
+    assert act.isEnabled()
+    act.trigger()
+    assert called == [1]
+    window.recording.signal.filepath = None

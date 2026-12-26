@@ -32,7 +32,7 @@ class WaveTemplateEditor(QtWidgets.QDialog):
                  beat_sd: "Optional[np.ndarray]" = None,
                  intervals: Any = None, recording_name: str = "") -> None:
         super().__init__(parent)
-        self.setWindowTitle("Wave template editor")
+        self.setWindowTitle("Search windows")
         self.resize(900, 560)
         self.template = template
         self.intervals = intervals
@@ -57,29 +57,39 @@ class WaveTemplateEditor(QtWidgets.QDialog):
         c.mpl_connect("button_press_event", self._press)
         c.mpl_connect("motion_notify_event", self._motion)
         c.mpl_connect("button_release_event", lambda _e: self._release())
-        hint = QtWidgets.QLabel("Drag a coloured line to move a landmark centre.  "
-                                "Drag a dashed edge to resize the search window.")
+        hint = QtWidgets.QLabel("Where each landmark is looked for on every beat. Drag a "
+                                "coloured line to move a window; drag a dashed edge to "
+                                "widen or narrow it.")
         hint.setProperty("muted", True)
         lay.addWidget(hint)
-        bar = QtWidgets.QHBoxLayout()
-        for text, fn, show in (("Reset defaults", self.reset_defaults, True),
-                               ("Auto-calibrate", self.auto_calibrate, True),
-                               ("Refine from delineation", self.refine, intervals is not None),
-                               ("Load…", self.load_file, True),
-                               ("Save to file…", self.save_file, True)):
-            if show:
-                b = QtWidgets.QPushButton(text)
-                b.clicked.connect(fn)
-                bar.addWidget(b)
-        bar.addStretch(1)
-        for text, fn in (("Save as default template", self.save_default),
-                         ("Apply to this recording", self.apply),
-                         ("Cancel", self.reject)):
+        # Two rows (Tom ECG Analysis 6.5.0): fit or reset the windows, then
+        # apply them (the intervals are measured again) or keep them as the
+        # default for new recordings. No file load / save, no refine.
+        top = QtWidgets.QHBoxLayout()
+        for text, fn, tip in (
+                ("Fit to this beat", self.auto_calibrate,
+                 "Place each window on this recording's mean beat"),
+                ("Back to defaults", self.reset_defaults,
+                 "The default windows for a mouse beat")):
             b = QtWidgets.QPushButton(text)
-            if text.startswith("Apply"):
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            top.addWidget(b)
+        top.addStretch(1)
+        lay.addLayout(top)
+        bar = QtWidgets.QHBoxLayout()
+        bar.addStretch(1)
+        self.buttons: "dict[str, QtWidgets.QPushButton]" = {}
+        for text, fn in (("Save as default for new recordings", self.save_default),
+                         ("Cancel", self.reject),
+                         ("Apply", self.apply)):
+            b = QtWidgets.QPushButton(text)
+            if text == "Apply":
                 b.setProperty("primary", True)
+                b.setDefault(True)
             b.clicked.connect(fn)
             bar.addWidget(b)
+            self.buttons[text] = b
         lay.addLayout(bar)
         self.draw()
 
@@ -153,52 +163,6 @@ class WaveTemplateEditor(QtWidgets.QDialog):
         self.src, self.origin = "auto-calibrated", ""
         self.draw()
 
-    def refine(self) -> None:
-        from ecg.core.analysis import refine_template_from_intervals
-        new = (refine_template_from_intervals(self.intervals, self.pending())
-               if self.intervals is not None else None)
-        if new is None:
-            QtWidgets.QMessageBox.information(
-                self, "Not enough beats", "Refining needs at least 10 fully delineated beats "
-                "— Measure intervals first.")
-            return
-        self.lm = {k: list(v) for k, v in {**WaveTemplate.DEFAULTS, **new.landmarks}.items()}
-        self.src, self.origin = "refined", ""
-        self.draw()
-
-    def load_file(self) -> None:
-        path, _f = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Load wave template", "", "Wave template (*.json);;All files (*)")
-        if not path:
-            return
-        try:
-            wt = WaveTemplate.load(path)
-        except Exception as exc:
-            QtWidgets.QMessageBox.warning(self, "Load failed", str(exc))
-            return
-        self.lm = {k: list(v) for k, v in {**WaveTemplate.DEFAULTS, **wt.landmarks}.items()}
-        self.src, self.origin = wt.source, wt.origin
-        self.draw()
-        problems = wt.plausibility_problems()
-        if problems:
-            QtWidgets.QMessageBox.warning(
-                self, "Check these windows",
-                "These search windows look implausible for a mouse beat:\n\n"
-                + "\n".join(f"• {p}" for p in problems)
-                + "\n\nCheck them on the beat before applying.")
-
-    def save_file(self) -> None:
-        path, _f = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Save wave template", "", "Wave template (*.json)")
-        if not path:
-            return
-        if not path.lower().endswith(".json"):
-            path += ".json"
-        try:
-            self.pending().save(path)
-        except Exception as exc:
-            QtWidgets.QMessageBox.warning(self, "Save failed", str(exc))
-
     def commit(self) -> None:
         """The windows and their provenance applied to this recording's
         template, in place; nothing written to disk."""
@@ -210,10 +174,9 @@ class WaveTemplateEditor(QtWidgets.QDialog):
         self.saved = True
 
     def apply(self) -> None:
+        """These windows for this recording (kept in its session); the
+        intervals are then measured again (open_editor)."""
         self.commit()
-        QtWidgets.QMessageBox.information(
-            self, "Template applied", "Template applied to this recording (kept in its "
-            "session).\nMeasure intervals again to use these search windows.")
         self.accept()
 
     def save_default(self) -> None:
@@ -227,8 +190,8 @@ class WaveTemplateEditor(QtWidgets.QDialog):
                 + "\n\nAdjust them (or Apply to this recording only).")
             return
         if QtWidgets.QMessageBox.question(
-                self, "Save as default template",
-                "Use these search windows as the default template for recordings opened "
+                self, "Save as default for new recordings",
+                "Use these search windows for the recordings opened "
                 "from now on?\n\nRecordings already analyzed and saved sessions keep their "
                 "own template.") != QtWidgets.QMessageBox.StandardButton.Yes:
             return
@@ -238,9 +201,6 @@ class WaveTemplateEditor(QtWidgets.QDialog):
             QtWidgets.QMessageBox.warning(self, "Save failed", str(exc))
             return
         self.commit()
-        QtWidgets.QMessageBox.information(
-            self, "Template saved", "Saved as the default template and applied to this "
-            "recording.\nMeasure intervals again to use these search windows.")
         self.accept()
 
 
@@ -261,5 +221,9 @@ def open_editor(window: Any) -> None:
         window.session_dirty = True
         if r is not None:
             window.figures.plot_ctrl.plot_beat_template(r)
-        window.set_status("Wave template applied to this recording — Measure intervals again "
-                          "to use it.")
+        # Applying new windows measures the intervals again.
+        if window.morphology.measure():
+            window.set_status("Search windows applied — measuring the intervals again…")
+        else:
+            window.set_status("Search windows applied to this recording — they are used "
+                              "when the intervals are measured.")

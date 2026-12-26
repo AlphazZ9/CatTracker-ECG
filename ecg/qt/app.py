@@ -89,7 +89,9 @@ def _self_test(app, win, out: str, recording: "Optional[str]" = None) -> int:
             import traceback
             result["text"] = "error " + "".join(traceback.format_exception(exc))
         finally:
+            from ecg.app import unsaved
             win.session_dirty = False
+            unsaved.mark_saved(win.figures)          # closed without the Save? question
             win.close()
             app.quit()
     QtCore.QTimer.singleShot(500, check)

@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Callable, Optional
 import numpy as np
 from PySide6 import QtWidgets
 
+from ecg.app import unsaved
 from ecg.core.analysis import normalize_ensemble_beats, recompute_qtc_column, ENSEMBLE_BEATS_DEFAULT
 from ecg.core.models import MouseECG, normalize_qtc_formula
 from ecg.io.session import load_session
@@ -63,6 +64,8 @@ class QtSession:
         host._compare_setup_snapshot = window.compare.setup_snapshot
         host.tabs = Value(lambda: TAB_ORDER[window.tabs.currentIndex()])
         self.ctrl = SessionController(host)
+        host.session_ctrl = self.ctrl          # what the unsaved-work check reads
+        host._ask_experiment = window.show_experiment_dialog
         self.saved_at: Optional[str] = None
 
     # ── Save session ────────────────────────────────────────
@@ -112,6 +115,7 @@ class QtSession:
                                 + failed)
             return
         self.win.session_dirty = False
+        unsaved.mark_saved(self.win.figures)
         self.saved_at = result["saved_at"]
         self.win.set_status(f"Session saved — {name}{failed}")
 
@@ -348,6 +352,15 @@ class QtSession:
         except Exception as exc:
             log.warning("Compare segments setup not restored: %s", exc, exc_info=True)
         win.breathing.restored()
+        # Its experiment, when the session names a known one; else asked
+        # once for this file (ecg.app.experiment_controller.after_open).
+        from ecg.app import experiment_controller
+        try:
+            experiment_controller.after_open(
+                host, str((bundle.get("recording_fields") or {}).get("project_name") or ""))
+        except Exception as exc:
+            log.warning("experiment not restored: %s", exc, exc_info=True)
         win.session_dirty = False
+        unsaved.mark_saved(host)
         self.saved_at = saved_at
         win.set_status(status, warn=bool(legacy))

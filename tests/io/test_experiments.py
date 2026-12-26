@@ -126,3 +126,22 @@ def test_rename_stops_when_the_list_cannot_be_saved(tmp_path, sessions, monkeypa
     with pytest.raises(OSError):
         ex.rename("Opto", "Opto BNST")
     assert ex.recordings_of("Opto") == 1                # recordings untouched
+
+
+def test_the_recording_open_follows_a_rename(monkeypatch):
+    from types import SimpleNamespace
+
+    from ecg.app import experiment_controller as ec
+    from ecg.app import unsaved
+    text = ["Opto"]
+    ent = SimpleNamespace(get=lambda: text[0], delete=lambda *a: text.__setitem__(0, ""),
+                          insert=lambda _i, s: text.__setitem__(0, text[0] + s))
+    calls: "list" = []
+    app = SimpleNamespace(ent_project_name=ent,
+                          _on_project_name_change=lambda: calls.append("header"))
+    monkeypatch.setattr(unsaved, "has_unsaved_work", lambda a: False)
+    monkeypatch.setattr(unsaved, "mark_saved", lambda a: calls.append("saved"))
+    ec.renamed(app, "Pilot", "X")                  # another experiment: untouched
+    assert text == ["Opto"] and calls == []
+    ec.renamed(app, "opto", "Opto BNST")
+    assert text == ["Opto BNST"] and calls == ["header", "saved"]

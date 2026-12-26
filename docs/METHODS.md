@@ -269,7 +269,7 @@ and *Intervals* are Morphology & Intervals, *Abnormal Events* is Events.
 - **Autonomic** — time-resolved cardiac sympathetic / parasympathetic
   indices (CSI / CPI) of Candia-Rivera et al. 2025 with a choice of
   covariance estimator, optional SPWVD LF / HF power, event-locked pre /
-  post statistics around annotations, a cohort registry and a ks / kp
+  post statistics around annotations, a calibration registry and a ks / kp
   calibration dialog. The paper's gains (ks = 3, kp = 12) are rat values,
   not validated in mice — see
   [Autonomic indices](#autonomic-indices-csi--cpi--candia-rivera-et-al-2025).
@@ -526,7 +526,7 @@ and *Intervals* are Morphology & Intervals, *Abnormal Events* is Events.
   and only reported runs of ≥ 3. Isolated beats, couplets and runs ≥ 3 are
   now each reported, with counts and per-hour rates (per hour of the
   analysed span, first to last analysed beat) in the Events tab,
-  its status line and ribbon, the "Copy for Excel" text, the Excel
+  its status line and ribbon, the "Copy table" text, the Excel
   (`Premature_Beats`, `Abnormal_Events` sheets and Cover rows), the PDF
   reports and the Prism notes. Beats that artifact correction removed as
   ectopic are put back for this classification and **still counted**
@@ -785,7 +785,7 @@ statistical protocol to the computed indices:
 2. Set **Pre** / **Post** (30 s / 30 s by default) and click
    **⟳ Compute event-locked**. The per-event table gives the mean of CSI,
    CPI, HR, D, SD1, SD2 (and LF / HF) over each window and the post − pre
-   delta (**📋 Copy for Excel** copies one row per event). The plot shows
+   delta (**📋 Copy table** copies one row per event). The plot shows
    the group median ± MAD across the recording's events on a −pre…+post
    time axis with the onset at 0, z-scored per recording for display as in
    the paper's figures (**z-score** toggle; the table and tests always use
@@ -801,7 +801,7 @@ statistical protocol to the computed indices:
    population sample. It gives z, the test's p (scipy: exact for small
    samples) and p(z), the normal p of that z (MATLAB `signrank`'s
    approximate p) — the two can fall on either side of 0.05.
-4. **💾 Save to cohort registry** stores the per-event pre / post / delta
+4. **💾 Save for calibration** stores the per-event pre / post / delta
    values in the local SQLite registry with the **Subject ID** and
    **Project** of the Recording sheet and the configuration (method, window, ks, kp, pre /
    post) — one row per event and method / window. With the *All* filter,
@@ -810,7 +810,7 @@ statistical protocol to the computed indices:
    warns (orange) when it looks like the untouched default (`subject_01`)
    or when another recording of the project is already filed under it, as
    the per-subject calibration would pool those recordings as one animal.
-   **Export CSV…** writes the same rows to a file.
+   **CSV…** writes the same rows to a file.
 
 ### Calibrating ks / kp on your cohort
 

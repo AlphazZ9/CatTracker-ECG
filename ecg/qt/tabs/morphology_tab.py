@@ -47,17 +47,9 @@ class MorphologyTab(QtWidgets.QScrollArea):
         from ecg.qt.widgets.shell import page_header
         lay.addLayout(page_header('Morphology & intervals'))
 
-        # The Tk arrangement: the three steps on top; the mean beat (left)
-        # beside what measures the intervals and their table (right); then
-        # the intervals per beat and the beat distributions.
-        steps = QtWidgets.QHBoxLayout()
-        self.step_labels = []
-        for _i in range(3):
-            lbl = QtWidgets.QLabel("")
-            steps.addWidget(lbl)
-            self.step_labels.append(lbl)
-        steps.addStretch(1)
-        lay.addLayout(steps)
+        # One button (Measure intervals) and the measured landmarks on the
+        # mean beat; the search windows under Advanced (Tom ECG Analysis
+        # 6.5.0: no step chips, no duplicate status line).
         from ecg.qt.widgets.stale_banner import StaleBanner
         self.banner = StaleBanner(self, on_recompute=lambda: self.measure())
         lay.addWidget(self.banner)
@@ -86,10 +78,15 @@ class MorphologyTab(QtWidgets.QScrollArea):
         lay.addLayout(body, 1)
 
         # ── left: the mean beat and its landmarks ──
-        self.btn_template = QtWidgets.QPushButton("Landmarks…")
-        self.btn_template.setToolTip("The P / Q / S / T search windows of this recording, on "
-                                     "its mean beat")
-        self.btn_template.clicked.connect(self._edit_template)
+        self.btn_template = QtWidgets.QToolButton()
+        self.btn_template.setText("Advanced")
+        self.btn_template.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        adv = QtWidgets.QMenu(self.btn_template)
+        self.act_windows = adv.addAction("Search windows…")
+        self.act_windows.setToolTip("Where each landmark (P, Q, S, J, T) is looked for on the "
+                                    "beats; applying new windows measures the intervals again")
+        self.act_windows.triggered.connect(lambda _c=False: self._edit_template())
+        self.btn_template.setMenu(adv)
         # The mean beat on screen (PyQtGraph); the Matplotlib figure stays,
         # hidden, for the exports.
         from ecg.qt.widgets.beat_chart import BeatChart
@@ -100,9 +97,10 @@ class MorphologyTab(QtWidgets.QScrollArea):
         tl = QtWidgets.QHBoxLayout(tools)
         tl.setContentsMargins(0, 0, 0, 0)
         tl.setSpacing(8)
-        tl.addWidget(help_badge("Landmarks…: move the search window of a landmark (P, Q, S, "
-                                "J, T) on this mean beat; every beat is then measured with "
-                                "those windows"))
+        tl.addWidget(help_badge("The lines on the mean beat are where the beats were "
+                                "measured: P onset, QRS onset and J point, with the PR and "
+                                "QRS spans. Advanced > Search windows… changes where each "
+                                "landmark is looked for."))
         tl.addWidget(self.btn_template)
         left, ll = card("Mean beat ± SD · landmarks", None, 0, tools)
         self.beat_chart.setMinimumHeight(380)
@@ -274,28 +272,16 @@ class MorphologyTab(QtWidgets.QScrollArea):
                     self.win.figures._slots[name].clear()
 
     def refresh_banner(self) -> None:
-        """TabMorphologyMixin._refresh_morphology: the steps, the interval
+        """TabMorphologyMixin._refresh_morphology: the interval
         table (rebuilt only when the frame changes) and the stale line."""
         self.refresh_beat()                     # a template moved in the editor
         from ecg.qt import theme
-        from ecg.app.freshness import COMPUTING, OUT_OF_DATE, UP_TO_DATE, stale_banner_text
-        from ecg.app.morphology_helpers import (interval_lines, measured_headline,
-                                                morphology_steps, step_tip)
+        from ecg.app.freshness import stale_banner_text
+        from ecg.app.morphology_helpers import interval_lines, measured_headline
         host = self.win.figures
         p = theme.current()
         r = self.win.recording.analysis.results or {}
         ivl = r.get("intervals")
-        beats = r.get("beat_corr")
-        glyphs = {UP_TO_DATE: "●", OUT_OF_DATE: "◆", COMPUTING: "◐"}
-        colors = {UP_TO_DATE: p.GREEN, OUT_OF_DATE: p.ORANGE, COMPUTING: p.BLUE}
-        for lbl, step in zip(self.step_labels, morphology_steps(
-                host.freshness.status("core"), host.freshness.status("intervals"),
-                len(beats) if beats is not None else None)):
-            glyph = "●" if step.current else glyphs.get(step.state, "○")
-            color = p.BLUE if step.current else colors.get(step.state, p.MUTED)
-            lbl.setText(f'<span style="color:{color}">{glyph}</span>  {step.number}   '
-                        + (f"<b>{step.text}</b>" if step.current else step.text))
-            lbl.setToolTip(step_tip(step))
         if ivl is not self._ivl_shown:
             self._ivl_shown = ivl
             text, tier = measured_headline(ivl)

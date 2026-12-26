@@ -131,9 +131,9 @@ class SettingsDialog(QtWidgets.QDialog):
         form.addRow("Channel", self.ed_channel)
         self.chk_ecg_like = QtWidgets.QCheckBox("Open the most ECG-like channel directly")
         self.chk_ecg_like.setToolTip(
-            "Off (default): opening a file asks which channel to analyse. On: the "
-            "channel that looks like an ECG opens at once (the list is still shown "
-            "when none does); Choose… on the Recording sheet changes it.")
+            "On (default): the channel that looks like an ECG opens at once (the list "
+            "is still shown when none does); Open ▾ > Change channel… or Choose… on the "
+            "Recording sheet loads another. Off: opening a file asks which channel.")
         from ecg.io import channel_prefs
         self.chk_ecg_like.setChecked(channel_prefs.open_most_ecg_like())
         self.chk_ecg_like.toggled.connect(
@@ -210,6 +210,12 @@ class SettingsDialog(QtWidgets.QDialog):
             chk.setChecked(prefs.get(key, True))
             chk.toggled.connect(self._save_analyze_all)
             form.addRow(chk)
+        self.chk_aa_save = QtWidgets.QCheckBox("Save the session when Analyze all ends")
+        self.chk_aa_save.setChecked(prefs.get(analyze_all_prefs.SAVE_SESSION, False))
+        self.chk_aa_save.setToolTip("Once every step has run (not when it is stopped), the "
+                                    "session is saved as with Save Session.")
+        self.chk_aa_save.toggled.connect(self._save_analyze_all)
+        form.addRow(self.chk_aa_save)
         note_below("Analyze all runs the core analysis, then epochs, autonomic, intervals, "
                    "events and breathing in the background; the button reads Stop meanwhile.")
 
@@ -278,7 +284,8 @@ class SettingsDialog(QtWidgets.QDialog):
     def _save_analyze_all(self, *_a: object) -> None:
         from ecg.io import analyze_all_prefs
         analyze_all_prefs.save({"intervals": self.chk_aa_intervals.isChecked(),
-                                "breathing": self.chk_aa_breathing.isChecked()})
+                                "breathing": self.chk_aa_breathing.isChecked(),
+                                analyze_all_prefs.SAVE_SESSION: self.chk_aa_save.isChecked()})
 
     def reset_defaults(self) -> None:
         """ECGApp._reset_params: channel, sampling rate, crop, band-pass, RR

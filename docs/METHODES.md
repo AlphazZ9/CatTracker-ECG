@@ -588,7 +588,7 @@ QT (non rapportée). La durée de P n'est pas mesurée (pas de fin de P validée
   isolés, les doublets et les salves ≥ 3 sont désormais tous rapportés,
   avec effectifs et taux par heure (par heure de la durée analysée, du
   premier au dernier battement analysé) dans l'onglet Events, sa
-  ligne d'état et sa frise, le texte « Copy for Excel », l'Excel (feuilles
+  ligne d'état et sa frise, le texte « Copy table », l'Excel (feuilles
   `Premature_Beats`, `Abnormal_Events` et lignes de la Cover), les
   rapports PDF et les notes Prism. Les battements que la correction
   d'artefacts a supprimés comme ectopiques sont réinsérés pour cette
@@ -875,7 +875,7 @@ statistique de l'article aux indices calculés :
 2. Réglez **Pre** / **Post** (30 s / 30 s par défaut) puis cliquez
    **⟳ Compute event-locked**. Le tableau par événement donne la moyenne
    de CSI, CPI, FC, D, SD1, SD2 (et LF / HF) sur chaque fenêtre et le delta
-   après − avant (**📋 Copy for Excel** copie une ligne par événement). Le
+   après − avant (**📋 Copy table** copie une ligne par événement). Le
    graphique montre la médiane ± MAD de groupe sur les événements de
    l'enregistrement, sur un axe −pre…+post avec l'instant de l'événement en
    0, en z-score par enregistrement pour l'affichage comme dans les figures
@@ -894,7 +894,7 @@ statistique de l'article aux indices calculés :
    test (scipy : exact pour les petits échantillons) et p(z), le p normal
    de ce z (le p approché de `signrank` sous MATLAB) — les deux peuvent
    tomber de part et d'autre de 0,05.
-4. **💾 Save to cohort registry** enregistre les valeurs avant / après /
+4. **💾 Save for calibration** enregistre les valeurs avant / après /
    delta par événement dans le registre SQLite local avec le **Subject ID**
    et le **Project** de la fiche Recording (clic sur la pastille du fichier
    dans l'en-tête) et la configuration
@@ -906,7 +906,7 @@ statistique de l'article aux indices calculés :
    ressemble à la valeur par défaut (`subject_01`) ou quand un autre
    enregistrement du projet est déjà classé sous ce sujet, car la
    calibration par sujet regrouperait ces enregistrements comme un seul
-   animal. **Export CSV…** écrit les mêmes lignes dans un fichier.
+   animal. **CSV…** écrit les mêmes lignes dans un fichier.
 
 ### Calibrer ks / kp sur votre cohorte
 

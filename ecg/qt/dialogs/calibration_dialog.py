@@ -6,7 +6,7 @@ Time course > Autonomic > Calibrate ks / kp (the Tk CalibrationDialog):
 the cohort calibration of the CSI / CPI gains, after Candia-Rivera et al.,
 J Physiol 2025.
 
-The event-locked rows saved to the cohort registry (label and project
+The event-locked rows saved to the calibration registry (label and project
 filters, one method / window configuration at a time) give, per event or
 per subject mean, the paired Wilcoxon Z(k) of CSI and CPI for k = 1..20
 with the knee, the counts and the pre vs post tests at the current gains.
@@ -39,10 +39,10 @@ log = logging.getLogger("ecg")
 
 ALL = "All labels"
 NO_ROW_TEXT = (
-    "  No valid event-locked row in the cohort registry{filt}.\n\n"
+    "  No valid event-locked row in the calibration registry{filt}.\n\n"
     "  For each recording: Time course > Autonomic > Compute, then Event-locked > "
-    "Compute event-locked, then Save to cohort registry (with the Subject ID and "
-    "Project set in the Recording sheet).")
+    "Compute event-locked, then Save for calibration (with the Subject ID and "
+    "Experiment set in the Recording sheet).")
 
 
 def _label_counts(project: "Optional[str]") -> "dict[str, int]":
@@ -60,7 +60,7 @@ class CalibrationDialog(QtWidgets.QDialog):
                  config: "Optional[tuple]" = None, project: str = "",
                  on_apply: "Optional[Callable[[float, float], None]]" = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Calibrate ks / kp — cohort registry")
+        self.setWindowTitle("Calibrate ks / kp — calibration registry")
         self.resize(1080, 860)
         self._ks, self._kp = float(ks), float(kp)
         self._on_apply = on_apply
@@ -84,9 +84,9 @@ class CalibrationDialog(QtWidgets.QDialog):
         lab = default_calibration_label(_label_counts(project.strip() or None))
         self.cb_label.setCurrentText(lab if lab is not None else ALL)
         bar.addWidget(self.cb_label)
-        bar.addWidget(QtWidgets.QLabel("Project:"))
+        bar.addWidget(QtWidgets.QLabel("Experiment:"))
         self.ed_project = QtWidgets.QLineEdit(project)
-        self.ed_project.setPlaceholderText("(all projects)")
+        self.ed_project.setPlaceholderText("(all experiments)")
         bar.addWidget(self.ed_project)
         self.btn_load = QtWidgets.QPushButton("↻ Load")
         bar.addWidget(self.btn_load)
@@ -130,7 +130,7 @@ class CalibrationDialog(QtWidgets.QDialog):
         self.btn_apply = QtWidgets.QPushButton("Apply")
         self.btn_apply.setProperty("primary", True)
         self.btn_copy = QtWidgets.QPushButton("Copy results")
-        self.btn_export = QtWidgets.QPushButton("Export cohort CSV…")
+        self.btn_export = QtWidgets.QPushButton("Calibration data CSV…")
         for b in (self.btn_apply, self.btn_copy, self.btn_export):
             bottom.addWidget(b)
         self.lbl_status = QtWidgets.QLabel("")

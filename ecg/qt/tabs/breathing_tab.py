@@ -171,7 +171,7 @@ class BreathingTab(QtWidgets.QWidget):
         self.btn_run = QtWidgets.QPushButton("Find breaths")
         self.btn_run.setToolTip("Find the breaths with the settings as typed")
         self.btn_run.clicked.connect(lambda: self.run())
-        self.btn_csv = QtWidgets.QPushButton("Export CSV…")
+        self.btn_csv = QtWidgets.QPushButton("CSV…")
         self.btn_csv.setEnabled(False)
         self.btn_csv.clicked.connect(self.export_csv)
         self.btn_help = QtWidgets.QPushButton("?")
@@ -269,7 +269,7 @@ class BreathingTab(QtWidgets.QWidget):
             e.returnPressed.connect(self.draw)
             ne.addWidget(e)
             self.ent_evt[key] = e
-        self.btn_evt_csv = QtWidgets.QPushButton("Export events CSV…")
+        self.btn_evt_csv = QtWidgets.QPushButton("Events CSV…")
         self.btn_evt_csv.clicked.connect(lambda: self.export_events_csv())
         ne.addWidget(self.btn_evt_csv)
         nav.addWidget(self.nav_evt)

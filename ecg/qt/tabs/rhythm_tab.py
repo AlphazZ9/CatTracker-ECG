@@ -322,7 +322,7 @@ class RhythmTab(QtWidgets.QScrollArea):
         s4.addWidget(host.txt_rr)
         self.charts.hist.setMinimumHeight(240)
         s4.addWidget(self.charts.hist, 1)
-        self.btn_copy_rr = QtWidgets.QPushButton("Copy for Excel")
+        self.btn_copy_rr = QtWidgets.QPushButton("Copy table")
         self.btn_copy_rr.setToolTip("The RR statistics as a table: paste them into Excel")
         self.btn_copy_rr.clicked.connect(
             lambda: QtWidgets.QApplication.clipboard().setText(host.txt_rr.tsv or ""))

@@ -314,7 +314,7 @@ class TimeCourseTab(QtWidgets.QTabWidget):
         legend.setWordWrap(True)
         lrow = QtWidgets.QHBoxLayout()
         lrow.addWidget(legend, 1)
-        copy = QtWidgets.QPushButton("Copy for Excel")
+        copy = QtWidgets.QPushButton("Copy table")
         copy.setToolTip("The table as tab-separated values: paste it into Excel")
         lrow.addWidget(copy)
         lay.addLayout(lrow)
@@ -436,7 +436,7 @@ class TimeCourseTab(QtWidgets.QTabWidget):
         lay.addLayout(row)
         row = QtWidgets.QHBoxLayout()
         self.btn_calibrate = QtWidgets.QPushButton("Calibrate ks / kp…")
-        self.btn_calibrate.setToolTip("Choose ks / kp on the cohort registry's event-locked rows "
+        self.btn_calibrate.setToolTip("Choose ks / kp on the calibration registry's event-locked rows "
                                       "(the paper's values are rat values, not validated in mice)")
         self.btn_calibrate.clicked.connect(self.open_calibration)
         row.addWidget(self.btn_calibrate)
@@ -470,7 +470,7 @@ class TimeCourseTab(QtWidgets.QTabWidget):
         style_heading(head)
         vrow.addWidget(head)
         vrow.addStretch(1)
-        copy = QtWidgets.QPushButton("Copy for Excel")
+        copy = QtWidgets.QPushButton("Copy table")
         copy.setToolTip("The recording-level values as text: paste them into Excel")
         vrow.addWidget(copy)
         lay.addLayout(vrow)
@@ -535,11 +535,11 @@ class TimeCourseTab(QtWidgets.QTabWidget):
         note.setWordWrap(True)
         right.addWidget(note)
         bar = QtWidgets.QHBoxLayout()
-        self.btn_evt_save = QtWidgets.QPushButton("Save to cohort registry")
+        self.btn_evt_save = QtWidgets.QPushButton("Save for calibration")
         self.btn_evt_save.setToolTip("Store this recording's per-event values in the local "
                                      "registry with the Subject ID and the method / window / "
                                      "ks / kp")
-        self.btn_evt_csv = QtWidgets.QPushButton("Export CSV…")
+        self.btn_evt_csv = QtWidgets.QPushButton("CSV…")
         bar.addWidget(self.btn_evt_save)
         bar.addWidget(self.btn_evt_csv)
         bar.addStretch(1)

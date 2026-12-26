@@ -294,8 +294,12 @@ class MainWindow(QtWidgets.QMainWindow):
         for p in paths:
             act = m.addAction(Path(p).name)
             act.setToolTip(p)
-            act.triggered.connect(lambda _c=False, p=p: self.open_path(p))
+            act.triggered.connect(lambda _c=False, p=p: self.open_recent_path(p))
         m.addSeparator()
+        act = m.addAction("Change channel…")
+        act.setToolTip("Load another channel of the open file")
+        act.setEnabled(bool(self.recording.signal.filepath))
+        act.triggered.connect(lambda _c=False: self.change_channel())
         m.addAction("All recent recordings (stats, cohort trends)…").triggered.connect(
             self.open_recent)
 
@@ -346,6 +350,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.lbl_chip_arrow = QtWidgets.QLabel()
         chip.addWidget(self.lbl_chip_arrow)
         row.addWidget(self.chip_file)
+        # The recording's experiment (ecg.app.experiment_controller): asked
+        # at open, kept by the session; click to change it.
+        self.btn_experiment = QtWidgets.QToolButton()
+        self.btn_experiment.setAutoRaise(True)
+        self.btn_experiment.setToolTip("The experiment of this recording (click to change). "
+                                       "The Group tab builds a group from an experiment's "
+                                       "saved sessions.")
+        self.btn_experiment.clicked.connect(self.ask_experiment)
+        self.btn_experiment.hide()
+        row.addWidget(self.btn_experiment)
         row.addStretch(1)
         # The actions of the Tk header, in its order: Open (and its recent
         # files), Detect peaks, Analyze all, Save session, Export…, Undo,
@@ -493,7 +507,7 @@ class MainWindow(QtWidgets.QMainWindow):
             ("Export figures (ZIP)…", "Report", ex.export_zip),
             ("Export to Prism…", "Report", ex.export_prism),
             ("Export RR series (CSV)…", "Ctrl+Shift+E", ex.export_rr_csv),
-            ("Recording: subject, project, notes…", "", self.show_recording_sheet),
+            ("Recording: subject, experiment, notes…", "", self.show_recording_sheet),
             ("Settings…", "channel, filters, RR bounds", lambda: (self.settings.show(),
                                                                  self.settings.raise_())),
             ("ML detector…", "Tools", self.open_ml_dialog),
@@ -534,8 +548,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_recent.setMenu(recent)
         ex = self.figures.export_ctrl
         export = QtWidgets.QMenu(self.btn_export)
-        for text, fn in (("Excel…", ex.export_excel), ("PDF report…", ex.export_pdf_report),
-                         ("Figures (ZIP)…", ex.export_zip), ("GraphPad Prism…", ex.export_prism),
+        # The same words and order as every tab's export row: Excel, Prism, PDF.
+        for text, fn in (("Excel…", ex.export_excel), ("Prism…", ex.export_prism),
+                         ("PDF report…", ex.export_pdf_report),
+                         ("Figures (ZIP)…", ex.export_zip),
                          ("RR series (CSV)…", ex.export_rr_csv),
                          ("Events (PDF)…", ex.export_arrhythmia_pdf), (None, None),
                          ("Report & exports page", lambda: self.tabs.setCurrentWidget(self.report))):
@@ -545,7 +561,7 @@ class MainWindow(QtWidgets.QMainWindow):
             export.addAction(text).triggered.connect(lambda _c=False, f=fn: f())
         self.btn_export.setMenu(export)
         more = QtWidgets.QMenu(self.btn_more)
-        for text, fn in (("Recording (subject, project, notes)…", self.show_recording_sheet),
+        for text, fn in (("Recording (subject, experiment, notes)…", self.show_recording_sheet),
                          ("Settings…", lambda: (self.settings.show(), self.settings.raise_())),
                          ("ML detector…", self.open_ml_dialog), (None, None),
                          ("Search commands…  Ctrl+K", self.open_palette),
@@ -639,20 +655,30 @@ class MainWindow(QtWidgets.QMainWindow):
             self.open_path(path)
 
     def confirm_discard(self, action: str) -> bool:
-        """Unsaved changes to this recording (peaks, edits, results, regions):
-        Save / Discard / Cancel. True when *action* may go on."""
-        if not self.session_dirty or self.recording.signal.filtered is None:
+        """Work not in the saved session (hand edits, annotations, noisy
+        regions, breaths, segments, the Recording sheet, the LF band,
+        results; ecg.app.unsaved): Save / Don't save / Cancel. True when
+        *action* may go on."""
+        from ecg.app import unsaved
+        if not unsaved.has_unsaved_work(self.figures):
             return True
         B = QtWidgets.QMessageBox.StandardButton
+        doing = {"Quit": "closing", "Open another recording": "opening another recording"}
         answer = QtWidgets.QMessageBox.question(
-            self, action, f"{Path(self.recording.signal.filepath or '').name} has unsaved "
-            "changes (peaks, edits, results or regions).\n\nSave the session first?",
+            self, "Save the session?",
+            unsaved.leave_text(Path(self.recording.signal.filepath or "").name,
+                               doing.get(action, action.lower())),
             B.Save | B.Discard | B.Cancel, B.Save)
         if answer == B.Cancel:
             return False
         if answer == B.Save:
             return self.session.save_now()
         return True
+
+    def open_recent_path(self, path: str) -> None:
+        """A recent file: the work not saved is asked about first."""
+        if self.confirm_discard("Open another recording"):
+            self.open_path(path)
 
     def open_path(self, path: str, check_session: bool = True,
                   channel: "Optional[str]" = None) -> None:
@@ -668,6 +694,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.recording = Recording()
         self.recording.signal.filepath = str(path)
         self.session_dirty = False
+        from ecg.app import unsaved
+        unsaved.forget(self.figures)
         self.figures.freshness.reset()                 # SignalController.load_path
         self.figures.ui.computed_at = None
         self.figures.ui.peaks_edited_at = None
@@ -715,17 +743,55 @@ class MainWindow(QtWidgets.QMainWindow):
             and getattr(self, "_channel_chosen_for", None) != s.filepath
 
     def choose_channel_and_load(self) -> None:
-        """Choose the channel of the open file, then show its raw signal."""
-        self.choose_channel(lambda _ch: self.detection.load_raw())
+        """Choose the channel of the open file, then show its raw signal,
+        then ask for its experiment (once per file)."""
+        from ecg.app import experiment_controller
+
+        def _chosen(_ch: str) -> None:
+            self.detection.load_raw()
+            experiment_controller.after_open(self.figures)
+        self.choose_channel(_chosen)
+
+    def ask_experiment(self) -> None:
+        """The experiment dialog for the recording open (header button)."""
+        from ecg.app import experiment_controller
+        if self.recording.signal.filepath:
+            experiment_controller.ask(self.figures)
+
+    def show_experiment_dialog(self, filename: str, current: str,
+                               on_choose: "Callable", on_rename: "Callable") -> None:
+        """ecg.app.experiment_controller.ask's dialog: window-modal, its
+        answer through *on_choose* / *on_rename*."""
+        from ecg.qt.dialogs.experiment_dialog import ExperimentDialog
+        old = getattr(self, "experiment_dialog", None)
+        if old is not None:
+            old.close()
+        self.experiment_dialog = ExperimentDialog(
+            self, filename, current, on_choose, on_rename=on_rename,
+            busy=lambda: bool(self._active))
+        self.experiment_dialog.open()
 
     def ask_channel(self, file_name: str, choices: "list[dict]", current: str
                     ) -> "Optional[str]":
         """The channel dialog (ecg.qt.dialogs.channel_dialog): the name
         picked, None when cancelled."""
+        from ecg.app import experiment_controller
+        from ecg.io import experiments as ex
         from ecg.qt.dialogs.channel_dialog import ChannelChoiceDialog
-        dlg = ChannelChoiceDialog(self, file_name, choices, current=current)
+        path = self.recording.signal.filepath or ""
+        # The experiment is asked in the same window when the file has none
+        # yet (ecg.app.experiment_controller): one window, not two.
+        ask_exp = bool(path) and experiment_controller.should_ask(self.figures, path)
+        dlg = ChannelChoiceDialog(
+            self, file_name, choices, current=current,
+            experiments=ex.known() if ask_exp else None,
+            experiment_current=str(self.figures.ent_project_name.get() or "").strip())
         dlg.exec()
-        return dlg.chosen()
+        ch = dlg.chosen()
+        exp = dlg.chosen_experiment()
+        if ch is not None and exp is not None:
+            experiment_controller.chosen_at_open(self.figures, path, exp)
+        return ch
 
     def choose_channel(self, on_chosen: "Callable[[str], None]",
                        always_ask: bool = False) -> None:
@@ -825,6 +891,7 @@ class MainWindow(QtWidgets.QMainWindow):
         s = self.recording.signal
         if not s.filepath:
             self.lbl_file.setText("No recording")
+            self.btn_experiment.hide()
             return
         text = Path(s.filepath).name
         if s.channel is not None:
@@ -839,6 +906,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if project:
             text = f"[{project}]  {text}"
         self.lbl_file.setText(text)
+        self.btn_experiment.setText(f"Experiment: {project}" if project else "No experiment")
+        self.btn_experiment.show()
 
     # ── Analyze ─────────────────────────────────────────────
     def open_ml_dialog(self) -> None:
@@ -901,8 +970,15 @@ class MainWindow(QtWidgets.QMainWindow):
         chain = getattr(self, "_analyze_all", None)
         return bool(chain is not None and chain.running)
 
-    def _analyze_all_finished(self, _chain: object) -> None:
+    def _analyze_all_finished(self, chain: object) -> None:
+        """The chain's end: the session saved when Settings ask for it
+        ("Save the session when Analyze all ends"), unless it stopped early."""
         self.refresh_primary()
+        from ecg.io import analyze_all_prefs
+        if getattr(chain, "stopped", None) is None and \
+                analyze_all_prefs.load().get(analyze_all_prefs.SAVE_SESSION, False) and \
+                self.recording.signal.filtered is not None:
+            self.session.save()
 
     def analyze(self) -> None:
         """Analyze: core analysis, then frequency and non-linear HRV, each

@@ -41,7 +41,7 @@ from ecg.qt import theme
 log = logging.getLogger("ecg")
 
 NO_CONFIG = "(no configuration saved)"
-MARKER_PROMPT = "Stim from ▾"
+MARKER_PROMPT = "Stim from a marker"
 PRISM_DIRECT = "One click: Prism… fills {name} directly"
 PRISM_DIRECT_HINT = "right-click Prism… for the menu"
 PRISM_NEW = "New Prism file…"

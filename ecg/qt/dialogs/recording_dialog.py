@@ -45,9 +45,10 @@ class RecordingDialog(QtWidgets.QDialog):
                                "'M_206') unless typed here; written to the group table.")
         form.addRow("Sex (M / F)", self.ed_sex)
         self.ed_project = QtWidgets.QLineEdit()
-        self.ed_project.setToolTip("A label for the whole study (many recordings): kept when "
-                                   "another file is opened; groups the cohort registry")
-        form.addRow("Project", self.ed_project)
+        self.ed_project.setToolTip("The experiment of this recording (the header's Experiment "
+                                   "button chooses one of the list): kept when another file "
+                                   "is opened; the Group tab builds a group from it")
+        form.addRow("Experiment", self.ed_project)
         form.addRow(QtWidgets.QLabel("<b>Notes</b> (this recording: drug, dose, time…)"))
         self.txt_notes = QtWidgets.QPlainTextEdit()
         self.txt_notes.setMinimumHeight(120)

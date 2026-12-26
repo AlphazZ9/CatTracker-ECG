@@ -93,7 +93,7 @@ class RecentDialog(QtWidgets.QDialog):
     def open_row(self, i: int) -> None:
         if 0 <= i < len(self.rows):
             self.accept()
-            self.win.open_path(self.rows[i]["filepath"])
+            self.win.open_recent_path(self.rows[i]["filepath"])
 
     def open_trends(self) -> None:
         self.trends = CohortTrendsDialog(self, _registry_rows(COHORT_LIMIT))
