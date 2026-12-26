@@ -9,9 +9,12 @@ recording or their event-locked results (ecg.io.group_compare); the figure
 (ecg.app.group_tab_figure), the results table and the statistics workbook.
 
 The analyses, the table's reading / writing and Add open recording are
-those of the former Tk tab, with its defaults. Not yet
-here: From saved sessions (a table in memory, from the project's saved
-sessions) and the Prism exports (a new file or a template filled).
+those of the former Tk tab, with its defaults. The group needs no recording
+open: it starts from an experiment (its saved sessions), from recordings
+chosen one by one, or from a table saved before (Open Excel…); the Compare
+segments files of each mouse can be added (Tom ECG Analysis 6.5.0). By
+Condition pairs one animal's recordings across conditions; All vs reference
+tests every segment against one.
 """
 from __future__ import annotations
 
@@ -23,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ecg.io import group_compare as gc
+from ecg.io import group_conditions as gcond
 from ecg.io import group_data as gd
 from ecg.io.subject_name import normalise_sex
 from ecg.qt.figure_host import StatusLabel
@@ -70,6 +74,8 @@ class GroupTab(QtWidgets.QScrollArea):
         self.animals = None
         self.res: "Optional[gc.GroupResult]" = None
         self._filling = False
+        self.fig_all = True             # the figure: every segment (else the pair tested)
+        self._review_dialog: "Optional[QtWidgets.QDialog]" = None
 
         def card(title: str) -> QtWidgets.QVBoxLayout:
             f = QtWidgets.QFrame(objectName="Card")
@@ -79,51 +85,100 @@ class GroupTab(QtWidgets.QScrollArea):
             return fl
 
         # ── Group table ──
+        from ecg.app.group_helpers import GROUP_INTRO
         tl = card("Group table")
-        row = QtWidgets.QHBoxLayout()
+        intro = QtWidgets.QLabel(GROUP_INTRO)
+        intro.setWordWrap(True)
+        tl.addWidget(intro)
+        self.lbl_rec = QtWidgets.QLabel("")
+        self.lbl_rec.setWordWrap(True)
+        self.lbl_rec.setProperty("muted", True)
+        tl.addWidget(self.lbl_rec)
+        # Three rows: where the table starts from, what is added to it, the
+        # table itself.
+        rows_of = {}
+        for where, title in (("start", "Start from"), ("add", "Add to it"), ("table", "Table")):
+            row = QtWidgets.QHBoxLayout()
+            lbl = QtWidgets.QLabel(title)
+            lbl.setProperty("muted", True)
+            lbl.setMinimumWidth(80)
+            row.addWidget(lbl)
+            rows_of[where] = row
+            tl.addLayout(row)
         self.buttons = {}
-        for key, text, fn, tip in (
-                ("open", "Open Excel…", self.open_dialog,
-                 "Open a group table (.xlsx): one animal per recording"),
-                ("sessions", "From saved sessions…", lambda: self.from_sessions(),
-                 "Every saved session of a project (Recording sheet → Project) makes the group, "
-                 "in memory (Save as Excel… keeps it as a file). Segments are not in a "
-                 "session: Compare segments → Add to group table for them."),
-                ("add", "Add open recording…", self.add_open,
+        for where, key, text, fn, tip in (
+                ("start", "sessions", "From an experiment…", lambda: self.from_sessions(),
+                 "Make the group from every saved session of an experiment (chosen when the "
+                 "recording was opened: the Project of the Recording sheet), without "
+                 "reopening the files and without an Excel file: whole-recording metrics, "
+                 "time course, annotations, event-locked results and the segments. Save as "
+                 "Excel… keeps it as a file."),
+                ("start", "choose", "Choose recordings…", lambda: self.choose_recordings(),
+                 "Tick the saved sessions to compare, one by one, whatever their experiment: "
+                 "they are added to the table open, else make a new one (in memory: Save as "
+                 "Excel… keeps it). Segments: each session's own rows, or one configuration "
+                 "for every mouse."),
+                ("start", "open", "Open Excel…", self.open_dialog,
+                 "Open a group table (.xlsx) saved before: one animal per recording"),
+                ("add", "segfiles", "Add segment files…", lambda: self.add_segment_files(),
+                 "Add the Compare segments result of each mouse, exported as Excel "
+                 "(Compare segments, Excel…, or the main export): one line per file in the "
+                 "Group sheet. Their windows are checked: the same segments, as long and as "
+                 "far apart as in the table (or the first file)."),
+                ("add", "add", "Add open recording…", self.add_open,
                  "Write the recording open to the table: its whole-recording metrics and time "
                  "course (after Analyze), its annotations, its event-locked results and its "
                  "Compare segments result. A recording already in it is replaced; its group "
                  "stays."),
-                ("reload", "Reload", self.reload, "Read the Excel file again"),
-                ("save", "Save as Excel…", self.save_as, "Write the table to a new .xlsx file"),
-                ("close", "Close", self.close_table, "Close the table (the file is kept)")):
+                ("table", "reload", "Reload", self.reload,
+                 "Read the Excel file again (rows added since count)"),
+                ("table", "save", "Save as Excel…", self.save_as,
+                 "Write the table to a .xlsx file of your choice"),
+                ("table", "close", "✕  Close", self.close_table,
+                 "Close the table (the Excel file is kept as it is)")):
             b = QtWidgets.QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(fn)
-            row.addWidget(b)
+            rows_of[where].addWidget(b)
             self.buttons[key] = b
+        for row in rows_of.values():
+            row.addStretch(1)
         self.lbl_file = QtWidgets.QLabel("No group table open")
         self.lbl_file.setProperty("muted", True)
-        row.addWidget(self.lbl_file, 1)
-        tl.addLayout(row)
+        self.lbl_file.setWordWrap(True)
+        tl.addWidget(self.lbl_file)
         self.lbl_msg = StatusLabel("")
         self.lbl_msg.setWordWrap(True)
         tl.addWidget(autohide(self.lbl_msg))
 
         # ── Animals ──
         al = card("Animals")
-        self.tbl_animals = QtWidgets.QTableWidget(0, 7)
-        self.tbl_animals.setHorizontalHeaderLabels(["Use", "Subject", "Sex", "Group", "File",
-                                                    "Data · QC", ""])
+        arow = QtWidgets.QHBoxLayout()
+        arow.addStretch(1)
+        self.btn_guess = QtWidgets.QPushButton("Conditions from file names")
+        self.btn_guess.setToolTip(
+            "For an animal recorded several times, the words of each file name that its other "
+            "files do not have ('15 - STIM OPTO DMX' / '15 - STIM OPTO NA': DMX, NA) become "
+            "the Condition of that recording. Only empty conditions are filled; check them, "
+            "then choose By Condition.")
+        self.btn_guess.clicked.connect(lambda: self.guess_conditions())
+        arow.addWidget(self.btn_guess)
+        al.addLayout(arow)
+        self.tbl_animals = QtWidgets.QTableWidget(0, 8)
+        self.tbl_animals.setHorizontalHeaderLabels(["Use", "Subject", "Sex", "Group",
+                                                    "Condition", "File", "Data · QC", ""])
         self.tbl_animals.verticalHeader().setVisible(False)
         self.tbl_animals.horizontalHeader().setStretchLastSection(False)
         self.tbl_animals.horizontalHeader().setSectionResizeMode(
-            4, QtWidgets.QHeaderView.ResizeMode.Stretch)           # File: the free width
+            5, QtWidgets.QHeaderView.ResizeMode.Stretch)           # File: the free width
         fit_table_height(self.tbl_animals, min_rows=2)
         al.addWidget(self.tbl_animals)
-        hint = QtWidgets.QLabel("Group: type a name (Control, CNO…) or pick one; Sex comes "
-                                "from the file name. Unticked animals are left out of every "
-                                "analysis. Saved in the table.")
+        hint = QtWidgets.QLabel("Group: type a name (Control, CNO…) or pick one. Condition: "
+                                "when one animal is recorded several times (two drugs, two "
+                                "days), the condition of each recording (DMX, NA…); By "
+                                "Condition pairs them by animal. Sex comes from the file name "
+                                "or the Recording sheet. Unticked animals are left out of "
+                                "every analysis. Saved in the table.")
         hint.setProperty("muted", True)
         hint.setWordWrap(True)
         al.addWidget(hint)
@@ -133,7 +188,7 @@ class GroupTab(QtWidgets.QScrollArea):
         form = QtWidgets.QHBoxLayout()
         form.addWidget(QtWidgets.QLabel("By"))
         self.cb_by = QtWidgets.QComboBox()
-        self.cb_by.addItems(list(gc.BY_CHOICES))
+        self.cb_by.addItems([*gc.BY_CHOICES, gcond.BY_CONDITION])
         self.cb_by.setCurrentText(gc.BY_GROUP)
         form.addWidget(self.cb_by)
         form.addWidget(QtWidgets.QLabel("Analysis"))
@@ -153,14 +208,29 @@ class GroupTab(QtWidgets.QScrollArea):
 
         w, h = hbox()                                           # Pre/Post segments
         self.cb_pairs = QtWidgets.QComboBox()
-        self.cb_pairs.addItems([gc.PAIRS_ONE, gc.PAIRS_ALL])
+        self.cb_pairs.addItems(list(gc.PAIRS_CHOICES))
+        self.cb_pairs.setToolTip(
+            "One pair: the two segments chosen. All vs reference: every segment against the "
+            "reference chosen (Pre / Stim / Post: Stim vs Pre and Post vs Pre), with the "
+            "Friedman / RM ANOVA over all of them. All pairs: every consecutive pair of "
+            "segments of the table (B vs A, D vs C, F vs E: Pre / Post 1, 5, 10 min), Holm "
+            "within each pair; an odd last segment is left out")
         h.addWidget(self.cb_pairs)
-        h.addWidget(QtWidgets.QLabel("Compare"))
+        self.lbl_cmp = QtWidgets.QLabel("Compare")
+        h.addWidget(self.lbl_cmp)
         self.cb_a = QtWidgets.QComboBox()
         self.cb_b = QtWidgets.QComboBox()
         h.addWidget(self.cb_a)
-        h.addWidget(QtWidgets.QLabel("vs"))
+        self.lbl_vs = QtWidgets.QLabel("vs")
+        h.addWidget(self.lbl_vs)
         h.addWidget(self.cb_b)
+        self.chk_pct = QtWidgets.QCheckBox("Δ % of reference")
+        self.chk_pct.setToolTip(
+            "All vs reference: each animal's change as a % of its own reference segment, "
+            "100 × (segment − reference) / reference, for the comparisons, the between-group "
+            "tests, the figure and extra Prism tables. The Friedman / RM ANOVA stay on the "
+            "values")
+        h.addWidget(self.chk_pct)
         self.chk_leave = QtWidgets.QCheckBox("Leave out rows to check")
         self.chk_leave.setChecked(True)
         h.addWidget(self.chk_leave)
@@ -219,6 +289,19 @@ class GroupTab(QtWidgets.QScrollArea):
         # ── Figure ──
         fl = card("Figure")
         frow = QtWidgets.QHBoxLayout()
+        # With three segments or more: the pair the tests are on, or every
+        # segment at once (group mean ± SEM of each, in order).
+        from ecg.app.group_helpers import FIG_ALL_SEGMENTS, FIG_PAIR
+        self.cb_fig_view = QtWidgets.QComboBox()
+        self.cb_fig_view.addItems([FIG_PAIR, FIG_ALL_SEGMENTS])
+        self.cb_fig_view.setCurrentText(FIG_ALL_SEGMENTS)
+        self.cb_fig_view.setToolTip(
+            "With three segments or more: the pair the tests are on, or every segment of the "
+            "table at once (the group mean ± SEM of each, a thin line per animal). The tests "
+            "stay those of the pair(s).")
+        self.cb_fig_view.setVisible(False)
+        self.cb_fig_view.currentTextChanged.connect(self._fig_view)
+        frow.addWidget(self.cb_fig_view)
         frow.addStretch(1)
         self.cb_fm = QtWidgets.QComboBox()
         self.cb_fm.setMinimumWidth(240)
@@ -267,7 +350,8 @@ class GroupTab(QtWidgets.QScrollArea):
         for cb in (self.cb_by, self.cb_pairs, self.cb_a, self.cb_b, self.cb_stim, self.cb_tcm,
                    self.cb_ev, self.cb_cfg):
             cb.currentIndexChanged.connect(lambda *_a: self.changed())
-        for chk in (self.chk_leave, self.chk_delta, self.chk_lines) + self._all_checks:
+        for chk in (self.chk_leave, self.chk_delta, self.chk_lines, self.chk_pct) \
+                + self._all_checks:
             chk.toggled.connect(lambda *_a: self.changed())
         self.cb_an.currentIndexChanged.connect(self._analysis_changed)
         self.cb_fm.currentIndexChanged.connect(lambda *_a: self.draw())
@@ -293,29 +377,88 @@ class GroupTab(QtWidgets.QScrollArea):
         self.show_sheets(sheets)
         return True
 
-    def from_sessions(self, project: "Optional[str]" = None) -> None:
-        """Tk _from_sessions: the group of every saved session of a project
-        (TabGroupMixin's project_sheets), held in memory."""
+    def _configs(self) -> "dict[str, Any]":
+        """The Compare segments configurations, by name."""
+        from ecg.core import segment_plan as sp
+        try:
+            return {t.name: t for t in sp.user_templates(sp.TEMPLATES_PATH)}
+        except Exception as exc:
+            log.warning("configurations not read: %s", exc)
+            return {}
+
+    def _bands(self) -> Any:
+        return self.win.figures.analysis_ctrl.get_freq_bands()
+
+    def ask_project(self, names: "list[str]", configs: "list[str]"
+                    ) -> "Optional[tuple[str, str]]":
+        """The experiment to load and its segments (group_sessions.AS_SAVED:
+        each session's own rows; else a configuration's name), chosen in a
+        small dialog; None when cancelled."""
+        from ecg.io.group_sessions import AS_SAVED
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle("Group from an experiment")
+        v = QtWidgets.QVBoxLayout(dlg)
+        lbl = QtWidgets.QLabel("Every saved session of the experiment (one per recording) "
+                               "makes the group (Save as Excel… keeps it as a file):")
+        lbl.setWordWrap(True)
+        v.addWidget(lbl)
+        cb = QtWidgets.QComboBox()
+        cb.addItems(names)
+        v.addWidget(cb)
+        lbl2 = QtWidgets.QLabel("Segments: each session's own Compare segments rows, or a "
+                                "configuration placed at each session's stim (its annotation, "
+                                "else its Stim at):")
+        lbl2.setWordWrap(True)
+        v.addWidget(lbl2)
+        cb_seg = QtWidgets.QComboBox()
+        cb_seg.addItems([AS_SAVED, *configs])
+        v.addWidget(cb_seg)
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                        | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText("Load")
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return None
+        return cb.currentText(), cb_seg.currentText()
+
+    def from_sessions(self, project: "Optional[str]" = None,
+                      segments: "Optional[str]" = None) -> None:
+        """The group of every saved session of an experiment (project_sheets),
+        held in memory, with each session's segments (*segments*: AS_SAVED,
+        its own rows, or a configuration's name placed at its stim)."""
         from ecg.io import db
+        from ecg.io import experiments as ex
+        from ecg.io.group_sessions import AS_SAVED
         from ecg.app.group_helpers import project_sheets
+        cfgs = self._configs()
         if project is None:
             names = db.project_names()
             if not names:
                 QtWidgets.QMessageBox.information(
-                    self, "Group from saved sessions",
-                    "No saved session has a project name yet: type it in the Recording sheet "
-                    "(Recording… → Project) and Save session for each recording.")
+                    self, "Group from an experiment",
+                    "No saved session has a project name yet: choose the experiment when a "
+                    "recording is opened (or click its name in the header), or type it in "
+                    "the Recording sheet (Recording… → Project), and Save session for each "
+                    "recording.")
                 return
-            project, ok = QtWidgets.QInputDialog.getItem(
-                self, "Group from saved sessions",
-                "Every saved session of the project (Recording sheet → Project) makes the "
-                "group (Save as Excel… keeps it as a file):", names, 0, False)
-            if not ok or not project:
+            # The experiments of this computer first, the last used first.
+            order = [e.name for e in ex.known()]
+            low = {n.strip().casefold(): n for n in names}
+            names = ([low.pop(o.strip().casefold()) for o in order
+                      if o.strip().casefold() in low]
+                     + sorted(low.values(), key=str.casefold))
+            picked = self.ask_project(names, list(cfgs))
+            if not picked:
                 return
+            project, segments = picked
+        review: "list[dict]" = []
         try:
-            sheets, added, skipped = project_sheets(project)
+            sheets, added, skipped = project_sheets(
+                project, cfgs.get(segments or AS_SAVED), self._bands(), review)
         except Exception as exc:
-            QtWidgets.QMessageBox.critical(self, "Group from saved sessions", str(exc))
+            QtWidgets.QMessageBox.critical(self, "Group from an experiment", str(exc))
             return
         if not added:
             text = f"⚠  {project}: no saved session could be used"
@@ -325,11 +468,256 @@ class GroupTab(QtWidgets.QScrollArea):
             return
         self.path, self.name = "", project
         self.show_sheets(sheets)
+        n_seg = sum(1 for r in review if r["ok"])
         text = (f"✓  {project}: {len(added)} recording{'s' if len(added) != 1 else ''} from "
-                "the saved sessions (in memory: Save as Excel… to keep it)")
+                f"the saved sessions, {n_seg} with segments (in memory: Save as Excel… to "
+                "keep it)")
         if skipped:
             text += "  ·  left out: " + "; ".join(skipped)
-        self.say(text, ok=not skipped)
+        no_seg = [r for r in review if not r["ok"] or r["notes"]]
+        self.say(text, ok=not skipped and not no_seg)
+        if review:
+            self.show_review(f"{project}: segments from the saved sessions", review)
+
+    def show_review(self, title: str, review: "list[dict]") -> None:
+        """What was done with each recording or file: its segments (from
+        where, or why none) and the notes, to check before the analysis."""
+        from ecg.qt import theme
+        p = theme.current()
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle(title)
+        v = QtWidgets.QVBoxLayout(dlg)
+        t = QtWidgets.QTableWidget(len(review), 3)
+        t.setHorizontalHeaderLabels(["Subject", "File", "Segments"])
+        t.verticalHeader().setVisible(False)
+        t.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        t.horizontalHeader().setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        for i, r in enumerate(review):
+            text = r["segments"] + ("  ·  ⚠ " + "; ".join(r["notes"]) if r["notes"] else "")
+            seg = QtWidgets.QTableWidgetItem(("✓  " if r["ok"] else "⚠  ") + text)
+            seg.setForeground(QtGui.QColor(theme.readable(
+                p.GREEN if r["ok"] and not r["notes"] else p.ORANGE)))
+            seg.setToolTip(text)
+            t.setItem(i, 0, QtWidgets.QTableWidgetItem(str(r["subject"])))
+            t.setItem(i, 1, QtWidgets.QTableWidgetItem(str(r["file"])))
+            t.setItem(i, 2, seg)
+        t.resizeColumnsToContents()
+        v.addWidget(t)
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+        bb.accepted.connect(dlg.accept)
+        v.addWidget(bb)
+        dlg.resize(760, min(460, 120 + 30 * len(review)))
+        self._review_dialog = dlg
+        dlg.show()
+
+    def ask_recordings(self, recs: "list[dict]", configs: "list[str]"
+                       ) -> "Optional[tuple[list[str], str]]":
+        """The saved sessions to add, ticked one by one (a filter narrows the
+        list): (their file paths, segments choice: AS_SAVED or a
+        configuration's name); None when cancelled or none ticked."""
+        from ecg.io.group_sessions import AS_SAVED
+        from ecg.app.group_helpers import recording_choice_text
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle("Group: choose recordings")
+        v = QtWidgets.QVBoxLayout(dlg)
+        lbl = QtWidgets.QLabel("Tick the recordings to compare: their saved sessions are read, "
+                               "without opening the files.")
+        lbl.setWordWrap(True)
+        v.addWidget(lbl)
+        top = QtWidgets.QHBoxLayout()
+        ent = QtWidgets.QLineEdit()
+        ent.setPlaceholderText("Filter (file or experiment)")
+        top.addWidget(ent)
+        b_all = QtWidgets.QPushButton("All shown")
+        b_none = QtWidgets.QPushButton("None")
+        top.addWidget(b_all)
+        top.addWidget(b_none)
+        lbl_n = QtWidgets.QLabel("")
+        lbl_n.setProperty("muted", True)
+        top.addWidget(lbl_n)
+        v.addLayout(top)
+        lst = QtWidgets.QListWidget()
+        for rec in recs:
+            it = QtWidgets.QListWidgetItem(recording_choice_text(rec))
+            it.setFlags(it.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(QtCore.Qt.CheckState.Unchecked)
+            it.setData(QtCore.Qt.ItemDataRole.UserRole, str(rec.get("filepath") or ""))
+            lst.addItem(it)
+        v.addWidget(lst)
+
+        def _count(*_a: Any) -> None:
+            n = sum(lst.item(i).checkState() == QtCore.Qt.CheckState.Checked
+                    for i in range(lst.count()))
+            lbl_n.setText(f"{n} ticked")
+
+        def _filter(text: str) -> None:
+            q = text.strip().casefold()
+            for i in range(lst.count()):
+                lst.item(i).setHidden(bool(q) and q not in lst.item(i).text().casefold())
+
+        def _all(on: bool) -> None:
+            for i in range(lst.count()):
+                if not lst.item(i).isHidden():
+                    lst.item(i).setCheckState(QtCore.Qt.CheckState.Checked if on
+                                              else QtCore.Qt.CheckState.Unchecked)
+        lst.itemChanged.connect(_count)
+        ent.textChanged.connect(_filter)
+        b_all.clicked.connect(lambda: _all(True))
+        b_none.clicked.connect(lambda: _all(False))
+        _count()
+        lbl2 = QtWidgets.QLabel("Segments: each session's own Compare segments rows, or one "
+                                "configuration placed at each session's stim (the same windows "
+                                "for every mouse):")
+        lbl2.setWordWrap(True)
+        v.addWidget(lbl2)
+        cb_seg = QtWidgets.QComboBox()
+        cb_seg.addItems([AS_SAVED, *configs])
+        v.addWidget(cb_seg)
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
+                                        | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        bb.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText("Add")
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        dlg.resize(600, 480)
+        if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return None
+        paths = [lst.item(i).data(QtCore.Qt.ItemDataRole.UserRole) for i in range(lst.count())
+                 if lst.item(i).checkState() == QtCore.Qt.CheckState.Checked]
+        return (paths, cb_seg.currentText()) if paths else None
+
+    def _add_items(self, items: "list") -> "Optional[int]":
+        """Put *items* ((subject, sex, file, lines)) in the table open (its
+        file rewritten once), else in a new table held in memory. The animals
+        in the table, or None when it could not be written."""
+        if self.sheets is not None and self.path:
+            try:
+                n, _rep = gd.add_recordings(self.path, items)
+            except Exception as exc:
+                QtWidgets.QMessageBox.critical(self, "Group table", str(exc))
+                return None
+            self.load(self.path)
+            return n
+        sheets = self.sheets if self.sheets is not None else {}
+        if self.sheets is None:
+            self.path, self.name = "", "group"
+        for subject, sex, fp, lines in items:
+            gd.add_to_sheets(sheets, subject, sex, fp, lines)
+        self.show_sheets(sheets)
+        return len(sheets.get(gd.SHEET_ANIMALS, ()))
+
+    def choose_recordings(self, paths: "Optional[list[str]]" = None,
+                          segments: "Optional[str]" = None) -> None:
+        """Saved sessions ticked one by one, whatever their experiment, added
+        to the table open (else a new one in memory)."""
+        from ecg.io import db
+        from ecg.io.group_sessions import AS_SAVED
+        from ecg.app.group_helpers import recordings_items
+        cfgs = self._configs()
+        if paths is None:
+            recs = [r for r in db.recent_recordings(limit=5000) if r.get("filepath")]
+            if not recs:
+                QtWidgets.QMessageBox.information(
+                    self, "Group: choose recordings",
+                    "No saved session yet: open a recording, analyse it and Save Session.")
+                return
+            picked = self.ask_recordings(recs, list(cfgs))
+            if not picked:
+                return
+            paths, segments = picked
+        review: "list[dict]" = []
+        try:
+            items, added, skipped = recordings_items(
+                paths, cfgs.get(segments) if segments not in (None, AS_SAVED) else None,
+                self._bands(), review)
+        except Exception as exc:
+            QtWidgets.QMessageBox.critical(self, "Group: choose recordings", str(exc))
+            return
+        if not items:
+            self.say("⚠  no saved session could be used"
+                     + ("  ·  " + "; ".join(skipped) if skipped else ""), ok=False)
+            return
+        n = self._add_items(items)
+        if n is None:
+            return
+        text = (f"✓  {len(added)} recording{'s' if len(added) != 1 else ''} added to "
+                f"{self.table_name()} ({n} animals)")
+        if skipped:
+            text += "  ·  left out: " + "; ".join(skipped)
+        no_seg = [r for r in review if not r["ok"] or r["notes"]]
+        self.say(text, ok=not skipped and not no_seg)
+        if review:
+            self.show_review("Chosen recordings", review)
+
+    def add_segment_files(self, paths: "Optional[list[str]]" = None) -> None:
+        """The Compare segments result of each mouse, exported as Excel, into
+        the Group sheet; files whose windows differ from the table's said."""
+        from ecg.io import segment_import as si
+        if paths is None:
+            paths, _f = QtWidgets.QFileDialog.getOpenFileNames(
+                self, "Compare segments results of each mouse (Excel)",
+                os.path.dirname(self.path), "Excel workbook (*.xlsx);;All files (*)")
+            if not paths:
+                return
+        seg = (self.sheets or {}).get(gd.SHEET_SEGMENTS)
+        files, left = si.read_segment_files(list(paths), seg)
+        if files:
+            n = self._add_items([(f.subject, f.sex, f.file, {gd.SHEET_SEGMENTS: f.line})
+                                 for f in files])
+            if n is None:
+                return
+            warn = sum(1 for f in files if f.notes)
+            text = (f"✓  {len(files)} segment file{'s' if len(files) != 1 else ''} added to "
+                    f"{self.table_name()} ({n} animals)")
+            if warn:
+                text += f"  ·  ⚠ {warn} with other windows: see the list"
+            if left:
+                text += f"  ·  {len(left)} left out"
+            self.say(text, ok=not warn and not left)
+        else:
+            self.say("⚠  no Compare segments result in " + "; ".join(left), ok=False)
+        if left or any(f.notes for f in files):
+            review = [{"subject": f.subject, "file": os.path.basename(f.path),
+                       "segments": f"{len(f.windows)} segments: "
+                                   + ", ".join(t for t, _lo, _hi in f.windows),
+                       "ok": True, "notes": f.notes} for f in files]
+            review += [{"subject": "—", "file": text.split(": ", 1)[0],
+                        "segments": text.split(": ", 1)[-1], "ok": False, "notes": []}
+                       for text in left]
+            self.show_review("Segment files", review)
+
+    def guess_conditions(self) -> None:
+        """The Condition of each recording of an animal recorded several
+        times, from the words of its file name the others lack (empty ones
+        only)."""
+        an = self.animals
+        if an is None or self.sheets is None:
+            self.say("Open a group table first", ok=False)
+            return
+        guess = gcond.guess_conditions(an)
+        if not guess:
+            self.say("No condition to guess: no subject has several recordings with an empty "
+                     "Condition whose file names tell them apart. Type them in Animals.",
+                     ok=False)
+            return
+        if "condition" not in an.columns:
+            an["condition"] = ""
+        for (s_, f_), c_ in guess.items():
+            an.loc[(an["subject"] == s_) & (an["file"] == f_), "condition"] = c_
+        self.sheets[gd.SHEET_ANIMALS] = an[list(gd.ANIMAL_COLUMNS)].copy()
+        found = sorted(set(guess.values()), key=str.casefold)
+        self.persist(f"Condition of {len(guess)} recordings from their file names "
+                     f"({', '.join(found)}): check them")
+        self._refresh_animals()
+        self.changed(keep_msg=True)
+
+    def recording_changed(self) -> None:
+        """A recording opened or closed: Add open recording… and the intro's
+        line follow (the group itself needs none)."""
+        from ecg.app.group_helpers import recording_line, recording_open_name
+        rec = recording_open_name(self.win.figures)
+        self.buttons["add"].setEnabled(bool(rec))
+        self.lbl_rec.setText(recording_line(rec))
 
     def open_dialog(self) -> None:
         path, _f = QtWidgets.QFileDialog.getOpenFileName(
@@ -352,6 +740,8 @@ class GroupTab(QtWidgets.QScrollArea):
         have = sheets is not None
         for key, on in (("reload", bool(self.path)), ("save", have), ("close", have)):
             self.buttons[key].setEnabled(on)
+        self.btn_guess.setEnabled(have)
+        self.recording_changed()
         self.changed()
 
     def _summary(self) -> None:
@@ -379,6 +769,8 @@ class GroupTab(QtWidgets.QScrollArea):
             fit_table_height(t, min_rows=2)
             return
         groups = sorted({str(g) for g in an["group"] if str(g)}, key=str.casefold)
+        conds = sorted({str(c) for c in (an["condition"] if "condition" in an.columns else [])
+                        if str(c)}, key=str.casefold)
         for i, (_, r) in enumerate(an.iterrows()):
             key = (r["subject"], r["file"])
             t.insertRow(i)
@@ -401,12 +793,21 @@ class GroupTab(QtWidgets.QScrollArea):
             grp.activated.connect(lambda _i, k=key, c=grp: self.set_animal(k, "group",
                                                                           c.currentText()))
             t.setCellWidget(i, 3, grp)
-            t.setItem(i, 4, QtWidgets.QTableWidgetItem(str(r["file"])))
-            t.setItem(i, 5, QtWidgets.QTableWidgetItem(gd.data_text(r)))
+            cond = QtWidgets.QComboBox()
+            cond.setEditable(True)
+            cond.addItems(conds or [""])
+            cond.setCurrentText(str(r.get("condition", "") or ""))
+            cond.lineEdit().editingFinished.connect(
+                lambda k=key, c=cond: self.set_animal(k, "condition", c.currentText()))
+            cond.activated.connect(lambda _i, k=key, c=cond: self.set_animal(
+                k, "condition", c.currentText()))
+            t.setCellWidget(i, 4, cond)
+            t.setItem(i, 5, QtWidgets.QTableWidgetItem(str(r["file"])))
+            t.setItem(i, 6, QtWidgets.QTableWidgetItem(gd.data_text(r)))
             rm = QtWidgets.QPushButton("✕")
             rm.setToolTip("Remove this recording from the group table (every sheet)")
             rm.clicked.connect(lambda _c=False, k=key: self.remove_animal(k))
-            t.setCellWidget(i, 6, rm)
+            t.setCellWidget(i, 7, rm)
         t.resizeColumnsToContents()
         t.resizeRowsToContents()
         fit_table_height(t, min_rows=2, max_px=420)
@@ -430,16 +831,18 @@ class GroupTab(QtWidgets.QScrollArea):
             return
         if field_ == "sex":
             value = normalise_sex(value)
-        elif field_ == "group":
+        elif field_ in ("group", "condition"):
             value = str(value).strip()
+        if field_ not in an.columns:
+            an[field_] = ""
         m = (an["subject"] == key[0]) & (an["file"] == key[1])
         if not m.any() or an.loc[m, field_].iloc[0] == value:
             return
         an.loc[m, field_] = value
-        self.sheets[gd.SHEET_ANIMALS] = an[["subject", "sex", "group", "use", "file"]].copy()
+        self.sheets[gd.SHEET_ANIMALS] = an[list(gd.ANIMAL_COLUMNS)].copy()
         self.persist(f"{key[0]}: {field_}")
         self._summary()
-        if field_ == "group":
+        if field_ in ("group", "condition"):
             QtCore.QTimer.singleShot(0, self._refresh_animals)
         self.changed(keep_msg=True)
 
@@ -578,11 +981,22 @@ class GroupTab(QtWidgets.QScrollArea):
             return None
         mode, by = self.cb_an.currentText(), self.cb_by.currentText()
         metrics = "all" if self._all_value() else None
+        pct = self.chk_pct.isEnabled() and self.chk_pct.isChecked()
+        if by == gcond.BY_CONDITION:
+            if mode == gc.AN_SEGMENTS:
+                return gcond.analyse_segments_by_condition(
+                    sheets, an, self.cb_a.currentText(), self.cb_b.currentText(), metrics,
+                    pairs=self.cb_pairs.currentText(), leave_out=self.chk_leave.isChecked(),
+                    pct=pct)
+            if mode == gc.AN_WHOLE:
+                return gcond.analyse_whole_by_condition(sheets, an, metrics)
+            raise ValueError("By Condition works on Pre/Post segments and Whole recording "
+                             "(not yet on the time course or the event-locked results).")
         if mode == gc.AN_SEGMENTS:
             return gc.analyse_segments(sheets, an, by, self.cb_a.currentText(),
                                        self.cb_b.currentText(), metrics,
                                        pairs=self.cb_pairs.currentText(),
-                                       leave_out=self.chk_leave.isChecked())
+                                       leave_out=self.chk_leave.isChecked(), pct=pct)
         if mode == gc.AN_WHOLE:
             return gc.analyse_whole(sheets, an, by, metrics)
         if mode == gc.AN_EVENTS:
@@ -611,9 +1025,14 @@ class GroupTab(QtWidgets.QScrollArea):
 
     def changed(self, keep_msg: bool = False) -> None:
         self._read_all()
-        pairs_all = self.cb_pairs.currentText() == gc.PAIRS_ALL
-        self.cb_a.setEnabled(not pairs_all)
-        self.cb_b.setEnabled(not pairs_all)
+        pairs = self.cb_pairs.currentText()
+        ref_mode = pairs == gc.PAIRS_REF
+        self.cb_a.setEnabled(pairs != gc.PAIRS_ALL)
+        self.cb_b.setEnabled(pairs == gc.PAIRS_ONE)
+        self.lbl_cmp.setText("Reference" if ref_mode else "Compare")
+        self.lbl_vs.setEnabled(pairs == gc.PAIRS_ONE)
+        self.chk_pct.setEnabled(ref_mode or (self.cb_by.currentText() == gcond.BY_CONDITION
+                                             and pairs == gc.PAIRS_ONE))
         if not keep_msg:
             self.say("")
         self.lbl_out.configure(text="")
@@ -681,9 +1100,20 @@ class GroupTab(QtWidgets.QScrollArea):
         t.setVisible(True)
         fit_table_height(t, max_px=460)
         self.lbl_notes.setText("\n".join(f"⚠  {n}" for n in res.notes))
+        self._fig_choices(res)
+        self.draw()
+
+    def _fig_choices(self, res: "gc.GroupResult") -> None:
+        """The view choice (shown when the result can show every segment)
+        and the metric list of the figure shown."""
+        from ecg.app.group_tab_figure import figure_data
+        has_all = self._with_all_segments(res)
+        self._has_all = has_all
+        self.cb_fig_view.setVisible(has_all)
+        data_f = figure_data(res, self.fig_all and has_all)
         fm: "list[str]" = []
-        if res.figure.get("kind") in ("paired", "dots"):
-            fm = list(res.figure.get("values", {})) + list(res.figure.get("poincare") or {})
+        if data_f.get("kind") in ("paired", "dots", "segments"):
+            fm = list(data_f.get("values", {})) + list(data_f.get("poincare") or {})
         self.cb_fm.blockSignals(True)
         current = self.cb_fm.currentText()
         self.cb_fm.clear()
@@ -692,6 +1122,55 @@ class GroupTab(QtWidgets.QScrollArea):
             self.cb_fm.setCurrentText(current if current in fm else self._first_metric(fm))
         self.cb_fm.blockSignals(False)
         self.cb_fm.setVisible(bool(fm))
+
+    def _segment_count(self) -> int:
+        seg = (self.sheets or {}).get(gd.SHEET_SEGMENTS)
+        try:
+            return len(gc.segment_tags(seg)) if seg is not None and len(seg) else 0
+        except Exception:
+            return 0
+
+    def _with_all_segments(self, res: "gc.GroupResult") -> bool:
+        """Whether the figure can show every segment at once (Pre/Post
+        segments tested by pair, the table holding 3 segments or more). Its
+        figure (that of All vs reference, the tests left aside) is made the
+        first time that view is shown, then kept with *res*."""
+        if res.figure.get("all_segments"):
+            return True
+        pairs = self.cb_pairs.currentText()
+        if (self.cb_an.currentText() != gc.AN_SEGMENTS or pairs == gc.PAIRS_REF
+                or res.figure.get("kind") not in ("paired", "segments")
+                or self._segment_count() < 3):
+            return False
+        if not self.fig_all:
+            return True                          # made when chosen
+        sheets, an = self.sheets, self.animals
+        tags = gc.segment_tags(sheets.get(gd.SHEET_SEGMENTS))
+        ref = self.cb_a.currentText() if self.cb_a.currentText() in tags else tags[0]
+        metrics = "all" if self._all_value() else None
+        try:
+            if self.cb_by.currentText() == gcond.BY_CONDITION:
+                whole = gcond.analyse_segments_by_condition(
+                    sheets, an, ref, "", metrics, pairs=gc.PAIRS_REF,
+                    leave_out=self.chk_leave.isChecked())
+            else:
+                whole = gc.analyse_segments_vs_reference(
+                    sheets, an, self.cb_by.currentText(), ref, metrics,
+                    leave_out=self.chk_leave.isChecked())
+        except Exception as exc:
+            log.debug("all-segments figure not made: %s", exc)
+            return False
+        if whole.figure.get("kind") != "segments":
+            return False
+        res.figure["all_segments"] = whole.figure
+        return True
+
+    def _fig_view(self, view: str) -> None:
+        from ecg.app.group_helpers import FIG_ALL_SEGMENTS
+        self.fig_all = view == FIG_ALL_SEGMENTS
+        if self.res is None:
+            return
+        self._fig_choices(self.res)
         self.draw()
 
     @staticmethod
@@ -710,8 +1189,10 @@ class GroupTab(QtWidgets.QScrollArea):
             return
         from ecg.app.group_tab_figure import draw_group_tab_figure
         metric, lines = self._fig_metric(), self.chk_lines.isChecked()
+        all_seg = self.fig_all and getattr(self, "_has_all", False)
         self.slot.update(lambda fig: draw_group_tab_figure(fig, res, metric=metric,
-                                                           show_animals=lines))
+                                                           show_animals=lines,
+                                                           all_segments=all_seg))
 
     # ── exports ─────────────────────────────────────────────
     def _base(self) -> str:
@@ -755,7 +1236,9 @@ class GroupTab(QtWidgets.QScrollArea):
         try:
             with publication_style():          # on white whatever the theme on screen
                 draw_group_tab_figure(fig, res, metric=self._fig_metric(),
-                                      show_animals=self.chk_lines.isChecked())
+                                      show_animals=self.chk_lines.isChecked(),
+                                      all_segments=self.fig_all
+                                      and getattr(self, "_has_all", False))
                 fig.savefig(path, dpi=300, facecolor="white", bbox_inches="tight")
         except Exception as exc:
             QtWidgets.QMessageBox.critical(self, "Group figure", str(exc))
@@ -766,9 +1249,11 @@ class GroupTab(QtWidgets.QScrollArea):
         self.lbl_out.configure(text=f"✓  figure → {os.path.basename(path)}")
 
     def _notes(self, res: "gc.GroupResult") -> "list[tuple[str, Any]]":
+        from ecg.io.prism_template import grouped_notes
         return ([("Group table", os.path.basename(self.path))] + list(res.settings)
                 + [("Groups", ", ".join(f"{g}" for g in res.groups)),
-                   ("Animals", res.n_animals)] + [("Note", n) for n in res.notes])
+                   ("Animals", res.n_animals)] + [("Note", n) for n in res.notes]
+                + grouped_notes(res.prism))
 
     def prism_new(self, path: "Optional[str]" = None) -> None:
         from ecg.io.prism_template import write_metric_pzfx

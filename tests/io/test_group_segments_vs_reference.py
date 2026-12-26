@@ -257,3 +257,24 @@ def test_grouped_template_refill_grows_and_keeps_replicates(tmp_path):
     assert tb["subcolumn_titles"] == ["M1", "M3", None, None, None,
                                       "M2", "M4", None, None, None]
     assert tb["subcolumns"]["Control"][2] == [None, None, None]
+def test_exports_and_figure(tmp_path):
+    from matplotlib.figure import Figure
+    from ecg.app.group_tab_figure import draw_group_tab_figure
+    sh, an = _table(tmp_path / "g.xlsx")
+    for pct in (False, True):
+        res = gc.analyse_segments(sh, an, gc.BY_GROUP, "Pre Stim", "", pairs=gc.PAIRS_REF,
+                                  metrics="all", pct=pct)
+        out = tmp_path / f"r{pct}.xlsx"
+        gc.write_results(str(out), res, "g.xlsx")
+        assert out.exists()
+        pz = tmp_path / f"r{pct}.pzfx"
+        write_metric_pzfx(res.prism, str(pz))
+        assert len(read_tables(str(pz))) == len(res.prism)
+        for metric in (HR, SDNN):
+            fig = Figure()
+            assert draw_group_tab_figure(fig, res, metric=metric, show_animals=True) is True
+            assert len(fig.axes) == 2           # one panel per group
+            ax = fig.axes[0]
+            assert [t.get_text() for t in ax.get_xticklabels()] == LABELS
+
+

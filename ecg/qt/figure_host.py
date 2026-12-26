@@ -506,8 +506,9 @@ class FigureHost:
     # ── Tk app methods PlotController / AnalysisController call ──
     def _current_comparison(self) -> Any:
         """The last Compare segments result for the main exports; None when
-        there is none, or the recording, its peaks or its intervals changed
-        since (an export never writes a comparison of other peaks)."""
+        there is none, or the recording, its peaks, its intervals or the LF /
+        HF bands changed since (an export never writes a comparison of other
+        peaks)."""
         from ecg.experimental.respiration import peaks_basis
         a = self.analysis
         res = getattr(a, "last_comparison", None)
@@ -518,6 +519,15 @@ class FigureHost:
             return None
         if (a.results or {}).get("intervals") is not a.last_comparison_intervals:
             return None
+        # Another LF / HF band chosen since: the run's LF, HF and LF/HF are
+        # of the other band.
+        try:
+            _vlf, lf, hf = self.analysis_ctrl.get_freq_bands()
+        except Exception:                    # bands not readable: kept as is
+            return res
+        for got, now in ((getattr(res, "lf_band", None), lf), (getattr(res, "hf_band", None), hf)):
+            if got is not None and now is not None and tuple(map(float, got)) != tuple(map(float, now)):
+                return None
         return res
 
     def _get_freq_bands(self) -> tuple:

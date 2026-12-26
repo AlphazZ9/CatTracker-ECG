@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING, Any, Optional
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ecg.app.compare_helpers import (SEGMENT_INTERVAL_METRICS,  # noqa: F401  (re-exported)
+                                     SEGMENT_TABLE_METRICS, segment_interval_metrics)
 from ecg.core.analysis import (compare_segments, compute_segment_stats, lf_min_duration_s,
                                rmssd_limit_text, segment_comparison_text, short_window_text)
 from ecg.core.metric_families import by_family, family_of
@@ -44,17 +46,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("ecg")
 
 # The former Tk tab's CompareSegmentsMixin._SEGMENT_TABLE_METRICS
-METRICS: "list[tuple[str, str, str]]" = [
-    ("n_beats", "Beats", ""), ("duration_s", "Duration", "s"),
-    ("n_blocks", "Blocks used (n)", ""), ("hr_block_mean", "HR, mean of block means", "bpm"),
-    ("hr_block_sd", "HR, SD of block means", "bpm"), ("hr_mean", "Mean HR (60000/mean NN)", "bpm"),
-    ("hr_sd", "Instantaneous HR SD", "bpm"), ("hr_min", "Min inst. HR (2nd %ile)", "bpm"),
-    ("hr_max", "Max inst. HR (98th %ile)", "bpm"), ("rr_mean", "Mean RR", "ms"),
-    ("rr_sd", "RR SD", "ms"), ("rr_cv", "RR CV", "%"), ("sdnn", "SDNN", "ms"),
-    ("rmssd", "RMSSD", "ms"), ("pnn6", "pNN6", "%"), ("lf", "LF power", "ms²"),
-    ("hf", "HF power", "ms²"), ("lf_nu", "LF (n.u.)", "%"), ("hf_nu", "HF (n.u.)", "%"),
-    ("lf_hf", "LF/HF", ""), ("sd1", "Poincaré SD1", "ms"), ("sd2", "Poincaré SD2", "ms"),
-    ("sd_ratio", "SD1/SD2", "")]
+# (compare_helpers.SEGMENT_TABLE_METRICS, shared with the Group tab).
+METRICS = SEGMENT_TABLE_METRICS
 _COUNT_KEYS = {"n_beats", "n_blocks", "duration_s"}
 
 
@@ -98,32 +91,6 @@ def run_segments(sig: np.ndarray, rp: np.ndarray, fs: float,
                  windows: "list[tuple[str, float, float]]", **seg_kw: Any) -> "list[dict]":
     """The background part of _run_compare."""
     return [compute_segment_stats(sig, rp, fs, lo, hi, lbl, **seg_kw) for lbl, lo, hi in windows]
-
-
-# Shown once the recording's intervals are measured (Morphology & Intervals,
-# or by the Compare run itself): median of the rows whose R peak is in the
-# segment. Amplitudes from the PR baseline, in the recording's units; the T
-# one only while QT is reported.
-SEGMENT_INTERVAL_METRICS: "list[tuple[str, str, str]]" = [
-    ("pr_median",  "PR (median)",               "ms"),
-    ("qrs_median", "QRS (median)",              "ms"),
-    ("p_amp",      "P amplitude (median)",      "signal units"),
-    ("r_amp",      "R amplitude (median)",      "signal units"),
-    ("s_amp",      "S amplitude (median)",      "signal units"),
-    ("j_amp",      "J wave amplitude (median)", "signal units"),
-    ("t_amp",      "T amplitude (median)",      "signal units"),
-]
-
-
-def segment_interval_metrics(segs: "Optional[list[dict]]" = None
-                             ) -> "list[tuple[str, str, str]]":
-    """The interval rows of a comparison table (T only while QT is
-    reported), those the segments carry a value for (all without *segs*)."""
-    from ecg.core import models as _models
-    rows = [m for m in SEGMENT_INTERVAL_METRICS if m[0] != "t_amp" or _models.QT_REPORTED]
-    if segs is None:
-        return rows
-    return [m for m in rows if any(np.isfinite(s_.get(m[0], np.nan)) for s_ in segs)]
 
 
 STATS_NOTE = ("Δ HR: change of the mean heart rate (60000 / mean NN) against the "

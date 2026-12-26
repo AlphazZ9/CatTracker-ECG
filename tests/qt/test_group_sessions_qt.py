@@ -37,12 +37,13 @@ def test_group_from_saved_sessions_then_prism(qtbot, tmp_path, monkeypatch):
     w = MainWindow()
     qtbot.addWidget(w)
     g = w.group
-    monkeypatch.setattr(QtWidgets.QInputDialog, "getItem",
-                        staticmethod(lambda *a, **k: ("BNST", True)))
+    from ecg.io.group_sessions import AS_SAVED
+    monkeypatch.setattr(g, "ask_project", lambda names, cfgs: ("BNST", AS_SAVED))
+    monkeypatch.setattr(g, "show_review", lambda *a: None)
     g.from_sessions()
     assert g.path == "" and g.name == "BNST"
     assert not list(tmp_path.glob("*.xlsx"))                 # nothing written
-    ref, added, skipped = tg.project_sheets("BNST")
+    ref, added, skipped = tg.project_sheets("BNST", None, w.figures.analysis_ctrl.get_freq_bands())
     assert sorted(added) == ["1146", "206"] and len(skipped) == 1
     for name, df in ref.items():
         assert g.sheets[name].equals(df)

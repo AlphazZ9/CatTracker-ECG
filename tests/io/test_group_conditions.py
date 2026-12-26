@@ -179,3 +179,18 @@ def test_grouped_prism_table_by_condition(tmp_path):
     assert float(tb["subcolumns"]["NA"][1][1]) == pytest.approx(na2)
     pct = tables[f"{gc.pct_table_title(HR)} · by condition{gc.GROUPED}"]
     assert pct["rows"] == ["Stim", "Post Stim"]
+def test_exports_and_figure(tmp_path):
+    from matplotlib.figure import Figure
+    from ecg.app.group_tab_figure import draw_group_tab_figure
+    sh, an = _table(tmp_path / "g.xlsx")
+    for res in (gcond.analyse_segments_by_condition(sh, an, "Pre Stim", pairs=gc.PAIRS_REF,
+                                                    metrics="all"),
+                gcond.analyse_whole_by_condition(sh, an, metrics="all")):
+        gc.write_results(str(tmp_path / "s.xlsx"), res, "g.xlsx")
+        pz = tmp_path / "r.pzfx"
+        write_metric_pzfx(res.prism, str(pz))
+        assert len(read_tables(str(pz))) == len(res.prism)
+        fig = Figure()
+        assert draw_group_tab_figure(fig, res, metric=res.figure["metric"]) is True
+
+

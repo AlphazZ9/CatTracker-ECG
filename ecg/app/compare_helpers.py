@@ -264,6 +264,47 @@ def segment_color(i: int) -> str:
     return seq[i % len(seq)]
 
 
+# The rows of a comparison table (the former Tk tab's
+# CompareSegmentsMixin._SEGMENT_TABLE_METRICS): Compare segments and the
+# Group tab's segments read from saved sessions.
+SEGMENT_TABLE_METRICS: "list[tuple[str, str, str]]" = [
+    ("n_beats", "Beats", ""), ("duration_s", "Duration", "s"),
+    ("n_blocks", "Blocks used (n)", ""), ("hr_block_mean", "HR, mean of block means", "bpm"),
+    ("hr_block_sd", "HR, SD of block means", "bpm"), ("hr_mean", "Mean HR (60000/mean NN)", "bpm"),
+    ("hr_sd", "Instantaneous HR SD", "bpm"), ("hr_min", "Min inst. HR (2nd %ile)", "bpm"),
+    ("hr_max", "Max inst. HR (98th %ile)", "bpm"), ("rr_mean", "Mean RR", "ms"),
+    ("rr_sd", "RR SD", "ms"), ("rr_cv", "RR CV", "%"), ("sdnn", "SDNN", "ms"),
+    ("rmssd", "RMSSD", "ms"), ("pnn6", "pNN6", "%"), ("lf", "LF power", "ms²"),
+    ("hf", "HF power", "ms²"), ("lf_nu", "LF (n.u.)", "%"), ("hf_nu", "HF (n.u.)", "%"),
+    ("lf_hf", "LF/HF", ""), ("sd1", "Poincaré SD1", "ms"), ("sd2", "Poincaré SD2", "ms"),
+    ("sd_ratio", "SD1/SD2", "")]
+
+# Shown once the recording's intervals are measured (Morphology & Intervals,
+# or by the Compare run itself): median of the rows whose R peak is in the
+# segment. Amplitudes from the PR baseline, in the recording's units; the T
+# one only while QT is reported.
+SEGMENT_INTERVAL_METRICS: "list[tuple[str, str, str]]" = [
+    ("pr_median",  "PR (median)",               "ms"),
+    ("qrs_median", "QRS (median)",              "ms"),
+    ("p_amp",      "P amplitude (median)",      "signal units"),
+    ("r_amp",      "R amplitude (median)",      "signal units"),
+    ("s_amp",      "S amplitude (median)",      "signal units"),
+    ("j_amp",      "J wave amplitude (median)", "signal units"),
+    ("t_amp",      "T amplitude (median)",      "signal units"),
+]
+
+
+def segment_interval_metrics(segs: "Optional[list[dict]]" = None
+                             ) -> "list[tuple[str, str, str]]":
+    """The interval rows of a comparison table (T only while QT is
+    reported), those the segments carry a value for (all without *segs*)."""
+    from ecg.core import models as _models
+    rows = [m for m in SEGMENT_INTERVAL_METRICS if m[0] != "t_amp" or _models.QT_REPORTED]
+    if segs is None:
+        return rows
+    return [m for m in rows if any(np.isfinite(s_.get(m[0], np.nan)) for s_ in segs)]
+
+
 def block_stats_text(cmps: "list[dict]", pairs: "list[tuple[int, int]]",
                      names: "list[str]") -> str:
     """The descriptive block statistics of a comparison, short (the block

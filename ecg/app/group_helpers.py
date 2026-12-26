@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 import pandas as pd
 
+from ecg.core.models import MouseECG
 from ecg.io import group_data as gd
 from ecg.io.subject_name import normalise_sex
 
@@ -82,12 +83,47 @@ def recording_lines(results: "Optional[dict]", metric_rows: "Any", annotations: 
     return out
 
 
-def session_lines(filepath: str) -> "tuple[str, str, dict] | str":
+DEFAULT_BANDS = (MouseECG.VLF, MouseECG.LF, MouseECG.HF)
+
+
+def session_segment_row(state: dict, results: dict, subject: str, filepath: str, sex: str,
+                        segments: "Any" = None, bands: "Any" = DEFAULT_BANDS
+                        ) -> "tuple[Optional[pd.DataFrame], str, list[str]]":
+    """The Group-sheet line of a saved session's segments, computed on its
+    beats (group_sessions): (line or None, where the windows come from or
+    why there are none, notes). *segments*: None = the session's own
+    Compare segments rows (group_sessions.AS_SAVED), else a configuration
+    (SegmentTemplate) placed at the session's stim."""
+    from types import SimpleNamespace
+    from ecg.io import group_sessions as gs
+    from ecg.app.compare_helpers import SEGMENT_TABLE_METRICS, segment_interval_metrics
+    got = gs.session_windows(state, None if segments in (None, gs.AS_SAVED) else segments)
+    if isinstance(got, str):
+        return None, got, []
+    windows, how = got
+    cmp = gs.session_comparison(results, state.get("fs"), windows,
+                                gs.session_bands(results, bands), gs.session_block_s(state))
+    if isinstance(cmp, str):
+        return None, cmp, []
+    segs, flags, notes = cmp
+    name = getattr(segments, "name", "") if segments not in (None, gs.AS_SAVED) else ""
+    res = SimpleNamespace(subject=subject, filepath=filepath, segs=segs,
+                          metrics=list(SEGMENT_TABLE_METRICS)
+                          + segment_interval_metrics(),
+                          template=name, flags=flags)
+    line = recording_lines(None, [], None, None, comparison=res, sex=sex)[gd.SHEET_SEGMENTS]
+    return line, f"{len(segs)} segment{'s' if len(segs) != 1 else ''}: {how}", notes
+
+
+def session_lines(filepath: str, segments: "Any" = None, bands: "Any" = DEFAULT_BANDS,
+                  review: "Optional[list]" = None) -> "tuple[str, str, dict] | str":
     """(subject, sex, {sheet: lines}) of a recording's saved session: its
     whole-recording metrics and time course (its results), annotations and
-    event-locked results (the registry), without reopening the file. A
-    reason (text) when the session cannot be used. Segments are not in a
-    session (Compare segments → Add to group table for them)."""
+    event-locked results (the registry), without reopening the file, and
+    its segments (session_segment_row: its own Compare segments rows, or
+    the configuration *segments* at its stim). A reason (text) when the
+    session cannot be used. *review* gets one dict per recording read
+    (subject, file, segments: what was done, notes)."""
     from ecg.core.metric_table import build_metric_table
     from ecg.io import db
     from ecg.io.loaders import _deserialise_results
@@ -113,21 +149,42 @@ def session_lines(filepath: str) -> "tuple[str, str, dict] | str":
     fields = state.get("recording_fields") or {}
     subject = str(fields.get("subject") or "").strip() or \
         os.path.splitext(os.path.basename(filepath))[0]
+    sex = normalise_sex(fields.get("sex") or "")
     lines = recording_lines(results, rows, state.get("annotations"), events)
-    return subject, normalise_sex(fields.get("sex") or ""), lines
+    try:
+        seg_line, seg_how, seg_notes = session_segment_row(
+            state, results, subject, filepath, sex, segments, bands)
+    except Exception as exc:              # the other lines still go
+        log.warning("group import: segments of %s: %s", filepath, exc)
+        seg_line, seg_how, seg_notes = None, f"segments not computed ({exc})", []
+    if seg_line is not None:
+        lines[gd.SHEET_SEGMENTS] = seg_line
+    if review is not None:
+        review.append({"subject": subject, "file": os.path.basename(filepath),
+                       "segments": seg_how, "ok": seg_line is not None, "notes": seg_notes})
+    return subject, sex, lines
 
 
-def project_items(project: str) -> "tuple[list, list[str], list[str]]":
+def project_items(project: str, segments: "Any" = None, bands: "Any" = DEFAULT_BANDS,
+                  review: "Optional[list]" = None) -> "tuple[list, list[str], list[str]]":
     """The group-table lines of every saved recording of *project*: (items
     (subject, sex, file, lines), the subjects found, the recordings left out
-    with why)."""
+    with why). *segments*, *bands*, *review*: session_lines."""
     from ecg.io import db
+    paths = [str(rec.get("filepath") or "") for rec in db.project_recordings(project)]
+    return recordings_items(paths, segments, bands, review)
+
+
+def recordings_items(paths: "list[str]", segments: "Any" = None,
+                     bands: "Any" = DEFAULT_BANDS, review: "Optional[list]" = None
+                     ) -> "tuple[list, list[str], list[str]]":
+    """project_items for the saved sessions of the recordings *paths*,
+    whatever their experiment (Choose recordings…)."""
     items: "list" = []
     added: "list[str]" = []
     skipped: "list[str]" = []
-    for rec in db.project_recordings(project):
-        fp = str(rec.get("filepath") or "")
-        got = session_lines(fp)
+    for fp in paths:
+        got = session_lines(fp, segments, bands, review)
         name = os.path.basename(fp)
         if isinstance(got, str):
             skipped.append(f"{name}: {got}")
@@ -138,21 +195,24 @@ def project_items(project: str) -> "tuple[list, list[str], list[str]]":
     return items, added, skipped
 
 
-def project_sheets(project: str) -> "tuple[dict, list[str], list[str]]":
+def project_sheets(project: str, segments: "Any" = None, bands: "Any" = DEFAULT_BANDS,
+                   review: "Optional[list]" = None) -> "tuple[dict, list[str], list[str]]":
     """A group table held in memory, made from the saved sessions of
     *project* (no Excel file): (sheets, subjects, left out)."""
-    items, added, skipped = project_items(project)
+    items, added, skipped = project_items(project, segments, bands, review)
     sheets: "dict" = {}
     for subject, sex, fp, lines in items:
         gd.add_to_sheets(sheets, subject, sex, fp, lines)
     return sheets, added, skipped
 
 
-def import_project(path: str, project: str) -> "tuple[int, list[str], list[str]]":
+def import_project(path: str, project: str, segments: "Any" = None,
+                   bands: "Any" = DEFAULT_BANDS, review: "Optional[list]" = None
+                   ) -> "tuple[int, list[str], list[str]]":
     """Add every saved recording of *project* to the group table at *path*,
     written once. Returns (animals in the table, the recordings added, the
     ones left out with why)."""
-    items, added, skipped = project_items(project)
+    items, added, skipped = project_items(project, segments, bands, review)
     if not items:
         return 0, added, skipped
     n, _replaced = gd.add_recordings(path, items)
@@ -185,14 +245,15 @@ def _bin_size(entry: "Any", default: float = 60.0) -> float:
     return v
 
 
-def breathing_rows(app: Any) -> "list[Any]":
+def breathing_rows(app: "Any") -> "list[Any]":
     """The whole-recording Breathing metrics of the recording open (the
     breaths of the Breathing tab, found on the current peaks, without the
-    breaths in noise) and the heart with the breathing (RSA, lag), as
-    metric-table rows (key, label, unit, value); none without breaths."""
+    breaths in noise there) and the heart with the breathing (RSA, lag), as
+    metric-table rows (label, unit, value); none without breaths."""
     from types import SimpleNamespace
     from ecg.experimental import breath_hr as bh
     from ecg.experimental import respiration as resp
+    from ecg.io.breathing_export import rr_options
     an = getattr(app, "analysis", None)
     res = getattr(an, "breathing", None)
     rp = getattr(getattr(app, "detection", None), "rpeaks_ok", None)
@@ -201,7 +262,6 @@ def breathing_rows(app: Any) -> "list[Any]":
     review = resp.exclusions(an)
     vals = resp.breath_metrics(res, review=review)
     try:
-        from ecg.io.breathing_export import rr_options
         vals.update(bh.coupling_metrics(bh.coupling(res, rp, float(app.signal.fs), review,
                                                      **rr_options(app))))
     except Exception as exc:                 # a coupling failure keeps the rest
@@ -273,3 +333,42 @@ def add_open_recording_to_group_table(app: Any, path: str,
     what = ", ".join(names[k] for k in names if k in got)
     return n, replaced, f"{subject}: {what}"
 
+
+def recording_choice_text(rec: "dict") -> str:
+    """One line of Choose recordings…: the file, its experiment, when saved."""
+    name = os.path.basename(str(rec.get("filepath") or "")) or str(rec.get("stem") or "")
+    project = str(rec.get("project_name") or "").strip()
+    saved = str(rec.get("saved_at") or "")[:10]
+    return "  ·  ".join(x for x in (name, project or "no experiment", saved and f"saved {saved}")
+                        if x)
+
+
+FIG_PAIR = "Pair"
+
+
+FIG_ALL_SEGMENTS = "All segments"
+
+
+GROUP_INTRO = ("Group works on a group table, one row per recording: no recording needs "
+               "to be open or analysed here. Start from an experiment (its saved sessions), "
+               "from recordings you choose one by one, or from a group table saved before "
+               "(Open Excel…); add the Compare segments files of each mouse if you wish. "
+               "Save as Excel… keeps the table where you choose.")
+
+
+def recording_open_name(app: "Any") -> str:
+    """The file name of the recording open, or '' when none is."""
+    sig = getattr(app, "signal", None)
+    if sig is None or (getattr(sig, "raw", None) is None
+                       and getattr(sig, "filtered", None) is None):
+        return ""
+    return os.path.basename(str(getattr(sig, "filepath", "") or ""))
+
+
+def recording_line(name: str) -> str:
+    """The intro's line on the recording open (Add open recording… needs one)."""
+    if not name:
+        return ("No recording open: none is needed. Add open recording… is for adding "
+                "a recording you are analysing.")
+    return (f"Recording open: {name}. Add open recording… writes its results to the table "
+            f"(the table's other recordings need not be open).")

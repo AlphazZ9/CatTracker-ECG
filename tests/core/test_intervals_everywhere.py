@@ -30,3 +30,19 @@ def test_segment_t_amplitude_stays_hidden_with_qt(monkeypatch):
     assert segment_interval_stats(ivl, 0, 10)["t_amp"] == 0.25
     monkeypatch.setattr(models, "QT_REPORTED", False)
     assert np.isnan(segment_interval_stats(ivl, 0, 10)["t_amp"])
+def test_event_locked_interval_grid_is_a_median_per_second():
+    from ecg.app.event_locked_view import interval_grid_series
+    t, series = interval_grid_series(_ivl())
+    np.testing.assert_allclose(t, [0.5, 1.5, 2.5])
+    np.testing.assert_allclose(series["pr"], [41.0, 36.0, 30.0])
+    np.testing.assert_allclose(series["qrs"], [11.0, 14.0, 9.0])
+    assert interval_grid_series(None) is None
+
+
+def test_mean_beat_shows_the_measured_landmarks():
+    from ecg.app.plot_controller import interval_time_series, measured_landmarks
+    m = measured_landmarks(_ivl())
+    assert m == {"P on": -49.0, "QRS on": -10.0, "J": 4.0}
+    assert measured_landmarks(None) == {}
+    ts = interval_time_series(_ivl())
+    assert set(ts) == {"PR", "QRS"} and len(ts["PR"][0]) == 4

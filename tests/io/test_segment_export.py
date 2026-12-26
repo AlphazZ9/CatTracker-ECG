@@ -217,3 +217,52 @@ def test_csv_opens_in_excel_with_its_symbols(tmp_path):
     se.write_csv(_result(), str(path))
     raw = path.read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf") and "Δ%".encode() in raw
+
+
+def _host(res, sig, bands, ivl=None):
+    """What FigureHost._current_comparison reads: the analysis, the file and
+    its peaks (their basis), the LF / HF bands now."""
+    from types import SimpleNamespace
+    from ecg.experimental.respiration import peaks_basis
+    import numpy as np
+    peaks = np.array([10, 20, 30]) if sig == 1 else np.array([10, 20, 31])
+    analysis = SimpleNamespace(last_comparison=res,
+                               last_comparison_basis=("rec.mat", peaks_basis(np.array([10, 20, 30]))),
+                               last_comparison_intervals=ivl, results={"intervals": ivl})
+    return SimpleNamespace(analysis=analysis, signal=SimpleNamespace(filepath="rec.mat"),
+                           detection=SimpleNamespace(rpeaks_ok=peaks),
+                           analysis_ctrl=SimpleNamespace(get_freq_bands=lambda: bands))
+
+
+def test_main_exports_take_a_comparison_only_while_its_basis_is_current():
+    from ecg.qt.figure_host import FigureHost
+    res = _result()
+    same = (None, res.lf_band, res.hf_band)
+    assert FigureHost._current_comparison(_host(res, 1, same)) is res
+    # Another LF band since, or the peaks edited since: left out.
+    assert FigureHost._current_comparison(_host(res, 1, (None, (0.15, 1.5), (1.5, 5.0)))) is None
+    assert FigureHost._current_comparison(_host(res, 2, same)) is None
+    h = _host(res, 1, same)
+    h.analysis.last_comparison_basis = None
+    assert FigureHost._current_comparison(h) is None
+
+
+def test_main_exports_leave_out_a_comparison_run_before_the_intervals():
+    """Intervals measured after the run: it lacks their PR / QRS, so the
+    main exports wait for it to be run again."""
+    from ecg.qt.figure_host import FigureHost
+    res, old_ivl, new_ivl = _result(), object(), object()
+    h = _host(res, 1, (None, res.lf_band, res.hf_band), old_ivl)
+    assert FigureHost._current_comparison(h) is res
+    h.analysis.results["intervals"] = new_ivl                  # measured again
+    assert FigureHost._current_comparison(h) is None
+    h.analysis.last_comparison_intervals = new_ivl             # compared again
+    assert FigureHost._current_comparison(h) is res
+
+
+def test_main_delta_labels_are_the_table_labels():
+    from ecg.app.compare_helpers import SEGMENT_INTERVAL_METRICS, SEGMENT_TABLE_METRICS
+    from ecg.experimental.respiration import BREATH_METRICS
+    rows = list(SEGMENT_TABLE_METRICS) + list(SEGMENT_INTERVAL_METRICS) + list(BREATH_METRICS)
+    label = {k: lbl for k, lbl, _u in rows}
+    assert tuple(label[k] for k in se.MAIN_DELTA_KEYS) == se.MAIN_DELTA_LABELS

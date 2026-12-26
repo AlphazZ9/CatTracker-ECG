@@ -687,6 +687,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_file_label()
         self.detection.file_opened()
         self.compare.file_opened()
+        self.group.recording_changed()        # Add open recording… needs one
         self.breathing.file_opened()
         self.btn_save.setEnabled(False)
         self.refresh_primary()
