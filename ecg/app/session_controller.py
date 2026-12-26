@@ -621,7 +621,7 @@ class SessionController:
         return state
 
     # FilterParams.to_dict's detection_method key -> the Method combobox label.
-    _METHOD_LABELS = {"auto": "Auto (NeuroKit2)", "sg_derivative": "SG + Derivative (10 kHz)",
+    _METHOD_LABELS = {"auto": "Auto (NeuroKit2)", "sg_derivative": "SG + Derivative",
                       "wavelet": "Wavelet (CWT)", "envelope_max": "Envelope Max",
                       "ml": "ML Detector"}
 

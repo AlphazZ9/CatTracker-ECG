@@ -15,9 +15,10 @@ rolling-median N (ensemble_beats, default 32).
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 import numpy as np
+import pandas as pd
 from PySide6 import QtCore, QtWidgets
 
 from ecg.core.analysis import (ENSEMBLE_BEATS_DEFAULT, analyse_intervals,
@@ -194,6 +195,10 @@ class MorphologyTab(QtWidgets.QScrollArea):
         # ── below: every beat ──
         lay.addWidget(card("Intervals per beat", host.slot("intervals", page, 12.0, 5.4),
                            420)[0])
+        # PR and QRS of every row over the recording: a jump of a landmark
+        # stands out (PlotController._plot_interval_time).
+        lay.addWidget(card("PR and QRS over time", host.slot("ivl_time", page, 12.0, 2.6),
+                           240)[0])
 
     # ── parameters ──────────────────────────────────────────
     def _ensemble_changed(self, value: int) -> None:
@@ -240,12 +245,20 @@ class MorphologyTab(QtWidgets.QScrollArea):
             if wt is None:
                 wt, _n = WaveTemplate.load_default_checked(quiet=True)
             marks = {k: (float(v[0]), float(v[1])) for k, v in wt.landmarks.items()}
-        key = (id(r), tuple(sorted(marks.items())))
+        ivl = (r or {}).get("intervals")
+        key = (id(r), id(ivl), tuple(sorted(marks.items())))
         if key == getattr(self, "_beat_key", None):
             return
         self._beat_key = key
+        from ecg.app.plot_controller import measured_landmarks
+        medians: dict = {}
+        for name, col in (("PR", "PR_ms"), ("QRS", "QRS_ms")):
+            if ivl is not None and col in getattr(ivl, "columns", ()):
+                v = pd.to_numeric(ivl[col], errors="coerce").dropna()
+                if len(v):
+                    medians[name] = float(v.median())
         self.beat_chart.set_beat(r, marks, WaveLandmarks.WAVE_SHORT_LABELS,
-                                 WaveLandmarks.WAVE_COLORS)
+                                 WaveLandmarks.WAVE_COLORS, measured_landmarks(ivl), medians)
 
     def results_changed(self) -> None:
         QtCore.QTimer.singleShot(0, self.refresh_beat)
@@ -304,13 +317,16 @@ class MorphologyTab(QtWidgets.QScrollArea):
             host.ui.module_computed_at.get("intervals"), host.ui.peaks_edited_at,
             has_values=ivl is not None and "QT_ms" in ivl.columns))
 
-    def measure(self) -> None:
+    def measure(self, then: "Optional[Callable[[], None]]" = None) -> bool:
+        """Measure the intervals of every beat; *then* runs once they are
+        stored (Compare segments measures them before its run). False when
+        nothing started."""
         rec = self.win.recording
         host = self.win.figures
         ctl = host.analysis_ctrl
         rp = host._windowed_peaks()
         if rec.analysis.results is None or rp is None or len(rp) < 5:
-            return
+            return False
         fs = rec.signal.fs
         sig, delin_text, amp_scale = ctl.delineation_inputs(rp)
         rr = np.diff(rp).astype(float) / fs * 1000
@@ -325,12 +341,14 @@ class MorphologyTab(QtWidgets.QScrollArea):
                          qtc_formula=qtc, rr_min_ms=lo, rr_max_ms=hi,
                          ensemble_beats=ctl.ensemble_beats(), amplitude_scale=amp_scale,
                          peaks_bound=True,
-                         on_done=lambda df: self._measured(df, wt, qtc, basis, delin_text),
+                         on_done=lambda df: self._measured(df, wt, qtc, basis, delin_text,
+                                                           then=then),
                          on_end=lambda: self.btn_measure.setEnabled(
                              self.win.recording.analysis.results is not None))
+        return True
 
     def _measured(self, df, wt: WaveTemplate, qtc: str, basis: "dict | None" = None,
-                  delin_text: str = "") -> None:
+                  delin_text: str = "", then: "Optional[Callable[[], None]]" = None) -> None:
         """AnalysisController.run_intervals's landing."""
         a = self.win.recording.analysis
         host = self.win.figures
@@ -353,3 +371,9 @@ class MorphologyTab(QtWidgets.QScrollArea):
                            ("Metrics", lambda: pc.plot_table_views(r))],
                           on_complete=lambda: self.win.set_status(
                               f"Interval delineation done — {n_ok}/{n_total} beats"))
+        # The results that carry PR / QRS (event-locked, epochs, Compare) were
+        # computed without these intervals.
+        host.analysis_ctrl._refresh_interval_consumers()
+        self.refresh_beat()
+        if then is not None:
+            then()

@@ -210,6 +210,9 @@ class AnalysisState:
     # _compare_signature): the main exports include it only while current.
     last_comparison: Any = None
     last_comparison_basis: Optional[tuple] = None
+    # The intervals the run read its PR / QRS from (None: none measured):
+    # intervals measured since leave the run out of the exports.
+    last_comparison_intervals: Any = None
     # The windows and block length of that run ({"rows": [[label, lo, hi]...],
     # "block_s"}): a theme rebuild re-shows the kept result instead of
     # recomputing it when they match (compare_segments._apply_setup).

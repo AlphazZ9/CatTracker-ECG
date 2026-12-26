@@ -100,6 +100,32 @@ def run_segments(sig: np.ndarray, rp: np.ndarray, fs: float,
     return [compute_segment_stats(sig, rp, fs, lo, hi, lbl, **seg_kw) for lbl, lo, hi in windows]
 
 
+# Shown once the recording's intervals are measured (Morphology & Intervals,
+# or by the Compare run itself): median of the rows whose R peak is in the
+# segment. Amplitudes from the PR baseline, in the recording's units; the T
+# one only while QT is reported.
+SEGMENT_INTERVAL_METRICS: "list[tuple[str, str, str]]" = [
+    ("pr_median",  "PR (median)",               "ms"),
+    ("qrs_median", "QRS (median)",              "ms"),
+    ("p_amp",      "P amplitude (median)",      "signal units"),
+    ("r_amp",      "R amplitude (median)",      "signal units"),
+    ("s_amp",      "S amplitude (median)",      "signal units"),
+    ("j_amp",      "J wave amplitude (median)", "signal units"),
+    ("t_amp",      "T amplitude (median)",      "signal units"),
+]
+
+
+def segment_interval_metrics(segs: "Optional[list[dict]]" = None
+                             ) -> "list[tuple[str, str, str]]":
+    """The interval rows of a comparison table (T only while QT is
+    reported), those the segments carry a value for (all without *segs*)."""
+    from ecg.core import models as _models
+    rows = [m for m in SEGMENT_INTERVAL_METRICS if m[0] != "t_amp" or _models.QT_REPORTED]
+    if segs is None:
+        return rows
+    return [m for m in rows if any(np.isfinite(s_.get(m[0], np.nan)) for s_ in segs)]
+
+
 STATS_NOTE = ("Δ HR: change of the mean heart rate (60000 / mean NN) against the "
               "reference. Under it: the mean HR of both segments, then the means of "
               "their non-overlapping blocks (± SD, number of blocks) and a descriptive "
@@ -359,9 +385,11 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         self.lbl_status.configure(text=status)
 
     # ── Compare ─────────────────────────────────────────────
-    def run(self, windows: "Optional[list]" = None, block_s: "Optional[float]" = None) -> None:
+    def run(self, windows: "Optional[list]" = None, block_s: "Optional[float]" = None,
+            measured: bool = False) -> None:
         """Compare the rows typed (or *windows* / *block_s*: the comparison
-        a restored session showed)."""
+        a restored session showed). *measured*: the intervals were just
+        measured for this run (not again, when that found none)."""
         rec, host = self.win.recording, self.win.figures
         s, d = rec.signal, rec.detection
         if s.filtered is None or d.rpeaks_ok is None:
@@ -384,12 +412,25 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
                     text=f"⚠  Segment {i + 1}: outside recording ({dur:.1f} s)",
                     text_color="#C62828")
                 return
+        # The intervals not measured yet: measure them first (Morphology &
+        # Intervals), then compare, with their PR / QRS and amplitudes.
+        ivl = (rec.analysis.results or {}).get("intervals")
+        if (not measured and rec.analysis.results is not None
+                and "QRS_ms" not in getattr(ivl, "columns", ())):
+            gen = self.win.generation
+            if self.win.morphology.measure(then=lambda: self.run(windows, block_s, measured=True)
+                                           if gen == self.win.generation else None):
+                self.lbl_status.configure(text="Measuring the intervals first…")
+                return
         ctl = host.analysis_ctrl
         rp = d.rpeaks_ok.copy()
         rr_lo, rr_hi = ctl.hrv_rr_bounds()
         vlf, lf, hf = ctl.get_freq_bands()
+        # PR / QRS (and wave amplitudes) per segment once the intervals are
+        # measured (median of the rows whose R peak is in the segment).
         seg_kw = dict(lf_band=lf, hf_band=hf, vlf_band=vlf, rr_min_ms=rr_lo, rr_max_ms=rr_hi,
-                      breaks=ctl.hrv_breaks(rp), block_s=block_s)
+                      breaks=ctl.hrv_breaks(rp), block_s=block_s,
+                      intervals=(self.win.recording.analysis.results or {}).get("intervals"))
         self.btn_run.setEnabled(False)
         self.lbl_status.configure(text="Computing…")
         gen = self.win.generation
@@ -429,6 +470,10 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
             subject=self.win.subject(), filepath=self.win.recording.signal.filepath or "",
             event=None, artefact_margin_s=None, block_s=block_s, lf_band=tuple(lf),
             hf_band=tuple(hf), comparators=list(self.comps))
+        from ecg.experimental.respiration import peaks_basis
+        a.last_comparison_basis = (self.win.recording.signal.filepath,
+                                   peaks_basis(self.win.recording.detection.rpeaks_ok))
+        a.last_comparison_intervals = (a.results or {}).get("intervals")
         a.last_comparison_run = {"rows": [[str(l), float(lo), float(hi)]
                                           for l, lo, hi in windows], "block_s": float(block_s)}
         for b in self.export_buttons:
@@ -462,9 +507,10 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         carry them (breaths found on the Breathing tab)."""
         from ecg.experimental.breath_hr import COUPLING_METRICS
         from ecg.experimental.respiration import BREATH_METRICS
+        out = list(METRICS) + segment_interval_metrics(self.segs)
         if any("br_n" in s for s in self.segs):
-            return list(METRICS) + list(BREATH_METRICS) + list(COUPLING_METRICS)
-        return list(METRICS)
+            out += list(BREATH_METRICS) + list(COUPLING_METRICS)
+        return out
 
     def add_breathing(self, segs: "list[dict]") -> bool:
         """Each segment's breathing metrics and breathing rate, from the

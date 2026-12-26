@@ -721,7 +721,8 @@ _SYNC_MODULES = (
     "ecg.app.plot_controller", "ecg.app.session_controller",
     "ecg.app.detection_controller", "ecg.app.signal_controller",
     "ecg.app.analysis_controller", "ecg.app.poincare_figure", "ecg.app.group_figure",
-    "ecg.app.group_tab_figure", "ecg.app.compare_helpers", "ecg.app.jobs",
+    "ecg.app.group_tab_figure", "ecg.app.interval_figure",
+    "ecg.app.compare_helpers", "ecg.app.jobs",
     "ecg.app.wave_landmarks",
 )
 
@@ -758,3 +759,29 @@ def _sync_to_submodules() -> None:
                     hook()
                 except Exception as exc:
                     log.debug("%s._on_theme_changed() failed: %s", mod_name, exc)
+
+
+# ── CHART: the chart hues by name, read when drawn ──────────────────────
+class _ChartColours(dict):
+    """Tom ECG's CHART["GREEN_DARK"] spelling of this module's hue globals
+    (RED, BLUE, GREEN_DARK, ORANGE_DARK...): each read returns the hue in
+    effect now, as the theme and the chart theme set it."""
+
+    def __getitem__(self, name: str) -> str:
+        value = globals().get(name)
+        if not isinstance(value, str):
+            raise KeyError(name)
+        return value
+
+    def get(self, name: str, default: "str | None" = None) -> "str | None":  # type: ignore[override]
+        try:
+            return self[name]
+        except KeyError:
+            return default
+
+
+CHART: "dict[str, str]" = _ChartColours()
+
+# The Classic colours of the Group tab's groups (group_tab_figure): blue /
+# orange first, told apart by lightness too, not hue alone.
+CLASSIC_GROUP_COLORS = ("#2563eb", "#ea580c", "#059669", "#7c3aed", "#db2777", "#0891b2")

@@ -37,7 +37,7 @@ log = logging.getLogger("ecg")
 
 # Method box: label -> FilterParams.detection_method. The Tk interface
 # starts on SG + Derivative; so does this one.
-METHODS = (("Auto (NeuroKit2)", "auto"), ("SG + Derivative (10 kHz)", "sg_derivative"),
+METHODS = (("Auto (NeuroKit2)", "auto"), ("SG + Derivative", "sg_derivative"),
            ("Wavelet (CWT)", "wavelet"), ("Envelope Max", "envelope_max"),
            ("ML Detector", "ml"))
 DEFAULT_METHOD = "sg_derivative"
@@ -105,7 +105,7 @@ class DetectionTab(QtWidgets.QWidget):
         self.lbl_method = QtWidgets.QLabel("Method")
         row.addWidget(self.lbl_method)
         self.cb_method = QtWidgets.QComboBox()
-        # As wide as its longest method ("SG + Derivative (10 kHz)" was cut).
+        # As wide as its longest method (a longer label was cut).
         self.cb_method.setSizeAdjustPolicy(
             QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.cb_method.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed,

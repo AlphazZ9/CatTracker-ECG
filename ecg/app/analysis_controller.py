@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from typing import TYPE_CHECKING, Any, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Optional
 from ecg.app.dialogs import messagebox
 
 import numpy as np
@@ -35,7 +35,7 @@ from ecg.core.analysis import (
     normalize_ensemble_beats,
     recompute_qtc_column, rr_bounds_label, rr_exclusion_text,
     noise_breaks, spectrum_segments_text, hf_limit_text,
-    rmssd_limit_text, short_window_text,
+    rmssd_limit_text, short_window_text, segment_interval_stats,
     breathing_band_text, breathing_alias_text,
 )
 from ecg.core.autonomic import COV_METHODS
@@ -56,7 +56,7 @@ from ecg.app.autonomic_view import (
     parse_autonomic_inputs, same_window, summary_frame, summary_text,
 )
 from ecg.app.theme import (
-    PLOT, RED, RED_MID, AMBER, BLUE, BLUE_DARK, BLUE_MID,
+    PLOT, CHART, RED, RED_MID, AMBER, BLUE, BLUE_DARK, BLUE_MID,
     GREEN, GREEN_DARK, GREEN_MID, ORANGE, ORANGE_DARK, ORANGE_DEEP,
     PURPLE, CORAL, NAVY, GRAY_LIGHT, CYAN_BRIGHT, MUTED, NK_AVAILABLE,
 )
@@ -68,6 +68,8 @@ from ecg.app.tab_keys import MODE_EPOCHS, MODE_SLIDING, TAB_EVENTS, TAB_TIME_COU
 
 if TYPE_CHECKING:
     from typing import Any as ECGApp     # the interface's app object
+
+from ecg.app.table_text import frame_text
 
 log = logging.getLogger("ecg")
 
@@ -832,8 +834,9 @@ class AnalysisController:
             text=(f"  {n} event{'s' if n != 1 else ''} — click to explore  ·  "
                   f"{n_prem} premature beat{'s' if n_prem != 1 else ''} (RR-based)  ·  "
                   f"{av_short}{bl_short}"),
-            text_color=RED if any(e.severity=="alert" for e in events)
-                       else (ORANGE if (n or not bl_reliable) else GREEN),
+            # Counts are information, not alarms (orange only for a baseline
+            # to check): each event card carries its own severity colour.
+            text_color=ORANGE if not bl_reliable else MUTED,
         )
         self.refresh_premature_label()
         self.refresh_events_head()
@@ -1015,10 +1018,11 @@ class AnalysisController:
                 ax.axvline(ev.t_start, color=c, lw=0.7, ls="--",
                            alpha=0.55, zorder=3)
             if (brady_events or not bl_reliable) and np.isfinite(bl_info["baseline_hr"]):
-                ax.legend(loc="upper right", fontsize=7,
-                          facecolor=PLOT.get("bg",NAVY),
-                          labelcolor=PLOT.get("text",GRAY_LIGHT),
-                          edgecolor=PLOT.get("border","#333"))
+                # Above the plot, on one row: inside it, the legend covered
+                # the right end of the RR series.
+                ax.legend(loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=4,
+                          fontsize=7, frameon=False, borderaxespad=0.2,
+                          labelcolor=PLOT.get("text", GRAY_LIGHT))
 
         slot.update(draw_rr_timeline)
 
@@ -1441,7 +1445,7 @@ class AnalysisController:
         # Annotations are read at draw time, like the Autonomic figure's.
         self.app._slots["rolling_hrv"].update(lambda fig: draw_windowed_panels(
             fig, t, df, panels, low_n, step_s * 1.5, list(self.app.analysis.annotations)))
-        table_text = df.to_string(index=False) + old_note
+        table_text = frame_text(df) + old_note
         if low_n.any() and not old_note:
             table_text += (
                 f"\n\n  * {int(low_n.sum())} window(s) have fewer than "
@@ -2299,15 +2303,22 @@ class AnalysisController:
             notch_on=bool((s.prepare_params or {}).get("notch", False)))
         return sig, text, delineation_scale(s.raw, sig, rp)
 
-    def run_intervals(self) -> None:
-        """Compute interval delineation (PR/QRS/QT/QTc) for every beat."""
+    def run_intervals(self, then: "Optional[Callable[[], None]]" = None) -> bool:
+        """Compute interval delineation (PR/QRS/QT/QTc) for every beat.
+        *then* runs on the main thread once the intervals are stored (Compare
+        segments measures them before its run); False when nothing started
+        (not ready, or another job running)."""
         if self.app.analysis.results is None or self.app.signal.filtered is None or self.app.detection.rpeaks_ok is None:
-            messagebox.showwarning("Not ready", "Click Analyze first.")
-            return
+            if then is None:
+                messagebox.showwarning("Not ready", "Click Analyze all first.")
+            return False
+        if then is not None and getattr(self.app, "_async_busy", False):
+            return False
         rp = self.app._windowed_peaks()
         if rp is None or len(rp) < 5:
-            messagebox.showwarning("Not ready", "Not enough peaks in the analysis window.")
-            return
+            if then is None:
+                messagebox.showwarning("Not ready", "Not enough peaks in the analysis window.")
+            return False
         fs  = self.app.signal.fs
         sig, delin_text, amp_scale = self.delineation_inputs(rp)
         # Recompute rr_ms from the windowed rp — do NOT use self.app.analysis.results["rr_ms"]
@@ -2361,6 +2372,7 @@ class AnalysisController:
             self.app.analysis.results["intervals"] = df
             self._stamp_basis("intervals", basis)
             self.note_intervals_measured(df)
+            self._refresh_interval_consumers()
 
             lbl_tmpl = getattr(self.app, "lbl_template_info", None)
             if lbl_tmpl is not None:
@@ -2379,8 +2391,23 @@ class AnalysisController:
                  ("Metrics",       lambda: self.app._plot_table_views(results))],
                 on_complete=lambda: self.app._set_status(
                     f"Interval delineation done — {n_ok}/{n_total} beats", note_color))
+            if then is not None:
+                then()
 
         self.app._start_async_result(self.app.btn_run_ivl, "Delineating…", _worker, _done)  # type: ignore[arg-type]
+        return True
+
+    def _refresh_interval_consumers(self) -> None:
+        """New intervals: the results that carry their PR / QRS were computed
+        without them (or from older ones). The event-locked result is marked
+        stale, the epochs (cheap) are computed again, and the Compare
+        segments run drops out of the exports until it is run again
+        (_current_comparison). Main thread only."""
+        a = self.app.analysis
+        if getattr(a, "event_locked", None) is not None:
+            self._invalidate_event_locked("intervals")
+        if (a.windowed_view or {}).get("epochs"):
+            self._when_idle(lambda: self.compute_epochs(show=False))
 
     def _epoch_info_text(self) -> str:
         df = self.app.analysis.epoch_df
@@ -2454,15 +2481,30 @@ class AnalysisController:
                     text_color=ORANGE)
             return
 
+        # PR / QRS per epoch once the intervals are measured (read here, on
+        # the main thread).
+        ivl_ep = (self.app.analysis.results or {}).get("intervals")
+        if ivl_ep is not None and ("PR_ms" not in getattr(ivl_ep, "columns", ())):
+            ivl_ep = None
+
         def _progress(pct: int, msg: str) -> None:
             """Worker progress, shown from the main thread."""
             self.app.after(0, lambda p=pct, m=msg: self.app._set_progress(p, m))
 
         def _worker():
-            return epoch_hrv(
+            out = epoch_hrv(
                 rp, fs, starts, epoch_s, rr_lo, rr_hi, breaks, bands, need_sd, need_freq,
                 extra, optional=self.EPOCH_OPTIONAL, min_beats=self.MIN_WINDOW_BEATS,
                 min_valid=self.MIN_VALID_INTERVALS, progress_cb=_progress)
+            if ivl_ep is not None:
+                for row in out["rows"]:
+                    st = segment_interval_stats(ivl_ep, row["Epoch_start_s"],
+                                                row["Epoch_end_s"])
+                    row.update(PR_median=round(st["pr_median"], 1)
+                               if np.isfinite(st["pr_median"]) else np.nan,
+                               QRS_median=round(st["qrs_median"], 1)
+                               if np.isfinite(st["qrs_median"]) else np.nan)
+            return out
 
         def _done(result):
             self._mark_landed("epochs")
@@ -2537,9 +2579,14 @@ class AnalysisController:
         }
         panels = [specs[m] for m in (view.get("active") or self.EPOCH_BASE_METRICS)
                   if m in specs and specs[m][0] in df.columns]
+        # PR / QRS: there whenever the intervals were measured when the
+        # epochs were computed.
+        panels += [p for p in (("PR_median", "PR (ms)", CHART["GREEN_DARK"], "PR per Epoch"),
+                               ("QRS_median", "QRS (ms)", CHART["BLUE_DARK"], "QRS per Epoch"))
+                   if p[0] in df.columns and df[p[0]].notna().any()]
         self.app._slots["epochs"].update(lambda fig: draw_windowed_panels(
             fig, t_mid, df, panels, low_n, step * 1.5, list(self.app.analysis.annotations)))
-        table_text = df.to_string(index=False) + old_note
+        table_text = frame_text(df) + old_note
         if low_n.any() and not old_note:
             table_text += (
                 f"\n\n  * {int(low_n.sum())} epoch(s) have fewer than "

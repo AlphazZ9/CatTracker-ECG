@@ -771,4 +771,5 @@ class CompareMoreMixin:
         self.cb_view.setCurrentIndex(max(self.cb_view.findData(setup["view"]), 0))
         run = setup.get("run")
         if run is not None and self.win.recording.detection.rpeaks_ok is not None:
-            self.run(windows=[tuple(r) for r in run["rows"]], block_s=run["block_s"])
+            self.run(windows=[tuple(r) for r in run["rows"]], block_s=run["block_s"],
+                     measured=True)

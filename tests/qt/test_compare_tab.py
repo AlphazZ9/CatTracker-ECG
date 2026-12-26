@@ -95,3 +95,31 @@ def test_compare_gives_compute_segment_stats(qtbot, window):
     t.cb_view.setCurrentIndex(t.cb_view.findData("poincare"))  # Poincaré draws
     window.detection.apply_threshold()            # new peaks: results dropped
     assert not t.segs and rec.analysis.last_comparison is None
+
+
+def test_compare_measures_the_intervals_first_and_the_exports_carry_it(qtbot, window):
+    """Tom ECG 6.5.0: Compare measures the intervals itself when they are
+    not measured, each segment then has its median PR / QRS and wave
+    amplitudes, and the main exports include the comparison while it is
+    current (it was never written: export_controller looked for
+    _current_comparison, absent in Qt)."""
+    window.analyze()
+    qtbot.waitUntil(lambda: window.analyses_done, timeout=120000)
+    rec, t = window.recording, window.compare
+    assert "QRS_ms" not in rec.analysis.results["intervals"].columns   # not measured
+    t.set_rows([("Pre", 0.0, 70.0), ("Post", 70.0, 140.0)])
+    t.run()
+    qtbot.waitUntil(lambda: bool(t.segs), timeout=180000)
+    ivl = rec.analysis.results.get("intervals")
+    assert ivl is not None and "PR_ms" in ivl.columns
+    names = [m[0] for m in t.metrics_now()]
+    assert "pr_median" in names and "qrs_median" in names and "r_amp" in names
+    # T amplitude only while QT is reported (the suite reports it).
+    from ecg.core import models
+    assert ("t_amp" in names) is models.QT_REPORTED
+    assert all(s["pr_median"] > 0 for s in t.segs)
+    res = rec.analysis.last_comparison
+    assert window.figures._current_comparison() is res
+    # New intervals: the run no longer matches them, the exports leave it out.
+    rec.analysis.results["intervals"] = ivl.copy()
+    assert window.figures._current_comparison() is None

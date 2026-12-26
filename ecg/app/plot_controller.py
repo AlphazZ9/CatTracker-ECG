@@ -30,7 +30,7 @@ from ecg.core.filtering import downsample_xy_for_display
 from ecg.core.wave_template import WaveTemplate
 from ecg.core.analysis import (
     ensemble_beats_used, ensemble_short_text,
-    intervals_use_legacy_definitions, qt_beat_variability, qtc_rr_column,
+    intervals_use_legacy_definitions, qtc_rr_column,
     hf_limit_text, hrv_freq_is_legacy, hrv_freq_withheld_reason,
     rr_bounds_label, LEGACY_SPECTRAL_TEXT,
     rr_exclusion_text,
@@ -46,11 +46,10 @@ from ecg.core.metric_table import (
 )
 from ecg.app.plots import centered_ylim, style_axes, wrap_fig_text
 from ecg.app.state import MIN_VIEW_WINDOW_S
-from ecg.app.wave_landmarks import WaveLandmarks as WaveTemplateMiniEditor
 from ecg.app.theme import (
-    THEME, PLOT, RED, AMBER, ORANGE, ORANGE_DARK,
+    THEME, PLOT, CHART, RED, AMBER, ORANGE, ORANGE_DARK,
     CYAN, BLUE, BLUE_DARK, BLUE_MID, PURPLE, TEAL_DARK,
-    BORDER2, RED_MID, MUTED, GRAY, GRAY_LIGHT, NAVY,
+    BORDER2, RED_MID, MUTED, GRAY_LIGHT, NAVY,
     GREEN, GREEN_DARK, PINK, AMBER_DARK,
 )
 from ecg.app.tab_keys import TAB_DETECTION
@@ -112,6 +111,43 @@ def landmark_label_levels(centers: "Sequence[float]", names: "Sequence[str]",
         right_ends[level] = centers[i] + half
         levels[i] = level
     return levels
+
+
+def interval_time_series(ivl: "Optional[pd.DataFrame]"
+                         ) -> "dict[str, tuple[np.ndarray, np.ndarray, str]]":
+    """{name: (R peak time s, value ms, CHART colour key)} for PR and QRS,
+    the rows that have them; {} before Measure intervals."""
+    if ivl is None or getattr(ivl, "empty", True) or "R_peak_s" not in ivl.columns:
+        return {}
+    t = pd.to_numeric(ivl["R_peak_s"], errors="coerce").to_numpy(dtype=float)
+    out = {}
+    for name, col, color in (("PR", "PR_ms", "GREEN_DARK"), ("QRS", "QRS_ms", "BLUE_DARK")):
+        if col in ivl.columns:
+            v = pd.to_numeric(ivl[col], errors="coerce").to_numpy(dtype=float)
+            ok = np.isfinite(t) & np.isfinite(v)
+            if ok.sum() > 1:
+                out[name] = (t[ok], v[ok], color)
+    return out
+
+
+def measured_landmarks(ivl: "Optional[pd.DataFrame]") -> "dict[str, float]":
+    """{label: ms from R} of the landmarks the intervals were measured at,
+    each the median of the rows that have it (P onset, QRS onset, J point;
+    T end too when QT is reported); {} before Measure intervals. Drawn on the
+    mean beat so the landmarks can be checked where they were placed, not
+    only the windows they were searched in."""
+    if ivl is None or getattr(ivl, "empty", True):
+        return {}
+    cols = [("P on", "P_onset_ms"), ("QRS on", "QRS_onset_ms"), ("J", "QRS_offset_ms")]
+    if QT_REPORTED:
+        cols.append(("T end", "T_offset_ms"))
+    out: "dict[str, float]" = {}
+    for label, col in cols:
+        if col in ivl.columns:
+            v = pd.to_numeric(ivl[col], errors="coerce").dropna()
+            if len(v):
+                out[label] = float(v.median())
+    return out
 
 
 def qtc_rr_fit(ivl: "pd.DataFrame") -> "Optional[dict]":
@@ -933,9 +969,8 @@ class PlotController:
         _rr_desc["excluded"] = float(n_excl)
         _rr_tsv  = "Metric\tRR_ms\n" + "\n".join(
             f"{k}\t{v:.5g}" for k, v in _rr_desc.items())
-        self.app._set_textbox(self.app.txt_rr,
-            "\n".join(f"  {k:<14} {v:>10.2f}" for k, v in _rr_desc.items()),
-            tsv=_rr_tsv)
+        from ecg.app.table_text import rr_summary_text
+        self.app._set_textbox(self.app.txt_rr, rr_summary_text(_rr_desc), tsv=_rr_tsv)
 
     # Display (label, unit) for the metrics researchers actually read off
     # this table -- bare NeuroKit column names carry no unit and don't say
@@ -1396,6 +1431,7 @@ class PlotController:
         diagnostic on its own on the Morphology & Intervals page."""
         ivl   = r["intervals"]
         self._plot_qtc_rr(ivl)
+        self._plot_interval_time(ivl)
         refresh = getattr(self.app, "_refresh_morphology", None)
         if refresh is not None:
             refresh()
@@ -1444,143 +1480,55 @@ class PlotController:
         col_data = [(col, ivl[col].dropna().values, color)
                     for col, color in zip(cols, palette)]
 
-        # No reference bands (the experimental-context selector they came
-        # from was removed) -- every _ref.get(col, ...) below falls
-        # through to (None, None), which the drawing code already treats
-        # as "no band to draw".
-        _ref: "dict[str, tuple[float, float]]" = {}
-
         # No QTc-RR panel while QT is not reported (models.QT_REPORTED).
         qtrr_fit = qtc_rr_fit(ivl) if QT_REPORTED else None
         have_qtrr = qtrr_fit is not None
 
         def draw_intervals(fig):
-            from matplotlib.gridspec import GridSpec
-            n_cols = len(col_data) + (1 if have_qtrr else 0)
-            # This figure now arrives from CanvasSlot with constrained_layout
-            # active, which would recompute/override the explicit margins
-            # below -- opt this one figure out so they stay pixel-identical.
-            try:
-                fig.set_layout_engine(None)
-            except Exception as exc:
-                log.debug("draw_intervals: set_layout_engine(None) failed: %s", exc)
-            # Definitions line wrapped to the figure width (it was clipped on
-            # figures narrower than ~7.6 in); the axes make room for it.
-            defs_txt = wrap_fig_text(
-                "Legacy interval definitions (older session) — re-run Intervals"
-                if legacy_ivl else interval_definitions_text(ivl),
-                0.96 * fig.get_figwidth(), 6.5)
-            n_def_lines = defs_txt.count("\n") + 1
-            gs = GridSpec(1, n_cols, figure=fig,
-                          left=0.10, right=0.97, top=0.88,
-                          bottom=min(0.30, 0.08 + (n_def_lines - 1) * 0.11
-                                     / max(fig.get_figheight(), 1.0)),
-                          wspace=0.40)
+            from ecg.app.interval_figure import draw_interval_violins
             title_color = GREEN if pct_ivl >= 90 else ORANGE_DARK if pct_ivl >= 50 else RED
-            # A rolling median narrows every distribution below: say so on the figure.
-            fig.suptitle(
-                f"{n_ok_ivl}/{n_total_ivl} beats measured ({pct_ivl:.0f}%)"
-                + (f"  ·  {smoothed}: spread of smoothed values, not beat-to-beat"
-                   if smoothed else ""),
-                color=title_color, fontsize=9, y=0.985)
             # Which landmarks the numbers come from -- old sessions keep
-            # their legacy (Q-nadir / from-R) values until re-run.
-            fig.text(0.5, 0.005, defs_txt,
-                     ha="center", va="bottom", fontsize=6.5, linespacing=1.1,
-                     multialignment="center",
-                     color=ORANGE_DARK if legacy_ivl else PLOT["muted"])
-            for ci, (col, data, color) in enumerate(col_data):
-                ax = fig.add_subplot(gs[0, ci])
-                style_axes(ax)
-                finite = data[np.isfinite(data)] if len(data) >= 2 else np.array([])
-                if len(finite) < 2:
-                    ax.text(0.5, 0.5, f"{col.replace('_ms','')}\nn<2",
-                            ha="center", va="center", color=PLOT["muted"],
-                            transform=ax.transAxes, fontsize=9)
-                    ax.set_axis_off()
-                    continue
-                # Violin
-                try:
-                    vp = ax.violinplot(finite, positions=[0], widths=0.7,
-                                       showmedians=False, showextrema=False)
-                    for body in vp["bodies"]:
-                        body.set_facecolor(color)
-                        body.set_alpha(0.25)
-                        body.set_edgecolor(color)
-                        body.set_linewidth(0.8)
-                except Exception as e:
-                    log.debug("violin body not styled: %s", e)
-                # Box on top of violin
-                ax.boxplot(finite, positions=[0], widths=0.18, patch_artist=True,
-                           boxprops=dict(facecolor=color, alpha=0.35, linewidth=0.8),
-                           medianprops=dict(color="white", lw=2.0),
-                           whiskerprops=dict(color=color, lw=1.0, alpha=0.7),
-                           capprops=dict(color=color, lw=1.0),
-                           flierprops=dict(marker=".", color=MUTED, ms=2, alpha=0.4))
-                # Reference range band
-                lo_ref, hi_ref = _ref.get(col, (None, None))
-                if lo_ref is not None:
-                    ax.axhspan(lo_ref, hi_ref, color=color, alpha=0.08, zorder=0)
-                    ax.axhline(lo_ref, color=color, lw=0.7, ls=":", alpha=0.5)
-                    ax.axhline(hi_ref, color=color, lw=0.7, ls=":", alpha=0.5)
-                # Stats annotation (compact)
-                med = float(np.median(finite))
-                ax.text(0.5, 0.97,
-                        f"med {med:.1f}  ±{finite.std():.1f}",
-                        ha="center", va="top", color=PLOT["muted"], fontsize=8,
-                        transform=ax.transAxes,
-                        bbox=dict(boxstyle="round,pad=0.2",
-                                  fc=PLOT["axes"], ec="none", alpha=0.8))
-                label = col.replace("_ms", "")
-                ax.set_title(label, color=color, fontsize=10, pad=4)
-                if col == "QT_ms" and len(finite) > 3 and smoothed:
-                    ax.set_xlabel("spread not beat-to-beat", color=PLOT["muted"], fontsize=7)
-                elif col == "QT_ms" and len(finite) > 3:
-                    # Beat-to-beat QT variability on this single lead. It
-                    # used to be shown as "dispersion" (max - min QT), but
-                    # classical QT dispersion is an inter-LEAD measure of
-                    # one beat; the range here is dominated by delineation
-                    # outliers, so the robust IQR is shown first.
-                    qtv = qt_beat_variability(finite)
-                    # Under the axis (no x ticks here): inside it, it met the y ticks.
-                    ax.set_xlabel(f"beat-to-beat IQR {qtv['iqr_ms']:.1f}  ·  "
-                                  f"range {qtv['range_ms']:.1f} ms",
-                                  color=PLOT["muted"], fontsize=7)
-                ax.set_ylabel("ms", fontsize=8)
-                ax.set_xticks([])
-                # Auto-range with padding, extended toward the reference
-                # band when it doesn't overlap the data -- ylim used to
-                # come from the data percentiles alone, so a band outside
-                # that range (e.g. QRS running fast/slow vs. the selected
-                # context) was drawn off-screen and never seen. The
-                # extension is capped at 2x the data's own spread so a
-                # reference band far wider than the data (the opposite
-                # failure this tab also showed -- QTc's band filling the
-                # whole panel) doesn't swallow the distribution either;
-                # past the cap, a small arrow annotation says where the
-                # band actually sits instead of silently clipping it.
-                p2, p98 = np.percentile(finite, [2, 98])
-                spread = p98 - p2
-                pad = max(spread * 0.25, 5)
-                ylo, yhi = p2 - pad, p98 + pad
-                if lo_ref is not None:
-                    cap = max(spread * 2.0, pad)
-                    if lo_ref < ylo:
-                        ylo = max(lo_ref - pad, ylo - cap)
-                    if hi_ref > yhi:
-                        yhi = min(hi_ref + pad, yhi + cap)
-                ax.set_ylim(ylo, yhi)
-                if lo_ref is not None and lo_ref < ylo:
-                    ax.text(0.5, 0.01, f"ref {lo_ref:.0f}–{hi_ref:.0f} ↓", ha="center",
-                            va="bottom", color=color, fontsize=6.5, transform=ax.transAxes)
-                elif lo_ref is not None and hi_ref > yhi:
-                    ax.text(0.5, 0.99, f"ref {lo_ref:.0f}–{hi_ref:.0f} ↑", ha="center",
-                            va="top", color=color, fontsize=6.5, transform=ax.transAxes)
-
-            if have_qtrr:
-                draw_qtc_rr(fig.add_subplot(gs[0, n_cols - 1]), qtrr_fit)
+            # their legacy (Q-nadir / from-R) values until re-run. A rolling
+            # median narrows every distribution: the figure says so.
+            draw_interval_violins(
+                fig, col_data,
+                header=f"{n_ok_ivl}/{n_total_ivl} beats measured ({pct_ivl:.0f}%)",
+                header_color=title_color,
+                defs_text=("Legacy interval definitions (older session) — re-run Intervals"
+                           if legacy_ivl else interval_definitions_text(ivl)),
+                defs_color=ORANGE_DARK if legacy_ivl else PLOT["muted"],
+                smoothed=smoothed,
+                qtrr_fit=qtrr_fit if have_qtrr else None, draw_qtrr=draw_qtc_rr)
 
         self.app._slots["intervals"].update(draw_intervals)
+
+    def _plot_interval_time(self, ivl: "Optional[pd.DataFrame]") -> None:
+        """PR and QRS of every row against its R peak time (the page's
+        check that the landmarks hold through the recording)."""
+        slot = self.app._slots.get("ivl_time")
+        if slot is None:
+            return
+        series = interval_time_series(ivl)
+        if not series:
+            slot._draw_fn = None
+            slot._show_placeholder()
+            return
+
+        def draw(fig):
+            axes = fig.subplots(len(series), 1, sharex=True, squeeze=False)[:, 0]
+            for ax, (name, (t, v, color)) in zip(axes, series.items()):
+                style_axes(ax)
+                ax.plot(t, v, ".", ms=2, color=CHART[color], alpha=0.7)
+                ax.set_ylabel(f"{name} (ms)", fontsize=8)
+                ax.tick_params(labelsize=7)
+                fin = v[np.isfinite(v)]
+                if len(fin) > 3:
+                    lo, hi = np.percentile(fin, [1, 99])
+                    pad = max(0.5, 0.3 * (hi - lo))
+                    ax.set_ylim(lo - pad, hi + pad)
+            axes[-1].set_xlabel("Time (s)", fontsize=8)
+
+        slot.update(draw)
 
     def _plot_qtc_rr(self, ivl: "Optional[pd.DataFrame]") -> None:
         """The QTc-RR diagnostic of the page, with its numbers in words below."""
@@ -1628,23 +1576,23 @@ class PlotController:
         # beat_matrix keeps only those ghost traces; beat_corr has every beat.
         n_extracted = len(beat_corr) if beat_corr is not None else n_beats
 
-        wt, src_note = beat_template_overlay(self.app.analysis.wave_template,
-                                             r.get("intervals"))
-        if wt is None:
-            # Step 2 comes before the first measure: show the windows it would
-            # start from (the recording gets its template at that run, or when one
-            # is dragged here).
-            wt, _notice = WaveTemplate.load_default_checked(quiet=True)
-            src_note = f"  ·  template: {wt.provenance()}"
-        # Windows moved since the displayed intervals: the new ones in colour, the
-        # ones those intervals used (wt) stay as grey lines.
-        current = self.app.analysis.wave_template
-        current = current.landmarks if current is not None else {}
-        moved = {k for k, v in current.items()
-                 if tuple(v) != tuple(wt.landmarks.get(k, v))}
-        if moved:
-            src_note = "  ·  colour: current template, grey: as measured (re-run Intervals)"
-        drawn = {k: current.get(k, v) if k in moved else v for k, v in wt.landmarks.items()}
+        ivl = r.get("intervals")
+        measured = measured_landmarks(ivl)
+        medians = {}
+        for key, col in (("PR", "PR_ms"), ("QRS", "QRS_ms")):
+            if ivl is not None and col in getattr(ivl, "columns", ()):
+                v = pd.to_numeric(ivl[col], errors="coerce").dropna()
+                if len(v):
+                    medians[key] = float(v.median())
+        if not measured:
+            note = "Click Measure intervals to place P onset, QRS onset and the J point"
+        else:
+            wt_used, _src = beat_template_overlay(self.app.analysis.wave_template, ivl)
+            current = self.app.analysis.wave_template
+            moved = (wt_used is not None and current is not None
+                     and dict(current.landmarks) != dict(wt_used.landmarks))
+            note = ("Search windows changed since: click Measure intervals again"
+                    if moved else "Lines: where the beats were measured (median)")
 
         def draw_template(fig):
             ax = fig.add_subplot(111)
@@ -1654,41 +1602,40 @@ class PlotController:
                 ax.plot(beat_time, beat, color=PLOT["grid"], lw=0.3, alpha=0.3)
             if beat_sd is not None:
                 ax.fill_between(beat_time, mean_beat - beat_sd, mean_beat + beat_sd,
-                                color=BLUE, alpha=0.2, label="±1 SD")
-            ax.plot(beat_time, mean_beat, color=BLUE, lw=2.0, label="Mean beat")
-            ax.axvline(0, color=RED, lw=1.2, ls="--", alpha=0.8, label="R peak")
+                                color=CHART["BLUE"], alpha=0.2, label="±1 SD")
+            ax.plot(beat_time, mean_beat, color=CHART["BLUE"], lw=2.0, label="Mean beat")
+            ax.axvline(0, color=RED, lw=1.0, ls="--", alpha=0.6)
 
-            # ── Overlay the wave template windows (beat_template_overlay) ──
-            names = [WaveTemplateMiniEditor.WAVE_SHORT_LABELS.get(k, k.replace("_", " "))
-                     for k in drawn]
-            px_w = max(fig.get_figwidth() * fig.dpi * 0.85, 1.0)
-            px_h = max(fig.get_figheight() * fig.dpi * 0.75, 1.0)
+            # ── Where the beats were measured (median of the rows), and the
+            # PR and QRS spans between those landmarks ──
             fontsize = 8
-            char_px = 0.68 * fontsize * fig.dpi / 72
-            span_ms = float(beat_time[-1] - beat_time[0])
-            levels = landmark_label_levels([v[0] for v in drawn.values()], names,
-                                           span_ms / px_w, char_px)
-            row_h = 1.35 * fontsize * fig.dpi / 72 / px_h
-            for (wkey, (center_ms, half_ms)), name, level in zip(drawn.items(), names, levels):
-                col = WaveTemplateMiniEditor.WAVE_COLORS.get(wkey, GRAY)
-                ax.axvline(center_ms, color=col, lw=1.4, ls=":", alpha=0.85, zorder=6)
-                ax.axvspan(center_ms - half_ms, center_ms + half_ms,
-                           alpha=0.08, color=col, zorder=0)
-                if wkey in moved:
-                    ax.axvline(wt.landmarks[wkey][0], color=GRAY, lw=1.0, ls=":",
-                               alpha=0.8, zorder=5)
-                # At the bottom of the axis, on as many rows as they need.
-                ax.text(center_ms, 0.02 + level * row_h, name,
-                        transform=ax.get_xaxis_transform(), ha="center", va="bottom",
-                        color=col, fontsize=fontsize, fontweight="bold", zorder=7,
-                        bbox=dict(boxstyle="square,pad=0.05", fc=PLOT["bg"], ec="none", alpha=0.75))
+            for label, t_ms in measured.items():
+                ax.axvline(t_ms, color=PLOT["text"], lw=1.6, ls="-", alpha=0.9, zorder=8)
+                ax.text(t_ms, 0.98, label, transform=ax.get_xaxis_transform(), ha="center",
+                        va="top", color=PLOT["text"], fontsize=fontsize, fontweight="bold",
+                        zorder=9, bbox=dict(boxstyle="square,pad=0.1", fc=PLOT["bg"],
+                                            ec="none", alpha=0.85))
+            for name, lo, hi, col in (("PR", "P on", "QRS on", CHART["ORANGE_DARK"]),
+                                      ("QRS", "QRS on", "J", CHART["GREEN"])):
+                if lo in measured and hi in measured:
+                    ax.axvspan(measured[lo], measured[hi], color=col, alpha=0.12, zorder=0)
+                    if name in medians:
+                        ax.text((measured[lo] + measured[hi]) / 2, 0.03,
+                                f"{name} {medians[name]:.1f} ms",
+                                transform=ax.get_xaxis_transform(), ha="center",
+                                va="bottom", color=col, fontsize=fontsize,
+                                fontweight="bold", zorder=9,
+                                bbox=dict(boxstyle="square,pad=0.1", fc=PLOT["bg"],
+                                          ec="none", alpha=0.85))
 
             ax.set_xlabel("Time relative to R peak (ms)")
             ax.set_ylabel("Amplitude (norm.)")
-            ax.set_title(wrap_fig_text(f"Mean template  ({n_extracted} beats extracted, "
-                                       f"{len(beat_matrix[::stride])} traces shown){src_note}",
-                                       0.85 * fig.get_figwidth(), 11), loc="left")
-            ax.legend(framealpha=0, loc="upper right")
+            ax.set_title(f"Mean beat  ·  {n_extracted} beats", loc="left", pad=18)
+            ax.text(0.0, 1.012, wrap_fig_text(note, 0.6 * fig.get_figwidth(), 7.5),
+                    transform=ax.transAxes, ha="left", va="bottom", fontsize=7.5,
+                    color=PLOT["muted"])
+            ax.legend(framealpha=0, loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=2,
+                      fontsize=8, borderaxespad=0.2, handlelength=1.6)
 
         self.app._slots["beat"].update(draw_template)
 
