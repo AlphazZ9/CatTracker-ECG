@@ -135,3 +135,29 @@ def test_the_setup_is_kept_in_the_session(qtbot, window):
     assert [s["n_beats"] for s in t2.segs] == [s["n_beats"] for s in t.segs]
     w2.jobs.cancel_all()
     w2.jobs.wait(5000)
+
+
+def test_prism_one_click_fills_the_last_template(qtbot, window, tmp_path, monkeypatch):
+    """Tom ECG 6.5.0: with "One click" ticked in the Prism… menu, Prism…
+    pours the data into the template filled last and only asks where to
+    save; off by default, the menu otherwise."""
+    from ecg.qt.tabs import compare_more as cm
+    t = window.compare
+    _compare(qtbot, t, [("Pre", 0.0, 75.0), ("Post", 75.0, 150.0)])
+    new = tmp_path / "new.pzfx"
+    t.export_prism_new(str(new))
+    t._prism_template_path = str(new)
+    menu = cm.prism_menu(t.btn_prism, lambda: None, lambda: None, t.last_prism_template)
+    direct = [a for a in menu.actions() if a.text().startswith("One click")]
+    assert direct and "new.pzfx" in direct[0].text() and not direct[0].isChecked()
+    shown = []
+    monkeypatch.setattr(QtWidgets.QMenu, "popup", lambda self, *a: shown.append(self))
+    t.btn_prism.click()
+    assert shown                                 # off: the menu
+    direct[0].setChecked(True)                   # saved at once
+    assert pt.load_fill_directly(pt.PREFS_PATH)
+    out = tmp_path / "filled.pzfx"
+    monkeypatch.setattr(t, "ask_filled_path", lambda tpl, base=None: str(out))
+    shown.clear()
+    t.btn_prism.click()
+    assert not shown and out.exists() and "right-click Prism…" in t.lbl_exp.text()

@@ -1601,6 +1601,7 @@ class DetectionTab(QtWidgets.QWidget):
         ctl.redraw_autonomic_plot()
         ctl.redraw_windowed_plots()
         self.win.figures.event_ctrl.on_annotations_changed()
+        self.win.compare.fill_markers()       # Stim from lists the annotations
 
     def noise_changed(self) -> None:
         """ECGApp._noise_regions_changed: drawn and counted; HR / HRV leave

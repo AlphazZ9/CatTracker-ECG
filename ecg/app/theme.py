@@ -13,6 +13,7 @@ system font is looked up in matplotlib's font list.
 """
 from __future__ import annotations
 
+import re
 import colorsys
 import contextlib
 import functools
@@ -767,8 +768,13 @@ class _ChartColours(dict):
     (RED, BLUE, GREEN_DARK, ORANGE_DARK...): each read returns the hue in
     effect now, as the theme and the chart theme set it."""
 
+    # seg0..seg5: the colours of Compare segments, by place (blue, orange,
+    # green, purple, teal, red), as compare_helpers.segment_color.
+    _SEG = ("BLUE", "ORANGE_DARK", "GREEN", "PURPLE", "TEAL", "RED")
+
     def __getitem__(self, name: str) -> str:
-        value = globals().get(name)
+        m = re.fullmatch(r"seg([0-5])", name)
+        value = globals().get(self._SEG[int(m.group(1))] if m else name)
         if not isinstance(value, str):
             raise KeyError(name)
         return value

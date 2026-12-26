@@ -83,7 +83,10 @@ def test_compare_gives_compute_segment_stats(qtbot, window):
     text = t.lbl_dhr.text()
     assert f"{d_bpm:+.1f} bpm" in text and f"{d_pct:+.1f} %" in text
     assert "Δ HR Mid vs Pre" in text and text.count("Δ HR") == 2
-    assert "s blocks" in text and "mean HR" in text        # one quiet line per comparison
+    assert "mean HR" in text                                # one quiet line per comparison
+    # The block statistics, short, under the table (Tom ECG 6.5.0).
+    blocks = t.lbl_blocks.text()
+    assert "s block means" in blocks and "Mid vs Pre p" in blocks and "Post vs Pre" in blocks
     assert "Mann-Whitney" in t.help_stats.toolTip()         # the long note behind the "?"
     assert "not independent" not in text
     # pairwise: each against the previous one, without recomputing the segments
@@ -123,3 +126,67 @@ def test_compare_measures_the_intervals_first_and_the_exports_carry_it(qtbot, wi
     # New intervals: the run no longer matches them, the exports leave it out.
     rec.analysis.results["intervals"] = ivl.copy()
     assert window.figures._current_comparison() is None
+
+
+def test_segments_move_and_take_their_colours(qtbot, window):
+    """Tom ECG 6.5.0: ▲ / ▼ move a segment, the comparison shown follows
+    without recomputing (the reference stays the reference); a segment's
+    colour is chosen per row, kept when it moves and in the session."""
+    from ecg.app.compare_helpers import segment_color
+    t = window.compare
+    t.set_rows([("Pre", 0.0, 50.0), ("Stim", 50.0, 100.0), ("Post", 100.0, 150.0)])
+    t.set_row_color(2, "#123456")
+    t.run()
+    qtbot.waitUntil(lambda: bool(t.segs), timeout=60000)
+    pre, stim, post = t.segs
+    assert t.shown_colors() == [segment_color(0), segment_color(1), "#123456"]
+    t.move_row(2, -1)                             # Post before Stim
+    assert [r[0] for r in t.read_rows()] == ["Pre", "Post", "Stim"]
+    assert t.segs[0] is pre and t.segs[1] is post and t.segs[2] is stim
+    assert t.shown_colors()[1] == "#123456" and t.row_colors()[1] == "#123456"
+    res = window.recording.analysis.last_comparison
+    assert res.segs is t.segs and res.comps == [None, 0, 0] and res.colors[1] == "#123456"
+    assert window.recording.analysis.last_comparison_run["rows"][1][0] == "Post"
+    t.move_row(1, -1)                             # Post first: Pre stays the reference
+    assert t.segs[0] is post and t.ref == 1 and t.comps == [1, None, 1]
+    snap = t.setup_snapshot()
+    assert snap["colors"][0] == "#123456"
+    t.set_rows([("X", 0.0, 1.0)])
+    t.restore_setup(snap)
+    assert t.row_colors()[0] == "#123456" and t.read_rows()[0][0] == "Post"
+
+
+def test_stim_from_an_annotation_is_remembered_by_the_configuration(qtbot, window,
+                                                                     tmp_path, monkeypatch):
+    """Tom ECG 6.5.0: Stim from lists the annotations (added after the tab
+    was filled too); a configuration saved after such a pick finds the stim
+    the same way in the next recording, ready for Apply."""
+    from ecg.core import segment_plan
+    monkeypatch.setattr(segment_plan, "TEMPLATES_PATH", tmp_path / "configs.json")
+    t = window.compare
+    t.cfg_refresh()
+    anns = window.recording.analysis.annotations
+    anns.append({"t_start": 60.0, "t_end": 61.0, "label": "Stim", "color": "#ff0000"})
+    window.detection.annotations_changed()
+    texts = [t.cb_marker.itemText(i) for i in range(t.cb_marker.count())]
+    assert t.cb_marker.isVisibleTo(t) and any("Annotation" in x and "60.0" in x for x in texts)
+    t.cb_marker.setCurrentIndex(next(i for i, x in enumerate(texts) if "Annotation" in x))
+    t._marker_picked(t.cb_marker.currentIndex())
+    assert t.stim_value() == 60.0
+    t.set_rows([("Pre", 30.0, 60.0), ("Post", 60.0, 90.0)])
+    t.cfg_save("opto")
+    cfg = t._cfgs["opto"]
+    assert cfg.stim is not None and cfg.stim.kind == "annotation"
+    # The next recording: its own Stim annotation, at another time.
+    anns[:] = [{"t_start": 80.0, "t_end": 81.0, "label": "Stim", "color": "#ff0000"}]
+    t.ed_stim.clear()
+    t.cb_cfg.setCurrentText("opto")
+    t._cfg_picked()
+    assert t.stim_value() == 80.0
+    t.cfg_apply()
+    assert t.read_rows() == [("Pre", 50.0, 80.0), ("Post", 80.0, 110.0)]
+    # Without it, Apply says what is missing.
+    anns.clear()
+    t.ed_stim.clear()
+    t.cfg_apply()
+    assert "Not in this recording" in t.lbl_cfg.text()

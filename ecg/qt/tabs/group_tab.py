@@ -244,20 +244,21 @@ class GroupTab(QtWidgets.QScrollArea):
         self.btn_stats.clicked.connect(self.save_stats)
         self.btn_fig = QtWidgets.QPushButton("Save figure…")
         self.btn_fig.clicked.connect(self.save_figure)
-        self.btn_prism = QtWidgets.QPushButton("Prism… (new file / template)")
+        self.btn_prism = QtWidgets.QPushButton("Prism…")
+        self.btn_prism.setProperty("action", True)
         self.btn_prism.setToolTip("GraphPad Prism: per group one table per metric (one row per "
                                   "animal), the changes by group, the time course as XY tables; "
                                   "new file or poured into your template")
-        menu = QtWidgets.QMenu(self.btn_prism)
-        menu.addAction("New Prism file…").triggered.connect(lambda: self.prism_new())
-        menu.addAction("Fill a Prism template…").triggered.connect(lambda: self.prism_fill())
-        self.btn_prism.setMenu(menu)
+        from ecg.qt.tabs.compare_more import bind_prism_button
+        bind_prism_button(self.btn_prism, lambda: self.prism_new(),
+                          lambda tpl=None: self.prism_fill(tpl),
+                          lambda: self.win.compare.last_prism_template())
         self.btn_stats.setToolTip("Excel: the results table, every number behind it (means, "
                                   "SEM, n, tests, Holm), the ANOVA, the per-animal values and "
                                   "the settings")
         brow.addWidget(self.btn_stats)
-        brow.addWidget(self.btn_fig)
         brow.addWidget(self.btn_prism)
+        brow.addWidget(self.btn_fig)
         self.lbl_out = StatusLabel("")
         brow.addWidget(self.lbl_out, 1)
         rl.addLayout(brow)

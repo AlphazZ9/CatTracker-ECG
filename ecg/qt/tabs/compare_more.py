@@ -23,15 +23,16 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from ecg.core import segment_plan
 from ecg.core.models import MouseECG
 from ecg.core.segment_plan import (apply_config, config_from_rows, default_stim, delete_template,
-                                   marker_choices, save_template, user_templates)
+                                   describe_rule, find_stim, save_template, stim_choices,
+                                   user_templates)
 from ecg.io import prism_template
 from ecg.io.prism_template import PrismTemplateError, fill_template, recording_tables
 from ecg.io.segment_export import pzfx_notes, write_pzfx
@@ -40,7 +41,9 @@ from ecg.qt import theme
 log = logging.getLogger("ecg")
 
 NO_CONFIG = "(no configuration saved)"
-MARKER_PROMPT = "Stim marker ▾"
+MARKER_PROMPT = "Stim from ▾"
+PRISM_DIRECT = "One click: Prism… fills {name} directly"
+PRISM_DIRECT_HINT = "right-click Prism… for the menu"
 PRISM_NEW = "New Prism file…"
 PRISM_FILL = "Fill a Prism template…"
 PRISM_TIP = ("Fill a Prism template…: make your graphs and tests once in Prism on an "
@@ -63,6 +66,47 @@ def _same_file(a: str, b: str) -> bool:
                                     == os.path.normcase(os.path.abspath(b)))
 
 
+
+def prism_menu(button: QtWidgets.QPushButton, new_cmd: "Callable[[], None]",
+               fill_cmd: "Callable[[], None]", last_fn: "Callable[[], str]"
+               ) -> QtWidgets.QMenu:
+    """The Prism… menu: a new file, a template filled, and the "One click"
+    switch (Prism… then fills the last template without this menu)."""
+    menu = QtWidgets.QMenu(button)
+    menu.addAction(PRISM_NEW).triggered.connect(lambda _c=False: new_cmd())
+    menu.addAction(PRISM_FILL).triggered.connect(lambda _c=False: fill_cmd())
+    menu.addSeparator()
+    last = last_fn()
+    act = menu.addAction(PRISM_DIRECT.format(
+        name=os.path.basename(last) if last else "the last template"))
+    act.setCheckable(True)
+    act.setChecked(prism_template.load_fill_directly(prism_template.PREFS_PATH))
+    act.toggled.connect(lambda on: prism_template.save_fill_directly(
+        on, prism_template.PREFS_PATH))
+    return menu
+
+
+def bind_prism_button(button: QtWidgets.QPushButton, new_cmd: "Callable[[], None]",
+                      fill_cmd: "Callable[..., None]", last_fn: "Callable[[], str]") -> None:
+    """Prism… clicked: with "One click" on and the last template still there,
+    *fill_cmd(template)* at once; otherwise the menu. A right-click always
+    shows the menu (a new file, another template, "One click" off)."""
+    def _menu() -> None:
+        m = prism_menu(button, new_cmd, lambda: fill_cmd(None), last_fn)
+        m.popup(button.mapToGlobal(QtCore.QPoint(0, button.height())))
+
+    def _click() -> None:
+        last = last_fn()
+        if last and prism_template.load_fill_directly(prism_template.PREFS_PATH):
+            fill_cmd(last)
+            return
+        _menu()
+    button.clicked.connect(lambda _c=False: _click())
+    button.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+    button.customContextMenuRequested.connect(lambda _p: _menu() if button.isEnabled() else None)
+    button.setToolTip(button.toolTip() + "\n\nRight-click: the menu (new file, another "
+                      "template, One click).")
+
 class CompareMoreMixin:
     # ── configurations ──────────────────────────────────────
     def _build_config_bar(self, parent_layout: QtWidgets.QBoxLayout) -> None:
@@ -77,9 +121,12 @@ class CompareMoreMixin:
         bar.addWidget(self.ed_stim)
         self.cb_marker = QtWidgets.QComboBox()
         self.cb_marker.setMinimumWidth(220)
-        self.cb_marker.setToolTip("Markers of this Spike2 file (the first pulse of each train, "
-                                  "×n: its number of pulses): choosing one puts its time in "
-                                  "Stim at.")
+        self.cb_marker.setToolTip("The annotations of this recording, then the markers of the "
+                                  "Spike2 file (the first pulse of each train, ×n: its number "
+                                  "of pulses): choosing one puts its time in Stim at. A "
+                                  "configuration saved after that remembers it and finds the "
+                                  "stim the same way in the next recording (e.g. the 1st "
+                                  "“Stim” annotation).")
         self.cb_marker.activated.connect(self._marker_picked)
         self.cb_marker.setVisible(False)
         bar.addWidget(self.cb_marker)
@@ -88,6 +135,7 @@ class CompareMoreMixin:
         self.cb_cfg.setMinimumWidth(200)
         self.cb_cfg.setToolTip("Your saved configurations: the windows as offsets from the "
                                "stimulus.")
+        self.cb_cfg.activated.connect(lambda _i: self._cfg_picked())
         bar.addWidget(self.cb_cfg)
         self.btn_cfg_apply = QtWidgets.QPushButton("Apply")
         self.btn_cfg_apply.setToolTip("Fill the rows with the chosen configuration, placed at "
@@ -106,7 +154,10 @@ class CompareMoreMixin:
         bar.addWidget(self.lbl_cfg, 1)
         parent_layout.addLayout(bar)
         self._cfgs: "dict[str, Any]" = {}
-        self._marker_opts: "dict[str, float]" = {}
+        # Each choice of Stim from: (time, StimRule); the last pick, kept by
+        # Save as… while Stim at still shows its time ({"rule", "t"}).
+        self._marker_opts: "dict[str, tuple[float, Any]]" = {}
+        self._picked: "dict[str, Any]" = {}
         self.cfg_refresh()
 
     def cfg_say(self, text: str, color: "Optional[str]" = None) -> None:
@@ -131,26 +182,71 @@ class CompareMoreMixin:
         for b in (self.btn_cfg_apply, self.btn_cfg_del):
             b.setEnabled(bool(self._cfgs))
 
-    def fill_markers(self) -> None:
-        """The file's markers (Spike2), for Stim at; the keys and channels
-        chosen to be ignored (Annotations > Suggest from channels) left out."""
+    def _stim_sources(self) -> "tuple[list[dict], dict]":
+        """The recording's annotations and its markers (Spike2), the keys
+        and channels chosen to be ignored (Annotations > Suggest from
+        channels) left out."""
         from ecg.io import marker_prefs
         sig = self.win.recording.signal
         markers = marker_prefs.keep_markers(sig.markers or {}, sig.marker_codes or {},
                                             marker_prefs.load_ignored_keys())
-        self._marker_opts = dict(marker_choices(markers))
+        return list(self.win.recording.analysis.annotations or []), markers
+
+    def fill_markers(self) -> None:
+        """Stim from: the annotations as they are now (one added after the
+        tab was filled is listed), then the file's markers; hidden when
+        there is neither."""
+        anns, markers = self._stim_sources()
+        self._marker_opts = {text: (t, rule) for text, t, rule in stim_choices(anns, markers)}
         self.cb_marker.clear()
         if self._marker_opts:
             self.cb_marker.addItems([MARKER_PROMPT] + list(self._marker_opts))
         self.cb_marker.setVisible(bool(self._marker_opts))
 
     def _marker_picked(self, _index: int) -> None:
-        choice = self.cb_marker.currentText()
-        t = self._marker_opts.get(choice)
-        if t is None:
+        opt = self._marker_opts.get(self.cb_marker.currentText())
+        if opt is None:
             return
+        t, rule = opt
         self.ed_stim.setText(fmt_s(t))
-        self.cfg_say(f"Stim at {fmt_s(t)} s ({choice.split('  ')[0]})")
+        self._picked = {"rule": rule, "t": t}
+        self.cfg_say(f"Stim at {fmt_s(t)} s: {describe_rule(rule)}")
+
+    def _picked_rule(self) -> Any:
+        """The rule of the last pick when Stim at still shows its time."""
+        try:
+            v = self.stim_value()
+        except ValueError:
+            return None
+        if not self._picked or v is None or abs(v - self._picked["t"]) > 1e-3:
+            return None
+        return self._picked["rule"]
+
+    def stim_from_config(self, t: Any, quiet: bool = False) -> "Optional[float]":
+        """Stim at set from the rule of configuration *t* (its annotation or
+        marker in this recording); the time, or None when *t* has no rule or
+        this recording lacks it (said unless *quiet*)."""
+        rule = getattr(t, "stim", None)
+        if rule is None:
+            return None
+        anns, markers = self._stim_sources()
+        found = find_stim(rule, anns, markers)
+        if found is None:
+            if not quiet:
+                self.cfg_say(f"⚠  '{t.name}' looks for {describe_rule(rule)}: not in this "
+                             "recording. Type Stim at or pick it", theme.current().ORANGE)
+            return None
+        self.ed_stim.setText(fmt_s(found))
+        self._picked = {"rule": rule, "t": found}
+        if not quiet:
+            self.cfg_say(f"Stim at {fmt_s(found)} s: {describe_rule(rule)} "
+                         f"(from '{t.name}'). Apply to place the windows")
+        return found
+
+    def _cfg_picked(self) -> None:
+        t = self._cfgs.get(self.cb_cfg.currentText())
+        if t is not None:
+            self.stim_from_config(t)
 
     def stim_value(self) -> "Optional[float]":
         """Stim at as a number (None: empty); ValueError when not one."""
@@ -174,7 +270,12 @@ class CompareMoreMixin:
             self.cfg_say("⚠  Stim at: not a number", p.RED)
             return
         if stim is None:
-            self.cfg_say("⚠  Type the stim time in Stim at (s) first", p.RED)
+            stim = self.stim_from_config(t, quiet=True)
+        if stim is None:
+            rule = getattr(t, "stim", None)
+            self.cfg_say(f"⚠  Not in this recording: {describe_rule(rule)}. Type Stim at (s)"
+                         if rule is not None else
+                         "⚠  Type the stim time in Stim at (s) first", p.RED)
             return
         dur = self._duration()
         res_w = apply_config(t, stim, dur)
@@ -238,14 +339,17 @@ class CompareMoreMixin:
                 self, "Save configuration",
                 f"Replace the configuration '{name}'?") != Q.StandardButton.Yes:
             return
+        rule = self._picked_rule()
         try:
-            save_template(config_from_rows(name, rows, stim), segment_plan.TEMPLATES_PATH)
+            save_template(config_from_rows(name, rows, stim, rule), segment_plan.TEMPLATES_PATH)
         except (ValueError, OSError) as exc:
             self.cfg_say(f"⚠  Not saved: {exc}", p.RED)
             return
         self.cfg_refresh(select=name)
+        found = (f"; the stim is {describe_rule(rule)} in the next recordings"
+                 if rule is not None else "")
         self.cfg_say(f"✓  '{name}' saved: {len(rows)} window(s) relative to the stim "
-                     f"({fmt_s(stim)} s here)", p.GREEN)
+                     f"({fmt_s(stim)} s here){found}", p.GREEN)
 
     def cfg_delete(self) -> None:
         Q = QtWidgets.QMessageBox
@@ -270,15 +374,15 @@ class CompareMoreMixin:
                                   "per metric (a column per segment; per pair in Pairs mode), "
                                   "the HR block means, the RR series and the Poincaré pairs; "
                                   "the windows and quality in the project notes.")
-        menu = QtWidgets.QMenu(self.btn_prism)
-        menu.addAction(PRISM_NEW).triggered.connect(lambda: self.export_prism_new())
-        menu.addAction(PRISM_FILL).triggered.connect(lambda: self.export_prism_template())
-        self.btn_prism.setMenu(menu)
+        self.btn_prism.setProperty("action", True)
+        bind_prism_button(self.btn_prism, lambda: self.export_prism_new(),
+                          lambda tpl=None: self.export_prism_template(tpl),
+                          self.last_prism_template)
         self.btn_figures = QtWidgets.QPushButton("Figures…")
         self.btn_figures.setToolTip("The tachograms and the Poincaré plots, 300 dpi PNG or "
                                     "vector PDF / SVG")
         self.btn_figures.clicked.connect(lambda: self.export_figures())
-        self.btn_group = QtWidgets.QPushButton("Add to group table…")
+        self.btn_group = QtWidgets.QPushButton("+ Add to group table…")
         self.btn_group.setToolTip(
             "One row per recording (subject, sex, file, every metric and the quality of each "
             "segment): the table for a paired / repeated-measures test across animals. Every "
@@ -288,8 +392,18 @@ class CompareMoreMixin:
             "and event-locked results go to the same table, for the Group tab.")
         self.btn_group.clicked.connect(lambda: self.add_to_group())
         out = [self.btn_prism, self.btn_figures, self.btn_group]
-        for b in out:
+        # Excel… and Prism… (the files the Prism graphs are built from) stand
+        # out, Copy table and Figures… follow; Add to group table… sits
+        # apart, past a thin rule.
+        for b in (self.btn_excel, self.btn_prism, self.btn_copy, self.btn_figures):
             row.addWidget(b)
+        rule = QtWidgets.QFrame()
+        rule.setFrameShape(QtWidgets.QFrame.Shape.VLine)
+        rule.setProperty("muted", True)
+        row.addSpacing(8)
+        row.addWidget(rule)
+        row.addSpacing(8)
+        row.addWidget(self.btn_group)
         return out
 
     def _stamp(self) -> str:
@@ -374,8 +488,11 @@ class CompareMoreMixin:
             QtWidgets.QMessageBox.critical(self, "Prism template", str(exc))
             self.say_export(f"Prism template: {exc}", ok=False)
             return
+        direct = template is not None and prism_template.load_fill_directly(
+            prism_template.PREFS_PATH)
         self.say_export(f"Prism template {os.path.basename(tpl)}: {report.summary()} → "
-                        f"{os.path.basename(out)}", warn=report.warn)
+                        f"{os.path.basename(out)}"
+                        + (f" ({PRISM_DIRECT_HINT})" if direct else ""), warn=report.warn)
 
     def export_figures(self, path: "Optional[str]" = None) -> None:
         """The tachograms and the Poincaré plots: '<name>_tachograms',
@@ -384,7 +501,7 @@ class CompareMoreMixin:
         300 dpi."""
         import matplotlib.pyplot as plt
         from matplotlib.figure import Figure
-        from ecg.app.compare_helpers import draw_rr_tachograms, segment_color, tachogram_groups
+        from ecg.app.compare_helpers import draw_rr_tachograms, tachogram_groups
         from ecg.app.theme import publication_style
         from ecg.app.poincare_figure import draw_poincare_set
         from ecg.qt.tabs.compare_tab import segment_names
@@ -410,8 +527,10 @@ class CompareMoreMixin:
         if existing and Q.question(self, "Figures", "Replace " + " and ".join(existing)
                                    + "?") != Q.StandardButton.Yes:
             return
+        from ecg.app.compare_helpers import segment_colors
         segs = res.segs
-        colors = [segment_color(k) for k in range(len(segs))]
+        colors = segment_colors(list(res.colors) if res.colors and len(res.colors) == len(segs)
+                                else [None] * len(segs))
         p_cols = max(1, min(len(segs), 2))      # a Pre/Post pair side by side
         n_rows = -(-len(segs) // p_cols)
         n_tacho = len(tachogram_groups(len(segs), res.comps))
@@ -684,7 +803,11 @@ class CompareMoreMixin:
         shown = dict(choices)
         names = tuple(shown[t].split(" · ", 1)[-1] for t in (a, b))
         tags = list(getattr(res, "tags", None) or [])
-        colors = tuple(segment_color(tags.index(t) if t in tags else k)
+        from ecg.app.compare_helpers import segment_colors
+        seg_cols = (segment_colors(list(res.colors)) if res is not None and res.colors
+                    and len(res.colors) == len(tags) else None)
+        colors = tuple((seg_cols[tags.index(t)] if seg_cols and t in tags
+                        else segment_color(tags.index(t) if t in tags else k))
                        for k, t in enumerate((a, b)))
         self.group_shown = (rows, a, b, names, path, colors)
         sig = (got["key"], a, b, leave_out, by, colors, tuple(map(str, rows.index)))
@@ -743,6 +866,7 @@ class CompareMoreMixin:
             "rows": rows, "block_s": fmt_s(self.sp_block.value()), "ref": self.ref,
             "stim": self.ed_stim.text().strip(),
             "view": self.cb_view.currentData() or "rr",
+            "colors": self.row_colors(),
             "jitter": bool(self.jitter), "ran": run is not None,
             "run": dict(run) if run is not None else None})
 
@@ -753,13 +877,8 @@ class CompareMoreMixin:
         setup = normalize_compare_setup(raw)
         if setup is None:
             return
-        self.rows.setRowCount(0)
-        for lbl, lo, hi in setup["rows"]:
-            r = self.rows.rowCount()
-            self.rows.insertRow(r)
-            for c, v in enumerate((lbl, lo, hi)):
-                text = fmt_s(v) if isinstance(v, (int, float)) else str(v)
-                self.rows.setItem(r, c, QtWidgets.QTableWidgetItem(text))
+        cols = setup.get("colors") or [None] * len(setup["rows"])
+        self.set_rows([(lbl, lo, hi, c) for (lbl, lo, hi), c in zip(setup["rows"], cols)])
         self.ed_stim.setText(setup.get("stim") or "")
         try:
             self.sp_block.setValue(float(setup["block_s"]))

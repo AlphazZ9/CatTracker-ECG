@@ -146,6 +146,9 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         from ecg.qt.widgets.shell import autohide, page_header
         lay.addLayout(page_header('Compare segments'))
         self.segs: "list[dict]" = []
+        # The colour of each segment shown (segment_color_slots of its row's
+        # choice when it was compared; moved and changed with the rows).
+        self.seg_colors: "list[str]" = []
         self.ref: Any = 0
         self.jitter = True
 
@@ -153,14 +156,19 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         cl = QtWidgets.QVBoxLayout(card)
         cl.addWidget(QtWidgets.QLabel("<b>Segments</b> (label, start and end in seconds)"))
         self._build_config_bar(cl)
-        self.rows = QtWidgets.QTableWidget(0, 3)
-        self.rows.setHorizontalHeaderLabels(["Label", "Start (s)", "End (s)"])
+        self.rows = QtWidgets.QTableWidget(0, 4)
+        self.rows.setHorizontalHeaderLabels(["Label", "Start (s)", "End (s)", ""])
+        # Column 3: each row's colour (■, a click picks it) and ▲ / ▼, which
+        # move the segment: the table, plots and exports follow its order.
+        self._inflight = False
         self.rows.verticalHeader().setVisible(False)
         hh = self.rows.horizontalHeader()
         hh.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
         for c in (1, 2):
             hh.setSectionResizeMode(c, QtWidgets.QHeaderView.ResizeMode.Fixed)
             self.rows.setColumnWidth(c, 140)
+        hh.setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeMode.Fixed)
+        self.rows.setColumnWidth(3, 96)
         # As tall as its rows (fit_rows): a fixed 220 px box left a blank
         # band under the usual two segments.
         model = self.rows.model()
@@ -261,14 +269,24 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         body.addWidget(self.table, 2)
         body.addWidget(self.plot, 3)
         rl.addLayout(body, 1)
+        # The descriptive block statistics, short, under the table and plot
+        # (the block means themselves are rows of the table).
+        self.lbl_blocks = QtWidgets.QLabel("")
+        self.lbl_blocks.setWordWrap(True)
+        self.lbl_blocks.setProperty("muted", True)
+        rl.addWidget(autohide(self.lbl_blocks))
         ex = QtWidgets.QHBoxLayout()
-        self.btn_excel = QtWidgets.QPushButton("Export Excel / CSV…")
+        exp_head = QtWidgets.QLabel("EXPORT")
+        style_heading(exp_head)
+        ex.addWidget(exp_head)
+        self.btn_excel = QtWidgets.QPushButton("Excel…")
+        self.btn_excel.setProperty("action", True)
+        self.btn_excel.setToolTip("Excel workbook (or CSV): the comparison, the Δ % sheet of the "
+                                  "main measures, the segments and their quality")
         self.btn_excel.clicked.connect(self.export_excel)
         self.btn_copy = QtWidgets.QPushButton("Copy table")
         self.btn_copy.clicked.connect(self.copy_table)
         self.export_buttons = [self.btn_excel, self.btn_copy]
-        for b in self.export_buttons:
-            ex.addWidget(b)
         self.export_buttons += self._build_more_exports(ex)
         for b in self.export_buttons:
             b.setEnabled(False)
@@ -293,19 +311,192 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         s = self.win.recording.signal
         return float(len(s.filtered)) / s.fs if s.filtered is not None and s.fs else 0.0
 
-    def set_rows(self, values: "list[tuple[str, float, float]]") -> None:
+    def set_rows(self, values: "list[tuple]") -> None:
+        """The rows (label, start, end[, colour as chosen])."""
         self.rows.setRowCount(0)
-        for lbl, lo, hi in values:
-            self._append_row(lbl, lo, hi)
+        for v in values:
+            self._append_row(*v)
         self.btn_add.setEnabled(self.rows.rowCount() < MAX_SEGMENTS)
 
-    def _append_row(self, lbl: str, lo: "Optional[float]", hi: "Optional[float]") -> None:
-        """A row; None leaves a time empty, to type."""
+    def _append_row(self, lbl: str, lo: "Any", hi: "Any", color: "Optional[str]" = None) -> None:
+        """A row; None leaves a time empty, to type (a text is kept as typed)."""
+        from ecg.app.compare_helpers import normalize_segment_color
+
+        def _t(v: Any) -> str:
+            return "" if v is None else (fmt_s(v) if isinstance(v, (int, float)) else str(v))
         r = self.rows.rowCount()
         self.rows.insertRow(r)
-        for c, v in enumerate((lbl, "" if lo is None else fmt_s(lo),
-                               "" if hi is None else fmt_s(hi))):
+        for c, v in enumerate((lbl, _t(lo), _t(hi))):
             self.rows.setItem(r, c, QtWidgets.QTableWidgetItem(v))
+        self.rows.item(r, 0).setData(QtCore.Qt.ItemDataRole.UserRole,
+                                     normalize_segment_color(color))
+        box = QtWidgets.QWidget()
+        bl = QtWidgets.QHBoxLayout(box)
+        bl.setContentsMargins(2, 0, 2, 0)
+        bl.setSpacing(2)
+        sw = QtWidgets.QToolButton(box, text="■", objectName="swatch")
+        sw.setToolTip("Click to choose this segment's colour (table, plots, figures).")
+        sw.setAutoRaise(True)
+        sw.clicked.connect(lambda _c=False, b=sw: self._color_menu(self._row_of(b)))
+        up = QtWidgets.QToolButton(box, text="▲", objectName="up")
+        up.setToolTip("Move this segment up: the table, plots and exports follow its order.")
+        up.clicked.connect(lambda _c=False, b=up: self.move_row(self._row_of(b), -1))
+        dn = QtWidgets.QToolButton(box, text="▼", objectName="down")
+        dn.setToolTip("Move this segment down: the table, plots and exports follow its order.")
+        dn.clicked.connect(lambda _c=False, b=dn: self.move_row(self._row_of(b), 1))
+        for w in (sw, up, dn):
+            bl.addWidget(w)
+        self.rows.setCellWidget(r, 3, box)
+        self._refresh_row_controls()
+
+    def _row_of(self, widget: QtWidgets.QWidget) -> int:
+        """The row whose controls hold *widget* (-1: none)."""
+        for i in range(self.rows.rowCount()):
+            box = self.rows.cellWidget(i, 3)
+            if box is not None and (widget is box or box.isAncestorOf(widget)):
+                return i
+        return -1
+
+    def row_colors(self) -> "list[Optional[str]]":
+        """Each row's colour as chosen (None: automatic, by its place)."""
+        return [self.rows.item(i, 0).data(QtCore.Qt.ItemDataRole.UserRole)
+                if self.rows.item(i, 0) else None for i in range(self.rows.rowCount())]
+
+    def shown_colors(self) -> "list[str]":
+        """The colours of the segments shown (their rows' choices)."""
+        from ecg.app.compare_helpers import segment_colors
+        return segment_colors(list(self.seg_colors) if self.seg_colors
+                              else [None] * len(self.segs))
+
+    def _refresh_row_controls(self) -> None:
+        """Each row's swatch in its colour now, its ▲ / ▼ usable when it can
+        move (not while a comparison is computed: its result lands in the
+        order of the rows it was started from)."""
+        from ecg.app.compare_helpers import segment_colors
+        cols = segment_colors(self.row_colors())
+        n = self.rows.rowCount()
+        for i, c in enumerate(cols):
+            box = self.rows.cellWidget(i, 3)
+            if box is None:
+                continue
+            box.findChild(QtWidgets.QToolButton, "swatch").setStyleSheet(
+                f"color: {c}; font-size: 14pt; border: none;")
+            box.findChild(QtWidgets.QToolButton, "up").setEnabled(i > 0 and not self._inflight)
+            box.findChild(QtWidgets.QToolButton, "down").setEnabled(
+                i < n - 1 and not self._inflight)
+
+    def _shown_follows_rows(self) -> bool:
+        """The comparison shown is of these rows, one segment a row (none
+        added or removed since, none being computed)."""
+        return bool(self.segs) and not self._inflight and len(self.segs) == self.rows.rowCount()
+
+    def _rows_as_typed(self) -> "list[tuple]":
+        return [tuple((self.rows.item(i, c).text() if self.rows.item(i, c) else "")
+                      for c in range(3)) + (self.row_colors()[i],)
+                for i in range(self.rows.rowCount())]
+
+    def move_row(self, k: int, d: int) -> None:
+        """Row *k* one place up (*d* -1) or down (+1), keeping its colour;
+        the comparison shown follows, not recomputed."""
+        j = k + d
+        n = self.rows.rowCount()
+        if self._inflight or not (0 <= k < n and 0 <= j < n):
+            return
+        values = self._rows_as_typed()
+        values[k], values[j] = values[j], values[k]
+        follows = self._shown_follows_rows()
+        self.set_rows(values)
+        if follows:
+            order = list(range(len(values)))
+            order[k], order[j] = order[j], order[k]
+            self.reorder_shown(order)
+
+    def set_row_color(self, k: int, spec: "Optional[str]") -> None:
+        """Row *k* in the colour *spec* (None: automatic); the table, plots
+        and group Poincaré follow."""
+        from ecg.app.compare_helpers import normalize_segment_color, segment_color_slots
+        if not 0 <= k < self.rows.rowCount():
+            return
+        self.rows.item(k, 0).setData(QtCore.Qt.ItemDataRole.UserRole,
+                                     normalize_segment_color(spec))
+        self._refresh_row_controls()
+        if self._shown_follows_rows():
+            self.seg_colors = segment_color_slots(self.row_colors())
+            res = self.win.recording.analysis.last_comparison
+            if res is not None and res.segs is self.segs:
+                res.colors = list(self.seg_colors)
+            self.render()
+            self.redraw_plot()
+            self.group_refresh()
+
+    def _color_menu(self, k: int) -> None:
+        """The colours a row can take: the palette's, one of its own, or
+        automatic (by its place)."""
+        from ecg.app.compare_helpers import (SEG_PALETTE_N, color_value, segment_color,
+                                             segment_color_slots)
+        if not 0 <= k < self.rows.rowCount():
+            return
+        cur = self.row_colors()[k]
+        menu = QtWidgets.QMenu(self)
+        for p in range(SEG_PALETTE_N):
+            spec = f"seg{p}"
+            pix = QtGui.QPixmap(12, 12)
+            pix.fill(QtGui.QColor(segment_color(p)))
+            act = menu.addAction(QtGui.QIcon(pix), f"Colour {p + 1}")
+            act.setCheckable(True)
+            act.setChecked(cur == spec)
+            act.triggered.connect(lambda _c=False, sp=spec: self.set_row_color(k, sp))
+        menu.addSeparator()
+
+        def _custom() -> None:
+            init = color_value(segment_color_slots(self.row_colors())[k], k)
+            got = QtWidgets.QColorDialog.getColor(QtGui.QColor(init), self,
+                                                  f"Colour of segment {k + 1}")
+            if got.isValid():
+                self.set_row_color(k, got.name())
+        other = menu.addAction("Other colour…")
+        other.setCheckable(True)
+        other.setChecked(bool(cur and cur.startswith("#")))
+        other.triggered.connect(lambda _c=False: _custom())
+        auto = menu.addAction("Automatic")
+        auto.setCheckable(True)
+        auto.setChecked(cur is None)
+        auto.triggered.connect(lambda _c=False: self.set_row_color(k, None))
+        box = self.rows.cellWidget(k, 3)
+        menu.popup(box.mapToGlobal(QtCore.QPoint(0, box.height())) if box is not None
+                   else QtGui.QCursor.pos())
+
+    def reorder_shown(self, order: "list[int]") -> None:
+        """The comparison shown in the order *order* (old indices, new
+        order): segments, colours and windows move, a reference segment
+        stays the reference; the block comparisons and flags follow it,
+        the segment statistics are not recomputed."""
+        from ecg.app.compare_helpers import segment_color_slots
+        segs = self.segs
+        if not segs or sorted(order) != list(range(len(segs))):
+            return
+        new_segs = [segs[i] for i in order]
+        if isinstance(self.ref, int) and not isinstance(self.ref, bool) \
+                and 0 <= self.ref < len(segs):
+            self.ref = order.index(self.ref)
+        cols = self.seg_colors or segment_color_slots([None] * len(segs))
+        self.segs = new_segs
+        self.seg_colors = [cols[i] for i in order]
+        self._compare()
+        a = self.win.recording.analysis
+        run = a.last_comparison_run
+        if run is not None and len(run["rows"]) == len(segs):
+            run = {**run, "rows": [list(run["rows"][i]) for i in order]}
+        res = a.last_comparison
+        if res is not None and res.segs is segs:
+            res.segs, res.cmps, res.flags = new_segs, self.cmps, self.flags
+            res.comparators = list(self.comps)
+            res.colors = list(self.seg_colors)
+            a.last_comparison_run = run
+        self._fill_ref_choices()
+        self.render()
+        self.redraw_plot()
+        self.group_refresh()
 
     def read_rows(self) -> "list[tuple[str, float, float]]":
         out = []
@@ -343,6 +534,7 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         for r in sorted({i.row() for i in self.rows.selectedIndexes()}, reverse=True):
             if self.rows.rowCount() > 1:
                 self.rows.removeRow(r)
+        self._refresh_row_controls()
         self.btn_add.setEnabled(self.rows.rowCount() < MAX_SEGMENTS)
 
     def peaks_changed(self) -> None:
@@ -357,6 +549,11 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
             dur = self._duration()
             self.set_rows([("Segment A", 0.0, float(int(dur / 2))),
                            ("Segment B", float(int(dur / 2)), float(int(dur)))])
+            # A new recording: Stim at found by the chosen configuration's
+            # rule (a restored setup puts its own Stim at back afterwards).
+            t = self._cfgs.get(self.cb_cfg.currentText())
+            if not self.ed_stim.text().strip() and t is not None:
+                self.stim_from_config(t)
         if self.segs:
             self._clear_results("The peaks changed — click Compare again.")
         elif ok:
@@ -365,6 +562,7 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
     def file_opened(self) -> None:
         self.rows.setRowCount(0)
         self.ed_stim.clear()
+        self._picked = {}
         self.cfg_say("")
         self.fill_markers()
         self._clear_results("Detect the peaks first.")
@@ -372,10 +570,12 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
 
     def _clear_results(self, status: str) -> None:
         self.segs = []
+        self.seg_colors = []
         self.win.recording.analysis.last_comparison = None
         self.table.setRowCount(0)
         self.table.setColumnCount(0)
         self.lbl_dhr.setText("")
+        self.lbl_blocks.setText("")
         self.lbl_flags.setText("")
         self.cb_ref.clear()
         self.plot.clear()
@@ -434,12 +634,22 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         self.btn_run.setEnabled(False)
         self.lbl_status.configure(text="Computing…")
         gen = self.win.generation
+        from ecg.app.compare_helpers import segment_color_slots
+        specs = self.row_colors()
+        colors = (segment_color_slots(specs) if len(specs) == len(windows)
+                  else segment_color_slots([None] * len(windows)))
+        self._inflight = True
+        self._refresh_row_controls()
+
+        def _end() -> None:
+            self._inflight = False
+            self._refresh_row_controls()
+            self.btn_run.setEnabled(self.win.recording.detection.rpeaks_ok is not None)
         self.win.run_job("Compare segments", run_segments, s.filtered, rp, s.fs, windows,
                          progress=False, peaks_bound=True, **seg_kw,
-                         on_done=lambda segs: self._done(segs, windows, block_s, lf, hf)
+                         on_done=lambda segs: self._done(segs, windows, block_s, lf, hf, colors)
                          if gen == self.win.generation else None,
-                         on_end=lambda: self.btn_run.setEnabled(
-                             self.win.recording.detection.rpeaks_ok is not None))
+                         on_end=_end)
 
     def _fill_ref_choices(self) -> None:
         self._ref_opts: "dict[str, Any]" = {}
@@ -456,10 +666,14 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         self.cb_ref.setCurrentIndex(list(self._ref_opts.values()).index(self.ref))
         self.cb_ref.setEnabled(len(self.segs) > 1)
 
-    def _done(self, segs: "list[dict]", windows, block_s: float, lf, hf) -> None:
+    def _done(self, segs: "list[dict]", windows, block_s: float, lf, hf,
+              colors: "Optional[list[str]]" = None) -> None:
         """_on_done of the Tk tab."""
+        from ecg.app.compare_helpers import segment_color_slots
         self.add_breathing(segs)
         self.segs = segs
+        self.seg_colors = list(colors) if colors and len(colors) == len(segs) \
+            else segment_color_slots([None] * len(segs))
         self._fill_ref_choices()
         self._compare()
         a = self.win.recording.analysis
@@ -469,7 +683,7 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
             segs=segs, metrics=self.metrics_now(), cmps=self.cmps, flags=self.flags, template="",
             subject=self.win.subject(), filepath=self.win.recording.signal.filepath or "",
             event=None, artefact_margin_s=None, block_s=block_s, lf_band=tuple(lf),
-            hf_band=tuple(hf), comparators=list(self.comps))
+            hf_band=tuple(hf), comparators=list(self.comps), colors=list(self.seg_colors))
         from ecg.experimental.respiration import peaks_basis
         a.last_comparison_basis = (self.win.recording.signal.filepath,
                                    peaks_basis(self.win.recording.detection.rpeaks_ok))
@@ -613,16 +827,17 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
             d_bpm, d_pct = delta_hr(segs[j], segs[k])
             if not np.isfinite(d_bpm):
                 continue
-            mean_hr, blocks = self._stats_lines(c, segs[j], segs[k])
+            mean_hr, _blocks = self._stats_lines(c, segs[j], segs[k])
             tiles.append(
                 f"<td style='padding:0 36px 8px 0; vertical-align:top'>"
                 f"<span style='color:{p.MUTED}; {small}; font-weight:600'>Δ HR "
                 f"{escape(names[k])} vs {escape(names[j])}</span><br>"
                 f"<span style='font-size:15pt; font-weight:600'>{d_bpm:+.1f} bpm</span>"
                 f"<span style='color:{p.MUTED}'>&nbsp; {d_pct:+.1f} %</span><br>"
-                f"<span style='color:{p.MUTED}; {small}'>{escape(mean_hr)}<br>"
-                f"{escape(blocks)}</span></td>")
+                f"<span style='color:{p.MUTED}; {small}'>{escape(mean_hr)}</span></td>")
         rows = ["<tr>" + "".join(tiles[i:i + 3]) + "</tr>" for i in range(0, len(tiles), 3)]
+        from ecg.app.compare_helpers import block_stats_text
+        self.lbl_blocks.setText(block_stats_text(self.cmps, pairs, names))
         self.lbl_dhr.setText("<table cellspacing='0' cellpadding='0'>" + "".join(rows)
                              + "</table>" if tiles else "")
         single_ref = isinstance(comparators_reference(comps), int)
@@ -646,7 +861,7 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
                 f"<span style='color:{p.MUTED}; {small}'>&nbsp; (hover for the details)</span>")
             self.lbl_flags.setToolTip("\n".join(f"{name}: " + "  ·  ".join(fl)
                                                  for name, fl in bad))
-        from ecg.app.compare_helpers import segment_color
+        seg_cols = self.shown_colors()
         heads, cols = ["Metric", "Unit"], []
         n = len(segs)
         for k in range(n):
@@ -662,7 +877,7 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         self.table.setHorizontalHeaderLabels(heads)
         for c, (k, j) in enumerate(cols, start=2):
             if j is None:
-                self.table.horizontalHeaderItem(c).setForeground(QtGui.QColor(segment_color(k)))
+                self.table.horizontalHeaderItem(c).setForeground(QtGui.QColor(seg_cols[k]))
         self.table.setRowCount(0)
         bold = QtGui.QFont()
         bold.setBold(True)
@@ -690,10 +905,10 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
     def redraw_plot(self) -> None:
         if not self.segs:
             return
-        from ecg.app.compare_helpers import draw_rr_tachograms, segment_color
+        from ecg.app.compare_helpers import draw_rr_tachograms
         from ecg.app.poincare_figure import draw_poincare_set
         segs = self.segs
-        colors = [segment_color(k) for k in range(len(segs))]
+        colors = self.shown_colors()
         view = self.cb_view.currentData()
         if view == "poincare":
             n = len(segs)
