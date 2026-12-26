@@ -497,3 +497,18 @@ sampling rate » quand l'excès dépasse 5 %, avec une estimation. **Aucune vale
 La formule suppose un rythme qui bouge d'au moins un échantillon d'un battement à l'autre. À 500 Hz, ce n'est plus le
 cas ici, d'où l'écart. Le seuil de 5 % est un choix de l'app. Non fait : placer R entre deux échantillons
 (interpolation), qui changerait les RMSSD.
+
+## CatTracker : la référence suit le plancher du filtre (2026-12-26)
+
+La référence de `tests/reliability/reference.json` vient de Tom ECG Analysis. CatTracker filtre autrement depuis sa
+PR 37 (10/12/2026) : le plancher des coupures passe de 0,01 à 1e-4 × Nyquist, en sections du second ordre. Avec
+l'ancien plancher, le passe-haut de 1 Hz devenait 10 Hz à 2 kHz (50 Hz à 10 kHz). Seuls les cas filtrés bougent, et ils
+s'améliorent. La référence est réenregistrée pour CatTracker (bibliothèques livrées).
+
+| Partie | Cas | Mesure | Avant (Tom ECG) | Après (CatTracker) |
+| --- | --- | --- | --- | --- |
+| detection | filter_2000 / envelope_max | missed | 3 | 1 |
+| detection | filter_2000 / envelope_max | rmssd_ms | 7,245 | 4,649 |
+| detection | filter_10000 / auto, sg_derivative, wavelet, ml | err_mean_ms | -0,391 | -0,250 |
+| detection | filter_10000 / envelope_max | missed | 52 | 51 |
+| detection | filter_10000 / envelope_max | err_mean_ms | -0,393 | -0,252 |
