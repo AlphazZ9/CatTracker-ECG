@@ -41,6 +41,7 @@ import pandas as pd
 from ecg.core.analysis import ENSEMBLE_BEATS_DEFAULT
 from ecg.core.models import MouseECG
 from ecg.core.wave_template import WaveTemplate
+from ecg.core.quality import Quality
 
 
 @dataclass
@@ -55,6 +56,10 @@ class SignalState:
     gaps: Optional[np.ndarray] = None
     time: Optional[np.ndarray] = None
     fs: int = MouseECG.FS_DEFAULT
+    # Where fs comes from: "file", "entered" (by hand, the file has none),
+    # "session" (a session saved before this was recorded: never confirmed).
+    # None = nothing loaded.
+    fs_source: Optional[str] = None
     peak_distance_ms: float = MouseECG.PEAK_DISTANCE_MS
     # Raw-only load state -- file just opened, no filtering/detection run yet.
     # True right after _load_raw_only(); cleared once Preview detection runs.
@@ -107,20 +112,7 @@ class DetectionState:
     all_candidates: Optional[np.ndarray] = None  # all candidates (post-polarity fix)
     all_prominences: Optional[np.ndarray] = None  # corresponding prominences
     thresh_amp: float = 0.0
-    sig_quality: Optional[int] = None
-    # Its parts and the analyzable fraction (ecg.core.quality.Quality).
-    sig_quality_parts: Optional[Any] = None
-
-    # Live per-beat correlation cache for the Detection tab's Quality
-    # strip (DetectionTab._update_beat_quality) -- computed
-    # once per distinct rpeaks_ok via compute_beat_correlation(), not on
-    # every redraw. _beat_corr_for holds the exact rpeaks_ok array reference
-    # the cache was built from; since rpeaks_ok is always reassigned (never
-    # mutated in place) whenever peaks change, an `is` check against it is a
-    # correct, self-invalidating cache-validity test.
-    beat_corr: Optional[np.ndarray] = None
-    beat_corr_peaks: Optional[np.ndarray] = None
-    _beat_corr_for: Optional[np.ndarray] = None
+    sig_quality: "Optional[Quality]" = None     # noise, artifacts, possible missed beats
 
     # Same identity-cache pattern for draw_detail()'s per-peak confidence
     # alpha (plot_controller.py's _ensure_alpha_cache()) -- this used to be
@@ -151,12 +143,6 @@ class DetectionState:
     agreement_summary: str = ""                  # last run's human-readable summary line
     agreement_pct: Optional[float] = None        # last run's % of beats confirmed by >=1 other method
     agreement_peaks: Optional[np.ndarray] = None  # the peaks that run was on; other peaks = no value
-
-
-    def quality_coverage(self) -> Optional[float]:
-        """The analyzable fraction shown beside the score, None if unscored."""
-        parts = self.sig_quality_parts
-        return float(parts.coverage) if parts is not None else None
 
 
 @dataclass
@@ -224,6 +210,9 @@ class AnalysisState:
     # _compare_signature): the main exports include it only while current.
     last_comparison: Any = None
     last_comparison_basis: Optional[tuple] = None
+    # The intervals the run read its PR / QRS from (None: none measured):
+    # intervals measured since leave the run out of the exports.
+    last_comparison_intervals: Any = None
     # The windows and block length of that run ({"rows": [[label, lo, hi]...],
     # "block_s"}): a theme rebuild re-shows the kept result instead of
     # recomputing it when they match (compare_segments._apply_setup).
@@ -282,7 +271,10 @@ class AnalysisState:
     # (theme toggle), which recreates the combobox at its default. Read by
     # the exports and session save; set by the selector, Intervals and
     # session restore.
-    qtc_formula: str = "mitchell"
+    qtc_formula: str = "none"
+    # Band preset (MouseECG.FREQ_BAND_PRESETS) of the next frequency HRV: the
+    # Rhythm & HRV selector's value. What a spectrum used is in its attrs.
+    freq_band_preset: str = MouseECG.FREQ_BAND_CHOICES[0]
     # N of the rolling-median delineation (analyse_intervals, ensemble_beats):
     # the Morphology & Intervals control's value, kept here for the same
     # reason. 1 = per beat. What a frame was measured with is in its attrs.

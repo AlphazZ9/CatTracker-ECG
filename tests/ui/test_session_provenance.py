@@ -51,7 +51,7 @@ def _restore(monkeypatch, app, state):
     state = json.loads(json.dumps(state, cls=_SessionEncoder),
                        object_hook=_session_decode_hook)
     monkeypatch.setattr(session_service, "load_mat_signal",
-                        lambda path, ch=None: (np.zeros(int(FILE_S * FS)), "ECG", None, FS))
+                        lambda path, ch=None, **_kw: (np.zeros(int(FILE_S * FS)), "ECG", None, FS))
     seen: list = []
     app._compute_preview_bundle = lambda sig, fs, params: seen.append((len(sig), params)) or {}
     return SessionController(app).restore_session_worker(state), seen
@@ -137,8 +137,8 @@ def test_loading_records_the_crop_in_file_time(monkeypatch):
 
     rng = np.random.default_rng(0)
     monkeypatch.setattr(sig_module, "load_mat_signal",
-                        lambda path, ch=None: (rng.normal(size=int(FILE_S * FS)),
-                                               "ECG", None, FS))
+                        lambda path, ch=None, **_kw: (rng.normal(size=int(FILE_S * FS)),
+                                                      "ECG", None, FS))
     app = SimpleNamespace(signal=SignalState(filepath="recording.mat"),
                           after=lambda ms, fn: None)
     params = FilterParams(t_start=2.0, t_end=12.0).to_dict()
@@ -146,3 +146,33 @@ def test_loading_records_the_crop_in_file_time(monkeypatch):
     assert len(bundle["signal_raw"]) == int(10.0 * FS)
     assert bundle["signal_crop"] == {"t_start": 2.0, "t_end": 12.0,
                                      "file_duration_s": FILE_S}
+
+
+@pytest.mark.parametrize("invert, now, noted", [(True, False, True), (False, True, False)])
+def test_a_trace_turned_over_since_the_session_is_said(monkeypatch, invert, now, noted):
+    """Saved while Auto undid Invert signal: the restored trace is the other way up."""
+    app = _app_with_results()
+    app.signal.prepare_params = FilterParams(invert_signal=invert).to_dict()
+    app.signal.inverted = True
+    state = json.loads(json.dumps(SessionController(app).collect_session_state(), cls=_SessionEncoder),
+                       object_hook=_session_decode_hook)
+    monkeypatch.setattr(session_service, "load_mat_signal",
+                        lambda path, ch=None, **_kw: (np.zeros(int(FILE_S * FS)), "ECG", None, FS))
+    app._compute_preview_bundle = lambda sig, fs, params, **kw: {"inverted": now}
+    bundle = SessionController(app).restore_session_worker(state)
+    assert bundle["signal_inverted"] is now
+    assert any("Invert signal" in n for n in bundle["legacy_notes"]) is noted
+    assert bundle["trace_turned_over"] is noted
+
+
+def test_the_lf_band_survives_a_round_trip(monkeypatch):
+    app = _app_with_results()
+    app.analysis.freq_band_preset = "LF 0.4–1.5 Hz"
+    state = SessionController(app).collect_session_state()
+    bundle, _ = _restore(monkeypatch, app, state)
+    assert bundle["freq_band_preset"] == "LF 0.4–1.5 Hz"
+    app.analysis.freq_band_preset = "LF 0.15–1.5 Hz (default)"
+    SessionController(app)._restore_freq_band(bundle["freq_band_preset"])
+    assert app.analysis.freq_band_preset == "LF 0.4–1.5 Hz"
+    SessionController(app)._restore_freq_band(None)              # an older session: stays
+    assert app.analysis.freq_band_preset == "LF 0.4–1.5 Hz"

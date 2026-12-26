@@ -10,6 +10,7 @@ from the Tk compare_segments.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Optional
 
 import numpy as np
@@ -28,7 +29,7 @@ _VIEWS = ("rr", "hr", "br", "poincare")
 # The breathing view: what a segment keeps of the breaths (Breathing tab)
 BR_TRACE_KEYS = ("t_br", "br_each", "br_trend")
 NO_BREATHS = ("No breaths for these segments: open the Breathing tab "
-              "(the breaths are found there, on the current peaks).")
+              "(after Detect Peaks) to find them")
 
 
 def _fmt_s(v: "Any") -> str:
@@ -63,8 +64,9 @@ def normalize_compare_setup(raw: "Any") -> "Optional[dict]":
     ("rr" / "poincare"), "jitter" (bool), "run": the windows and block
     length of the comparison shown ({"rows": [[label, lo, hi]...],
     "block_s"}) or None, "ran": whether there is one, "stim": the Stim at
-    entry, text, "" when empty}. None when *raw* is not one (an older session: the
-    tab keeps its defaults)."""
+    entry, text, "" when empty, "colors": each row's colour, as chosen
+    (normalize_segment_color: None automatic), one per row}. None when *raw*
+    is not one (an older session: the tab keeps its defaults)."""
     if not isinstance(raw, dict):
         return None
     rows = []
@@ -107,9 +109,13 @@ def normalize_compare_setup(raw: "Any") -> "Optional[dict]":
         stim = st_raw.strip()
     else:
         stim = _fmt_s(_finite(st_raw)) if _finite(st_raw) is not None else ""
+    raw_cols = raw.get("colors")
+    raw_cols = list(raw_cols) if isinstance(raw_cols, (list, tuple)) else []
+    colors = [normalize_segment_color(c) for c in raw_cols[:len(rows)]]
+    colors += [None] * (len(rows) - len(colors))
     return {"rows": rows, "block_s": block_s, "ref": ref, "view": view,
             "jitter": bool(raw.get("jitter", True)), "ran": run is not None, "run": run,
-            "stim": stim}
+            "stim": stim, "colors": colors}
 
 
 def tachogram_groups(n: int, comparators: "Optional[list[Optional[int]]]" = None
@@ -137,8 +143,8 @@ def draw_rr_tachograms(fig, segs: "list[dict]", colors: "list[str]",
     each breath's rate, faint, under the running median of 9 breaths, the
     breaths found on the Breathing tab) of *segs* on *fig*, one after
     the other (not
-    superimposed): the segments of a panel placed end to end in the order
-    of their start, a dashed line between them, each with its name, its
+    superimposed): the segments of a panel placed end to end in their
+    order in the tab (chosen there, whatever their start), a dashed line between them, each with its name, its
     real time span and its mean (dashed). In Pairs mode one panel per
     pair, stacked, sharing the RR scale so the pairs compare at a glance
     (the Y-scale bar and the wheel zoom then act on every panel). Returns
@@ -154,12 +160,11 @@ def draw_rr_tachograms(fig, segs: "list[dict]", colors: "list[str]",
                 color=PLOT.get("muted", "#888"), transform=ax.transAxes)
         return [ax]
     axes = list(np.atleast_1d(fig.subplots(len(groups), 1, sharey=True, squeeze=False)).ravel())
-    tkey = "t_br" if quantity == "br" else "t_rr"
     shown: "list[np.ndarray]" = []          # the values drawn, for the Y range
     for ax, grp in zip(axes, groups):
         style_axes(ax)
-        order = sorted(grp, key=lambda i: (float(segs[i][tkey][0])
-                                           if len(segs[i].get(tkey, ())) else float("inf")))
+        # The order of the segments in the tab (▲ / ▼ there), not their start.
+        order = list(grp)
         x0, gap, ticks = 0.0, None, []
         for n_, i in enumerate(order):
             s, c = segs[i], colors[i % len(colors)]
@@ -257,6 +262,109 @@ def segment_color(i: int) -> str:
     at call time, so a theme change re-synced into this module applies."""
     seq = (BLUE, ORANGE_DARK, GREEN, PURPLE, TEAL, RED)
     return seq[i % len(seq)]
+
+
+# The rows of a comparison table (the former Tk tab's
+# CompareSegmentsMixin._SEGMENT_TABLE_METRICS): Compare segments and the
+# Group tab's segments read from saved sessions.
+SEGMENT_TABLE_METRICS: "list[tuple[str, str, str]]" = [
+    ("n_beats", "Beats", ""), ("duration_s", "Duration", "s"),
+    ("n_blocks", "Blocks used (n)", ""), ("hr_block_mean", "HR, mean of block means", "bpm"),
+    ("hr_block_sd", "HR, SD of block means", "bpm"), ("hr_mean", "Mean HR (60000/mean NN)", "bpm"),
+    ("hr_sd", "Instantaneous HR SD", "bpm"), ("hr_min", "Min inst. HR (2nd %ile)", "bpm"),
+    ("hr_max", "Max inst. HR (98th %ile)", "bpm"), ("rr_mean", "Mean RR", "ms"),
+    ("rr_sd", "RR SD", "ms"), ("rr_cv", "RR CV", "%"), ("sdnn", "SDNN", "ms"),
+    ("rmssd", "RMSSD", "ms"), ("pnn6", "pNN6", "%"), ("lf", "LF power", "ms²"),
+    ("hf", "HF power", "ms²"), ("lf_nu", "LF (n.u.)", "%"), ("hf_nu", "HF (n.u.)", "%"),
+    ("lf_hf", "LF/HF", ""), ("sd1", "Poincaré SD1", "ms"), ("sd2", "Poincaré SD2", "ms"),
+    ("sd_ratio", "SD1/SD2", "")]
+
+# Shown once the recording's intervals are measured (Morphology & Intervals,
+# or by the Compare run itself): median of the rows whose R peak is in the
+# segment. Amplitudes from the PR baseline, in the recording's units; the T
+# one only while QT is reported.
+SEGMENT_INTERVAL_METRICS: "list[tuple[str, str, str]]" = [
+    ("pr_median",  "PR (median)",               "ms"),
+    ("qrs_median", "QRS (median)",              "ms"),
+    ("p_amp",      "P amplitude (median)",      "signal units"),
+    ("r_amp",      "R amplitude (median)",      "signal units"),
+    ("s_amp",      "S amplitude (median)",      "signal units"),
+    ("j_amp",      "J wave amplitude (median)", "signal units"),
+    ("t_amp",      "T amplitude (median)",      "signal units"),
+]
+
+
+def segment_interval_metrics(segs: "Optional[list[dict]]" = None
+                             ) -> "list[tuple[str, str, str]]":
+    """The interval rows of a comparison table (T only while QT is
+    reported), those the segments carry a value for (all without *segs*)."""
+    from ecg.core import models as _models
+    rows = [m for m in SEGMENT_INTERVAL_METRICS if m[0] != "t_amp" or _models.QT_REPORTED]
+    if segs is None:
+        return rows
+    return [m for m in rows if any(np.isfinite(s_.get(m[0], np.nan)) for s_ in segs)]
+
+
+def block_stats_text(cmps: "list[dict]", pairs: "list[tuple[int, int]]",
+                     names: "list[str]") -> str:
+    """The descriptive block statistics of a comparison, short (the block
+    means themselves are rows of the table): one entry per pair, "Post vs
+    Pre p = 0.0076 (n = 59 / 60 blocks)", then why they are descriptive."""
+    if not cmps:
+        return ""
+    parts = []
+    for c, (j, k) in zip(cmps, pairs):
+        p = c.get("metrics", {}).get("hr_mean", {}).get("p_descriptive")
+        p_txt = f"p = {p:.2g}" if p is not None else "p: too few blocks (≥ 3 each)"
+        parts.append(f"{names[k]} vs {names[j]} {p_txt} "
+                     f"(n = {c.get('n_blocks_a')} / {c.get('n_blocks_b')} blocks)")
+    block_s = cmps[0].get("block_s")
+    head = (f"HR, {block_s:g} s block means, descriptive Mann-Whitney: "
+            if isinstance(block_s, (int, float)) else "HR block means, descriptive Mann-Whitney: ")
+    return (head + "  ·  ".join(parts)
+            + "\nDescriptive only: the blocks of one recording are not independent "
+              "replicates (the animal is the unit). Test across animals in the Group tab.")
+
+
+# Colours of the chart palette a segment can take (segment_color(0..5)).
+SEG_PALETTE_N = 6
+_HEX_RE = re.compile(r"#[0-9a-f]{6}")
+
+
+def normalize_segment_color(v: "Any") -> "Optional[str]":
+    """A segment's colour as chosen: "segK" (a colour of the chart palette,
+    so a theme change applies), "#rrggbb" (a colour of its own) or None
+    (automatic: from its place). Anything else, None."""
+    if not isinstance(v, str):
+        return None
+    s = v.strip().lower()
+    if re.fullmatch(rf"seg[0-{SEG_PALETTE_N - 1}]", s) or _HEX_RE.fullmatch(s):
+        return s
+    return None
+
+
+def segment_color_slots(specs: "list[Optional[str]]") -> "list[str]":
+    """Each segment's colour, none left automatic: a chosen one stays; an
+    automatic one takes the first palette colour no other segment chose
+    (none chosen: blue, orange, green... by place, as before)."""
+    specs = [normalize_segment_color(s) for s in specs]
+    taken = {s for s in specs if s and s.startswith("seg")}
+    free = iter([f"seg{k}" for k in range(SEG_PALETTE_N) if f"seg{k}" not in taken])
+    return [s if s else next(free, f"seg{i % SEG_PALETTE_N}") for i, s in enumerate(specs)]
+
+
+def color_value(spec: "Optional[str]", i: int = 0) -> str:
+    """The colour of *spec* (normalize_segment_color) now, read from the
+    chart palette for "segK"; None, the colour of place *i*."""
+    spec = normalize_segment_color(spec)
+    if spec is None:
+        return segment_color(i)
+    return segment_color(int(spec[3:])) if spec.startswith("seg") else spec
+
+
+def segment_colors(specs: "list[Optional[str]]") -> "list[str]":
+    """The colours of segments whose choices are *specs* (segment_color_slots)."""
+    return [color_value(s, i) for i, s in enumerate(segment_color_slots(specs))]
 
 
 def group_poincare_data(sheets: "dict", a: str, b: str, leave_out: bool = True,

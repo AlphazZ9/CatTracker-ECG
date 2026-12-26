@@ -301,10 +301,14 @@ def _intervals(app: _StubApp, ensemble_beats: int) -> pd.DataFrame:
     rp = app._windowed_peaks()
     fs = app.signal.fs
     lo, hi = ctl.results_rr_bounds()
-    return analyse_intervals(app.signal.filtered, rp, fs, np.diff(rp).astype(float) / fs * 1000,
-                             wave_template=ctl.recording_wave_template().copy(),
-                             permissive_bounds=False, qtc_formula=ctl.qtc_formula(),
-                             rr_min_ms=lo, rr_max_ms=hi, ensemble_beats=ensemble_beats)
+    sig, desc, amp_scale = ctl.delineation_inputs(rp)
+    df = analyse_intervals(sig, rp, fs, np.diff(rp).astype(float) / fs * 1000,
+                           wave_template=ctl.recording_wave_template().copy(),
+                           permissive_bounds=False, qtc_formula=ctl.qtc_formula(),
+                           rr_min_ms=lo, rr_max_ms=hi, ensemble_beats=ensemble_beats,
+                           amplitude_scale=amp_scale)
+    df.attrs["delineation_signal"] = desc
+    return df
 
 
 def _epochs(app: _StubApp, metrics: "tuple[str, ...] | None" = None) -> "pd.DataFrame | None":
@@ -439,7 +443,7 @@ def run_pipeline(path: "str | Path", channel: str = "ECG",
     app = _new_app(path)
     _land_preview(app, app.signal_ctrl.preview_worker(_params()))
 
-    def quality() -> "int | None":
+    def quality() -> "object":
         app.detection_ctrl.update_signal_quality(app.detection.rpeaks_ok)
         return app.detection.sig_quality
     step("quality/before_analysis", quality)

@@ -477,7 +477,7 @@ def test_session_round_trip_carries_the_ticks(monkeypatch):
     state = SessionController(app).collect_session_state()
     assert state["epoch_metrics"] == {"HR": True, "SD1": True, "LF_HF": False}
     monkeypatch.setattr(session_service, "load_mat_signal",
-                        lambda path, ch=None: (np.zeros(1000), "ECG", None, FS))
+                        lambda path, ch=None, **_kw: (np.zeros(1000), "ECG", None, FS))
     app._compute_preview_bundle = lambda sig, fs, params: {}
     bundle = SessionController(app).restore_session_worker(state)
     assert bundle["epoch_metrics"] == state["epoch_metrics"]

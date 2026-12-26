@@ -83,8 +83,36 @@ def test_steps_left_out_in_settings(qtbot, window):
 
 def test_prefs_round_trip_and_defaults(tmp_path):
     p = tmp_path / "aa.json"
-    assert analyze_all_prefs.load(p) == {"intervals": True, "breathing": True}
+    defaults = {"intervals": True, "breathing": True, "save_session": False}
+    assert analyze_all_prefs.load(p) == defaults
     analyze_all_prefs.save({"intervals": False, "breathing": True}, p)
-    assert analyze_all_prefs.load(p) == {"intervals": False, "breathing": True}
+    assert analyze_all_prefs.load(p) == {**defaults, "intervals": False}
     p.write_text("{not json", encoding="utf-8")
-    assert analyze_all_prefs.load(p) == {"intervals": True, "breathing": True}
+    assert analyze_all_prefs.load(p) == defaults
+
+
+def test_session_saved_when_analyze_all_ends_if_asked(qtbot, window, monkeypatch):
+    """Settings' "Save the session when Analyze all ends": saved once the
+    chain runs through, not when it stopped early, not when unticked."""
+    from types import SimpleNamespace
+    saved = []
+    monkeypatch.setattr(window.session, "save", lambda: saved.append(1))
+    window._analyze_all_finished(SimpleNamespace(stopped=None))
+    assert saved == []                                   # off by default
+    analyze_all_prefs.save({"intervals": True, "breathing": True,
+                            analyze_all_prefs.SAVE_SESSION: True})
+    window._analyze_all_finished(SimpleNamespace(stopped="stopped"))
+    assert saved == []
+    window._analyze_all_finished(SimpleNamespace(stopped=None))
+    assert saved == [1]
+
+
+def test_settings_offer_the_save_after_analyze_all(qtbot, window):
+    from ecg.qt.dialogs.settings_dialog import SettingsDialog
+    dlg = window.settings if isinstance(getattr(window, "settings", None), SettingsDialog) \
+        else SettingsDialog(window)
+    assert not dlg.chk_aa_save.isChecked()
+    dlg.chk_aa_save.setChecked(True)
+    assert analyze_all_prefs.load()[analyze_all_prefs.SAVE_SESSION] is True
+    assert analyze_all_prefs.load()["intervals"] is True
+    dlg.chk_aa_save.setChecked(False)

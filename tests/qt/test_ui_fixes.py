@@ -120,18 +120,18 @@ def test_command_search_finds_pages_and_runs_them(window):
 
 
 def test_signal_quality_sheet_and_silent_host_attributes(window, qtbot, caplog):
-    """The Signal quality values of the Tk panel are filled after Analyze;
-    an attribute the shared code reads and Qt lacks is logged once."""
+    """The Signal quality panel follows the peaks, its auto-correction line
+    is filled after Analyze; an attribute the shared code reads and Qt lacks
+    is logged once."""
     import logging
     _detect(qtbot, window)
     window.analyze()
     qtbot.waitUntil(lambda: window.analyses_done,
                     timeout=120000)
     vals = window.figures._quality_vals
-    assert vals["sq_corr"].text() not in ("", "—")
-    assert "/" in vals["sq_badbeats"].text()
-    assert window.detection.btn_quality.text().startswith("Quality ")
-    assert window.figures.slot("quality_hist").figure.axes
+    assert vals["sq_noise"].text().endswith(" %")
+    assert vals["sq_artifact"].text() not in ("", "—")
+    assert window.detection.lbl_quality.text().startswith("Noise ")
     with caplog.at_level(logging.INFO, logger="ecg"):
         window.figures.some_tk_only_widget
         window.figures.some_tk_only_widget
@@ -145,24 +145,20 @@ def test_the_header_shows_the_version(window):
     assert ecg.__version__ in labels
 
 
-def test_the_quality_and_distribution_charts_are_drawn_on_screen(window, qtbot):
-    """Quality panel, RR asymmetry and beat distributions: PyQtGraph on
-    screen, their Matplotlib figures kept hidden for the exports."""
+def test_the_distribution_charts_are_drawn_on_screen(window, qtbot):
+    """RR asymmetry and beat distributions: PyQtGraph on screen, their
+    Matplotlib figures kept hidden for the exports."""
     _detect(qtbot, window)
     window.analyze()
     qtbot.waitUntil(lambda: window.analyses_done,
                     timeout=60000)
-    det, rh, mo = window.detection, window.rhythm, window.morphology
-    assert det.quality_charts._series is not None
-    assert len(det.quality_charts.t_points.data) > 100
+    rh, mo = window.rhythm, window.morphology
     assert rh.asym_charts._data is not None
     assert mo.dist_charts._data is not None
-    for name in ("quality_time", "quality_hist", "asymmetry", "beat_dist"):
+    for name in ("asymmetry", "beat_dist"):
         assert not window.figures.slot(name).isVisible()
         assert window.figures.slot(name).figure.axes        # drawn when read (exports)
-    window.figures.slot("quality_time").clear()             # results dropped: emptied too
-    assert det.quality_charts._series is None
-    window.figures.slot("asymmetry").clear()
+    window.figures.slot("asymmetry").clear()             # results dropped: emptied too
     assert rh.asym_charts._data is None
 
 

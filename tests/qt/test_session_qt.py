@@ -61,6 +61,11 @@ def test_save_then_restore_gives_the_same_state(qtbot, isolated_sessions):
     state = load_session(str(FIXTURE))
     assert state is not None and state["filter_params"]["max_rr_ms"] == 250.0
     assert state["noise_regions"] == [{"t_start": 30.0, "t_end": 35.0, "note": "test"}]
+    from ecg.app import unsaved
+    assert not unsaved.has_unsaved_work(w.figures)          # saved: nothing asked
+    a.annotations.append({"t_start": 70.0, "t_end": 80.0, "label": "x", "color": "#E53935"})
+    assert unsaved.has_unsaved_work(w.figures)              # a change since the save
+    a.annotations.pop()
     w.jobs.cancel_all()
     w.jobs.wait(5000)
 
@@ -83,5 +88,7 @@ def test_save_then_restore_gives_the_same_state(qtbot, isolated_sessions):
                                           df.reset_index(drop=True), check_exact=False,
                                           rtol=1e-12, check_dtype=False)
     assert w2.btn_analyze.isEnabled()
+    qtbot.wait(500)                       # the re-runs the restore starts
+    assert not unsaved.has_unsaved_work(w2.figures)         # restored: nothing asked
     w2.jobs.cancel_all()
     w2.jobs.wait(5000)

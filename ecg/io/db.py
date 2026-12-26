@@ -313,7 +313,7 @@ def upsert_recording(
     verified_for_training: bool = False,
     project_name: str = "",
     rr_sparkline: "Optional[list[float]]" = None,
-) -> None:
+) -> bool:
     """Insert or update a recording row with optional stats summary.
 
     *notes* is written as given, including an empty string -- it used to be
@@ -337,6 +337,9 @@ def upsert_recording(
     of re-opening and deserializing the full .ecgsession JSON sidecar per
     row just to extract one column (see ecg.io.session.load_rr_series,
     still used as a fallback for rows saved before this column existed).
+
+    Returns False when the row was not written (registry locked or
+    unwritable): the caller says so.
     """
     stem = Path(filepath).stem
     now  = datetime.now().isoformat()
@@ -368,8 +371,10 @@ def upsert_recording(
                   s.get("hr_mean"), s.get("sdnn"), s.get("rmssd"),
                   notes, session_path, int(verified_for_training),
                   project_name, spark_json))
+        return True
     except Exception as exc:
         log.warning("db.upsert_recording failed: %s", exc)
+        return False
 
 
 def get_recording(filepath: str) -> "Optional[dict]":
@@ -391,8 +396,9 @@ def get_notes(filepath: str) -> str:
     return (row or {}).get("notes", "")
 
 
-def set_notes(filepath: str, notes: str) -> None:
-    """Update (or create) the notes for a recording."""
+def set_notes(filepath: str, notes: str) -> bool:
+    """Update (or create) the notes for a recording. False: not written
+    (registry locked or unwritable, see the log)."""
     try:
         with _open() as con:
             con.execute("""
@@ -400,17 +406,21 @@ def set_notes(filepath: str, notes: str) -> None:
                 VALUES (?,?,?,?,?)
                 ON CONFLICT(filepath) DO UPDATE SET notes=excluded.notes
             """, (filepath, Path(filepath).stem, "", datetime.now().isoformat(), notes))
+        return True
     except Exception as exc:
         log.warning("db.set_notes: %s", exc)
+        return False
 
 
-def set_verified(filepath: str, verified: bool) -> None:
+def set_verified(filepath: str, verified: bool) -> bool:
     """Update (or create) the verified-for-training flag for a recording.
 
     Partial update, same shape as set_notes() -- used by the ML training
     dialog's per-file "Remove" action, which must clear this flag without
     touching notes/stats/session_path for a row it otherwise knows nothing
     about.
+
+    Returns False when the flag was not written.
     """
     try:
         with _open() as con:
@@ -419,8 +429,10 @@ def set_verified(filepath: str, verified: bool) -> None:
                 VALUES (?,?,?,?,?)
                 ON CONFLICT(filepath) DO UPDATE SET verified_for_training=excluded.verified_for_training
             """, (filepath, Path(filepath).stem, "", datetime.now().isoformat(), int(verified)))
+        return True
     except Exception as exc:
         log.warning("db.set_verified: %s", exc)
+        return False
 
 
 def recent_recordings(limit: int = 20) -> "list[dict]":
@@ -480,6 +492,53 @@ def project_names() -> "list[str]":
             return [str(r["project_name"]) for r in rows]
     except Exception as exc:
         log.debug("db.project_names: %s", exc)
+        return []
+
+
+def rename_project(old: str, new: str) -> "list[str]":
+    """Every saved recording of project *old* (case and spaces ignored) put
+    in *new*, the cohort table's events too. Returns their session files
+    (session_path), so their saved Project can follow."""
+    key = str(old or "").strip().casefold()
+    if not key:
+        return []
+    try:
+        with _open() as con:
+            rows = con.execute(
+                "SELECT filepath, session_path, project_name FROM recordings").fetchall()
+            hit = [r for r in rows if str(r["project_name"] or "").strip().casefold() == key]
+            for r in hit:
+                con.execute("UPDATE recordings SET project_name=? WHERE filepath=?",
+                            (new, r["filepath"]))
+            paths = [str(r["session_path"] or "") for r in hit]
+        try:
+            with _open(events=True) as con:
+                ev = con.execute("SELECT DISTINCT project_name FROM event_locked").fetchall()
+                for r in ev:
+                    if str(r["project_name"] or "").strip().casefold() == key:
+                        con.execute("UPDATE event_locked SET project_name=? "
+                                    "WHERE project_name=?", (new, r["project_name"]))
+        except Exception as exc:              # no cohort table yet
+            log.debug("db.rename_project events: %s", exc)
+        return [p for p in paths if p]
+    except Exception as exc:
+        log.warning("db.rename_project: %s", exc)
+        return []
+
+
+def saved_sessions() -> "list[dict]":
+    """filepath, fingerprint, session_path and saved_at of every recording
+    with a saved session ([] without a registry, which is not created)."""
+    if not _DB_PATH.exists():
+        return []
+    try:
+        with _open() as con:
+            rows = con.execute(
+                "SELECT filepath, fingerprint, session_path, saved_at FROM recordings "
+                "WHERE session_path <> ''").fetchall()
+        return [{k: str(r[k] or "") for k in r.keys()} for r in rows]
+    except Exception as exc:
+        log.warning("db.saved_sessions failed: %s", exc)
         return []
 
 

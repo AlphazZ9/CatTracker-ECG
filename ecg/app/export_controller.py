@@ -27,7 +27,7 @@ from ecg.io.export import ExcelExporter, PrismExporter, autonomic_pdf_line
 from ecg.core.analysis import rr_bounds_text
 from ecg.core.analysis import (
     analysis_window_rows, analysis_window_span, artifact_correction_text,
-    signal_crop_text,
+    fs_source_text, signal_crop_text,
     ensemble_disclosure, ensemble_short_text,
     hrv_freq_is_legacy, hrv_freq_withheld_reason, interval_definitions_text,
     intervals_use_legacy_definitions, mean_hr_bpm, qtc_rr_text,
@@ -88,6 +88,7 @@ def pdf_provenance_text(
     artifact_report: "Optional[dict]" = None,
     filter_text:     "Optional[str]" = None,
     signal_crop:     "Optional[dict]" = None,
+    fs_source:       "Optional[str]" = None,
 ) -> str:
     """PDF report footer line stating the load-time signal crop (when
     recorded -- every time is relative to its start), the analysis window,
@@ -95,6 +96,9 @@ def pdf_provenance_text(
     beat), the filters and the artifact correction -- same values as the
     text report's PROVENANCE block and the Excel Cover sheet."""
     rows: "list[tuple[str, str]]" = []
+    rate_text = fs_source_text(fs_source)
+    if rate_text:
+        rows.append(("Sampling rate source", rate_text))
     crop_text = signal_crop_text(signal_crop)
     if crop_text:
         rows.append(("Signal crop", crop_text))
@@ -208,12 +212,6 @@ _ZIP_ONCE_DRAWN = ("autonomic", "event_locked")
 
 
 
-def _coverage(app: Any) -> "Optional[float]":
-    """The analyzable fraction beside the signal quality score, if scored."""
-    det = getattr(app, "detection", None)
-    fn = getattr(det, "quality_coverage", None)
-    return fn() if callable(fn) else None
-
 class ExportController:
     def __init__(self, app: "ECGApp") -> None:
         self.app = app
@@ -263,7 +261,8 @@ class ExportController:
         key = (id(res), repr(getattr(an, "breathing_edits", None)),
                repr(getattr(an, "breathing_review", None)),
                repr(getattr(an, "breathing_settings", None)),
-               id(app.detection.rpeaks_ok), state_fn() if state_fn is not None else "")
+               id(app.detection.rpeaks_ok), state_fn() if state_fn is not None else "",
+               bxp.rr_options_key(bxp.rr_options(app)), repr(bxp.results_bands(app)))
         memo = getattr(self, "_breathing_memo", None)
         if memo is not None and memo[0] == key:
             return memo[1]
@@ -355,8 +354,7 @@ class ExportController:
         return (id(a.results), tuple(id(v) for v in r.values()), id(a.epoch_df),
                 id(a.rolling_hrv_df), id(a.autonomic_result), id(a.event_locked),
                 id(a.premature_summary), id(getattr(a, "arrhythmia_run", None)),
-                id(a.artifact_report), app.detection.sig_quality,
-                id(getattr(app.detection, "sig_quality_parts", None)), statuses,
+                id(a.artifact_report), id(app.detection.sig_quality), statuses,
                 self._running(), id(app.detection.rpeaks_ok),
                 str(app.ui.report_include), app.signal.filepath, app.ent_subject.get(),
                 self.filter_text(), app._qtc_formula(), self.hrv_window(), self.signal_end_s(),
@@ -377,7 +375,7 @@ class ExportController:
             filter_text=self.filter_text(), window=self.hrv_window(),
             signal_end_s=self.signal_end_s(), artifact_report=app.analysis.artifact_report,
             qtc_formula=app._qtc_formula(), asymmetry=results_asymmetry(r),
-            signal_crop=self.signal_crop(), lines=lines, included=data.included,
+            signal_crop=self.signal_crop(), fs_source=self.fs_source(), lines=lines, included=data.included,
             table=filter_table(self.metric_table(), data.included),
             autonomic_method=autonomic_method_text(getattr(res, "params", None)),
             events_baseline=(events_baseline_text(getattr(app.analysis, "arrhythmia_run", None))
@@ -439,6 +437,10 @@ class ExportController:
         """The load-time crop of the loaded signal (SignalState.crop; None
         when not recorded) for the exports' "Signal crop" row."""
         return getattr(self.app.signal, "crop", None)
+
+    def fs_source(self) -> "Optional[str]":
+        """Where the sampling rate comes from (SignalState.fs_source)."""
+        return getattr(self.app.signal, "fs_source", None)
 
     def filter_text(self) -> str:
         """The filters the current signal / peaks were computed with
@@ -625,6 +627,7 @@ class ExportController:
             artifact_report = app.analysis.artifact_report,
             filter_text  = self.filter_text(),
             signal_crop  = self.signal_crop(),
+            fs_source    = self.fs_source(),
         )
 
     def metric_table(self) -> MetricTable:
@@ -643,7 +646,6 @@ class ExportController:
         return build_metric_table(
             a.results, states=states,
             sig_quality=getattr(getattr(app, "detection", None), "sig_quality", None),
-            quality_coverage=_coverage(app),
             artifact_report=a.artifact_report,
             window=self.hrv_window(), signal_end_s=self.signal_end_s(),
             epoch_df=a.epoch_df, rolling_df=a.rolling_hrv_df, autonomic=res,
@@ -663,7 +665,8 @@ class ExportController:
         res, spwvd, ev_table, ev_params = data.autonomic
         if self.autonomic_only():
             wb = ExcelExporter.build_autonomic_workbook(
-                app.ent_subject.get(), app.signal.filepath, app.signal.fs, app.signal.time)
+                app.ent_subject.get(), app.signal.filepath, app.signal.fs, app.signal.time,
+                fs_source=self.fs_source())
         else:
             wb = self.build_excel_workbook()
         ExcelExporter.add_annotations_sheet(wb, app.analysis.annotations)
@@ -854,7 +857,7 @@ class ExportController:
         footer = "   |   ".join(t for t in (
             pdf_provenance_text(r, self.hrv_window(), self.signal_end_s(),
                                 app.analysis.artifact_report, self.filter_text(),
-                                self.signal_crop()),
+                                self.signal_crop(), self.fs_source()),
             pdf_interval_footer(ivl),
             f"Left out of this report: {data.left_out}" if data.left_out else "") if t)
         footer = (wrap_fig_text(footer, (0.96 - 0.06) * fig.get_figwidth(), 6.5)
@@ -896,9 +899,9 @@ class ExportController:
                        f"{rep['n_excluded']} excluded from HRV "
                        f"({float(rep['excluded_pct'] or 0.0):.1f} %")
             if rep["n_excluded"]:
-                spanning = ("in noisy regions or across removed beats"
+                spanning = ("in noisy regions or across removed or missed beats"
                             if getattr(self.app.analysis, "noise_regions", None)
-                            else "spanning removed beats")
+                            else "spanning removed or missed beats")
                 rr_note += (f": {rep['n_too_short']} too short, "
                             f"{rep['n_too_long']} too long, "
                             f"{rep['n_spanning_removed']} {spanning}")
@@ -1107,7 +1110,24 @@ class ExportController:
         )
         if not path:
             return
+        try:
+            n_tables, data = self.write_prism(path, sub)
+        except Exception as exc:
+            log.warning("Prism export failed: %s", exc)
+            left_out = self.export_data().left_out
+            messagebox.showerror(
+                "Prism export failed",
+                str(exc) + (f"\n\nLeft out on the Report tab: {left_out}" if left_out else ""))
+            return
 
+        app._set_status(
+            f"Prism: {n_tables} tables → {os.path.basename(path)}" + self._left_out_note(data),
+            ORANGE if data.left_out else GREEN)
+
+    def write_prism(self, path: str, sub: str) -> "tuple[int, ExportData]":
+        """Write the recording's Prism file to *path* (no dialog): (the
+        number of tables, what was exported). Raises on failure."""
+        app = self.app
         data            = self.export_data()
         arr_events      = data.arr_events or []
         arr_summary     = data.arr_summary
@@ -1116,41 +1136,32 @@ class ExportController:
         fs              = float(app.signal.fs) if app.signal.fs else 1000.0
         auto_res, auto_sp, auto_ev, auto_evp = data.autonomic
 
-        try:
-            n_tables = PrismExporter.build_and_write(
-                path              = path,
-                results           = data.results,               # type: ignore[arg-type]
-                rolling_hrv_df    = data.rolling_df,
-                epoch_df          = data.epoch_df,
-                subject           = sub,
-                arrhythmia_events = arr_events if arr_events else None,
-                comparison        = comparison,
-                fs                = fs,
-                recording_notes   = notes,
-                qtc_formula       = app._qtc_formula(),
-                autonomic         = auto_res,
-                autonomic_spwvd   = auto_sp,
-                event_table       = auto_ev,
-                event_params      = auto_evp,
-                hrv_window        = self.hrv_window(),
-                premature_summary = arr_summary,
-                signal_end_s      = self.signal_end_s(),
-                artifact_report   = app.analysis.artifact_report,
-                filter_text       = self.filter_text(),
-                signal_crop       = self.signal_crop(),
-                left_out          = data.left_out,
-                metrics           = filter_table(self.metric_table(), data.included),
-            )
-        except Exception as exc:
-            log.warning("Prism export failed: %s", exc)
-            messagebox.showerror(
-                "Prism export failed",
-                str(exc) + (f"\n\nLeft out on the Report tab: {data.left_out}" if data.left_out else ""))
-            return
-
-        app._set_status(
-            f"Prism: {n_tables} tables → {os.path.basename(path)}" + self._left_out_note(data),
-            ORANGE if data.left_out else GREEN)
+        n_tables = PrismExporter.build_and_write(
+            path              = path,
+            results           = data.results,               # type: ignore[arg-type]
+            rolling_hrv_df    = data.rolling_df,
+            epoch_df          = data.epoch_df,
+            subject           = sub,
+            arrhythmia_events = arr_events if arr_events else None,
+            comparison        = comparison,
+            fs                = fs,
+            recording_notes   = notes,
+            qtc_formula       = app._qtc_formula(),
+            autonomic         = auto_res,
+            autonomic_spwvd   = auto_sp,
+            event_table       = auto_ev,
+            event_params      = auto_evp,
+            hrv_window        = self.hrv_window(),
+            premature_summary = arr_summary,
+            signal_end_s      = self.signal_end_s(),
+            artifact_report   = app.analysis.artifact_report,
+            filter_text       = self.filter_text(),
+            signal_crop       = self.signal_crop(),
+            fs_source         = self.fs_source(),
+            left_out          = data.left_out,
+            metrics           = filter_table(self.metric_table(), data.included),
+        )
+        return n_tables, data
 
     def copy_report(self) -> None:
         app = self.app

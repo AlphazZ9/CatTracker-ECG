@@ -105,7 +105,9 @@ def test_result_tables_pairs_mode_match_the_group_titles():
 
 def test_recording_tables_keep_the_existing_tables():
     titles = [t[0] for t in pt.recording_tables(_result())]
-    assert titles[0] == "Comparison" and titles[1:4] == ["Mean HR (bpm)", "SDNN (ms)", "LF/HF"]
+    assert titles[:2] == ["Comparison", "Δ % (main metrics)"]
+    assert titles[2:5] == ["Mean HR (bpm)", "SDNN (ms)", "LF/HF"]
+    assert titles[5:8] == ["Δ % Mean HR", "Δ % SDNN", "Δ % LF/HF"]
 
 
 # ── A new file ───────────────────────────────────────────────────────────
@@ -499,3 +501,68 @@ def test_a_malformed_template_is_refused_and_nothing_written(tmp_path):
 def test_untitled_template_table_is_named_by_its_id():
     rep = pt.FillReport(untouched=[("Table5", "")])
     assert "(Table5)" in rep.summary() and rep.rows()[-1][1] == "Table5"
+
+
+def test_one_click_is_off_by_default_and_kept_with_the_template(tmp_path):
+    prefs = tmp_path / "prefs.json"
+    assert pt.load_fill_directly(prefs) is False
+    tpl, _raw = _template(tmp_path)
+    pt.save_last_template(tpl, prefs)
+    pt.save_fill_directly(True, prefs)
+    assert pt.load_last_template(prefs) == tpl and pt.load_fill_directly(prefs)
+    pt.save_last_template(tpl, prefs)
+    assert pt.load_fill_directly(prefs)                           # not reset
+    prefs.write_text("[1, 2]", encoding="utf-8")                  # not ours: off
+    assert pt.load_fill_directly(prefs) is False and pt.load_last_template(prefs) == ""
+
+
+def test_delta_tables_pairs_mode_one_column_per_pair():
+    res = _result(reference_comparators(4, PAIRS))
+    hr = dict(pt.delta_tables(res))["Δ % Mean HR"]
+    assert list(hr.columns) == ["Post 1 vs Pre 1", "Post 5 vs Pre 5"]
+    assert list(hr.index) == ["M7"]
+    assert hr.iloc[0, 0] == pytest.approx(100 * 10 / 480)
+    # Two references: no table along all the segments.
+    assert not [t for t, _ in pt.delta_tables(res) if t.endswith("all segments")]
+
+
+def test_delta_tables_of_a_template_are_ours():
+    # Emptied when this export has none, never left with older values.
+    assert pt._is_ours("Δ % SDNN", "<Table>", set())
+    assert pt._is_ours("Δ % (main metrics)", "<Table>", set())
+    assert pt._is_ours("Δ % SDNN · all segments", "<Table>", set())
+    assert not pt._is_ours("My SDNN", "<Table>", set())
+
+
+def test_only_the_main_delta_tables_are_recognised():
+    assert pt._is_ours("Δ % SDNN · Grouped", "<Table>", set())
+    assert pt._is_ours("Δ % Mean HR (60000/mean NN) · by condition · Grouped", "<Table>", set())
+    # A table of the user's own that happens to start with "Δ %": left alone.
+    assert not pt._is_ours("Δ % my own measure", "<Table>", set())
+
+
+# ── Project notes: no value longer than Prism can save ───────────────────
+
+@pytest.mark.parametrize("value", [
+    ", ".join(f"Δ % métrique {i} (ms²) · all segments" for i in range(60)),
+    "Δ & <é> " * 400, "x" * 5000, "short", ""])
+def test_long_notes_are_split_and_nothing_is_lost(value):
+    root = ET.fromstring(pt._info_xml([("Template tables filled", value)], "Info0", "\n"))
+    values = [c.findtext("Value") or "" for c in root.iter("Constant")]
+    assert max(len(pt.escape(v).encode("utf-8")) for v in values) <= pt._INFO_VALUE_MAX
+    assert "".join("".join(values).split()) == "".join(value.split())
+    names = [c.findtext("Name") for c in root.iter("Constant")]
+    assert names[0] == "Template tables filled" and len(set(names)) == len(names)
+
+
+def test_filled_template_with_many_tables_has_no_long_note(tmp_path):
+    df = pd.DataFrame({"A": [1.0, 2.0], "B": [3.0, 4.0]}, index=pd.Index(["M1", "M2"]))
+    tables = [(f"Δ % metric number {i} · all segments", df) for i in range(51)]
+    tpl, out = tmp_path / "tpl.pzfx", tmp_path / "out.pzfx"
+    pt.write_metric_pzfx(tables, str(tpl), notes=[("Subject", "example")])
+    rep = pt.fill_template(str(tpl), tables, str(out), notes=[("Subject", "M1-M2")])
+    assert len(rep.matched) == 51
+    values = [e.text or "" for e in ET.parse(out).getroot().iter("Value")]
+    assert max(len(v.encode("utf-8")) for v in values) <= pt._INFO_VALUE_MAX
+    for title, _d in tables:
+        assert any(title in v for v in values)

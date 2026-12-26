@@ -224,7 +224,7 @@ def test_real_spwvd_runs_on_a_short_recording():
     app.analysis_ctrl.compute_autonomic()
     sp = app.analysis.autonomic_spwvd
     assert sp is not None and "error" not in sp and len(sp["t"]) > 100
-    assert sp["params"]["lf_band"] == (0.4, 1.5)                # default preset
+    assert sp["params"]["lf_band"] == (0.15, 1.5)               # default preset
 
 
 @pytest.mark.parametrize("field, value", [("ent_auto_win", "abc"), ("ent_auto_ks", "-2")])
@@ -415,7 +415,7 @@ def test_session_round_trip_restores_the_parameters(monkeypatch):
     state = json.loads(json.dumps(state, cls=_SessionEncoder), object_hook=_session_decode_hook)
 
     monkeypatch.setattr(session_service, "load_mat_signal",
-                        lambda path, ch=None: (np.zeros(1000), "ECG", None, FS))
+                        lambda path, ch=None, **_kw: (np.zeros(1000), "ECG", None, FS))
     app._compute_preview_bundle = lambda sig, fs, params: {}
     bundle = SessionController(app).restore_session_worker(state)
 
@@ -430,7 +430,7 @@ def test_a_session_without_autonomic_params_restores_nothing(monkeypatch):
     state = SessionController(app).collect_session_state()
     del state["autonomic_params"]
     monkeypatch.setattr(session_service, "load_mat_signal",
-                        lambda path, ch=None: (np.zeros(1000), "ECG", None, FS))
+                        lambda path, ch=None, **_kw: (np.zeros(1000), "ECG", None, FS))
     app._compute_preview_bundle = lambda sig, fs, params: {}
     bundle = SessionController(app).restore_session_worker(state)
     assert bundle["autonomic_params"] is None

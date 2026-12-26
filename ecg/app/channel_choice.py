@@ -51,3 +51,28 @@ def preselect(choices: "list[dict]", current: str = "") -> "Optional[str]":
         if cur and name.lower() == cur:
             return name
     return ok[0] if ok else None
+
+
+# The experiment list of the channel window (one window at open, not two;
+# Tom ECG Analysis 6.5.0): no experiment, one of this computer's, or a new
+# one (the experiment dialog opens after).
+EXP_NONE = "No experiment (isolated recording)"
+EXP_NEW = "New experiment…"
+
+
+def experiment_values(experiments: "list") -> "list[str]":
+    """The entries of the Experiment list: the known ones (last used first),
+    then no experiment and a new one."""
+    return [e.label for e in experiments] + [EXP_NONE, EXP_NEW]
+
+
+def experiment_pick(experiments: "list", current: str = "") -> str:
+    """The entry shown first: the recording's experiment, else the last
+    used, else no experiment."""
+    cur = (current or "").strip().casefold()
+    for e in experiments:
+        if cur and e.name.strip().casefold() == cur:
+            return e.label
+    if experiments and not cur:
+        return experiments[0].label
+    return EXP_NONE

@@ -21,7 +21,7 @@ from ecg.core.analysis import rr_bounds_text
 from ecg.core.analysis import (
     LEGACY_SPECTRAL_TEXT, analysis_provenance_rows, hrv_freq_is_legacy,
     ensemble_short_text,
-    hrv_freq_withheld_reason, intervals_use_legacy_definitions, nonlinear_subset_text,
+    breathing_alias_text, breathing_band_text, hf_limit_text, short_window_text, hrv_freq_withheld_reason, intervals_use_legacy_definitions, nonlinear_subset_text,
 )
 from ecg.core.autonomic import KP_RAT_SHR, KS_RAT_SHR
 from ecg.core.metric_table import (
@@ -169,10 +169,11 @@ def report_text(
     window:          "Optional[tuple]" = None,
     signal_end_s:    "Optional[float]" = None,
     artifact_report: "Optional[dict]" = None,
-    qtc_formula:     "Optional[str]" = "mitchell",
+    qtc_formula:     "Optional[str]" = "none",
     asymmetry:       "Optional[dict]" = None,
     when:            "Optional[datetime]" = None,
     signal_crop:     "Optional[dict]" = None,
+    fs_source:       "Optional[str]" = None,
     lines:           "Optional[list[ReportLine]]" = None,
     included:        "Optional[Mapping[str, bool]]" = None,
     table:           "Optional[MetricTable]" = None,
@@ -257,7 +258,8 @@ def report_text(
             r, window=window, signal_end_s=signal_end_s,
             artifact_report=artifact_report,
             filter_text=filter_text or "not recorded",
-            qtc_formula=qtc_formula, signal_crop=signal_crop):
+            qtc_formula=qtc_formula, signal_crop=signal_crop,
+            fs_source=fs_source):
         out += wrapped(label, value)
     if hrv_bands_text(r) != MISSING:
         out += wrapped("HRV bands", hrv_bands_text(r))
@@ -270,13 +272,13 @@ def report_text(
             out.append(row(line.label, line.state + ("" if line.include or not line.can_include
                                                      else "  (left out)")))
 
-    if full.has("quality.score") and full.finite("quality.score") is not None:
-        out += ["", title("SIGNAL QUALITY", REPORT_QUALITY),
-                row("Score", f"{full.text('quality.score', 0)} / 100")]
-        for key, label, unit, dec in (("quality.coverage", "Analyzable time", "%", 1),
-                                      ("quality.mean_corr", "Mean beat correlation", "", 3),
-                                      ("quality.bad_pct", "Beats below 0.90", "%", 1),
-                                      ("quality.noisy_time_pct", "Time below 0.90", "%", 1)):
+    if full.has("quality.noise_pct"):
+        out += ["", title("SIGNAL QUALITY", REPORT_QUALITY)]
+        for key, label, unit, dec in (("quality.noise_pct", "Background noise", "% of R height", 1),
+                                      ("quality.n_artifacts", "Artifacts", "", 0),
+                                      ("quality.artifact_time_s", "Artifact time", "s", 1),
+                                      ("quality.n_missed", "Possible missed beats", "", 0),
+                                      ("quality.coverage", "Analysable time", "%", 1)):
             rec = full.row(key)
             if rec is not None and full.finite(key) is not None:
                 text = u(full.text(key, dec), unit)
@@ -326,6 +328,10 @@ def report_text(
                 row("HF (n.u.)", u(nu('HRV_HFn'), "%", "  (HF / (LF + HF))")),
                 row("LF/HF", u(freq_val('HRV_LFHF'), "", "  (ratio)")),
             ]
+            if short_window_text(r):
+                out += wrapped("Note", short_window_text(r))
+            if hf_limit_text(r):
+                out += wrapped("Note", hf_limit_text(r))
         else:
             # A withheld spectrum says why rather than a column of "—".
             out += wrapped("Withheld", freq_withheld)
@@ -349,7 +355,7 @@ def report_text(
         smoothed = ensemble_short_text(ivl)
         out += ["", title("ECG INTERVALS  (median ± SD across rows)" if smoothed
                           else "ECG INTERVALS  (median ± SD across beats)", REPORT_INTERVALS)]
-        qtc_short = QTC_FORMULA_LABELS[normalize_qtc_formula(qtc_formula or "mitchell")]
+        qtc_short = QTC_FORMULA_LABELS[normalize_qtc_formula(qtc_formula or "none")]
         for col, label in [("PR_ms", "PR"), ("QRS_ms", "QRS"), ("QT_ms", "QT"),
                            ("QTc_ms", f"QTc ({qtc_short.split(' ')[0]})")]:
             med = t.row(f"intervals.{col}")
@@ -441,6 +447,15 @@ def report_text(
                 continue
             value = full.text(rec.key, rec.decimals)
             out.append(row(rec.label, f"{value} {rec.unit}".rstrip()))
+        fd = (r or {}).get("hrv_freq")
+        if fd is not None and not fd.empty and state in (None, "", "up to date"):
+            # Aliasing first: a folded-back peak is not in the band it looks
+            # to be in, so saying which band it falls in would mislead.
+            where = (breathing_alias_text(full.finite("breathing.br_rate"),
+                                          fd.attrs.get("mean_hr_bpm"))
+                     or breathing_band_text(full.finite("breathing.br_rate"),
+                                            fd.attrs.get("bands")))
+            out += [f"    {ln}" for ln in textwrap.wrap(where, 58)]
         out.append(row("Values", "per breath: Excel sheet \"Breathing (experimental)\""))
     out += ["", "═" * W]
     return "\n".join(out)

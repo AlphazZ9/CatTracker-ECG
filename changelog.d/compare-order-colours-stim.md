@@ -1,0 +1,9 @@
+### Added
+- **Compare segments: reorder the segments and choose their colours** (from Tom ECG Analysis 6.5.0). ▲ / ▼ on each row move a segment up or down; the table, the tachograms, the Poincaré plots and the exports follow that order at once, without recomputing (the reference segment stays the reference). A click on a segment's ■ picks its colour: one of the six chart colours, any other colour, or Automatic. The colour follows in the table, the plots, the saved figures and the group Poincaré; a moved segment keeps its colour. Save Session keeps both.
+- **Compare segments: the stim time from an annotation.** The **Stim from ▾** list (formerly *Stim marker*) lists the recording's annotations too, before the Spike2 markers, and follows the annotations added later. A configuration saved after such a pick remembers it (e.g. the 1st *Stim* annotation): in the next mouse, choosing the configuration fills **Stim at** from that mouse's own annotation, ready for **Apply**. Older configurations are read as before.
+- **Prism… can fill your last template in one click.** Tick *One click: Prism… fills <template> directly* in the Prism… menu (Compare segments and Group tab): the button then pours the data into the template filled last and only asks where to save. Right-click Prism… for the menu again. Off by default.
+
+### Changed
+- **Compare segments: the export buttons are easier to read.** Excel… and Prism…, the files the Prism graphs are built from, stand out; Copy table and Figures… follow, under an "EXPORT" heading, and **+ Add to group table…** sits apart, past a thin rule.
+- **Compare segments tachograms follow the rows' order**, no longer the segments' start time.
+- **The descriptive block statistics** (Mann-Whitney p on the block means, one short entry per comparison) moved from the Δ HR tiles to a small line under the table and plot.

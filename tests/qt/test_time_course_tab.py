@@ -58,6 +58,11 @@ def _check(frame, prefix, ref_pair):
 
 def test_epochs_default_and_every_metric(qtbot, analysed, ref):
     tc, a = analysed.time_course, analysed.recording.analysis
+    # The reference's epochs carry PR / QRS medians: measured on the
+    # intervals, which the reference measures first (as Measure intervals).
+    assert analysed.morphology.measure()
+    qtbot.waitUntil(lambda: not analysed._active and "QRS_ms" in a.results["intervals"].columns,
+                    timeout=120000)
     a.epoch_df = None                    # the automatic epochs are already there
     tc.btn_epochs.click()
     qtbot.waitUntil(lambda: a.epoch_df is not None and not analysed._active, timeout=60000)

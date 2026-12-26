@@ -88,7 +88,7 @@ def test_unsaved_changes_prompt(qtbot, window, monkeypatch):
     B = QtWidgets.QMessageBox.StandardButton
     window.recording.signal.filtered = np.zeros(10)
     window.recording.signal.filepath = "x.mat"
-    window.session_dirty = True
+    window.recording.detection.manual_excluded = {5}     # a hand edit: work not saved
     answers = iter([B.Cancel, B.Discard, B.Save])
     monkeypatch.setattr(QtWidgets.QMessageBox, "question",
                         staticmethod(lambda *a, **k: next(answers)))
@@ -97,7 +97,33 @@ def test_unsaved_changes_prompt(qtbot, window, monkeypatch):
     assert window.confirm_discard("Quit") is False
     assert window.confirm_discard("Quit") is True and not saved
     assert window.confirm_discard("Quit") is True and saved
-    window.session_dirty = False                    # teardown closes without asking
+    window.recording.detection.manual_excluded = set()   # teardown closes without asking
+
+
+@pytest.mark.unsaved_prompt
+def test_unsaved_work_follows_the_saved_session(qtbot, window, monkeypatch):
+    """No question after Open / Detect alone; a question once there is work;
+    none after the session is saved; again once the work changes."""
+    import numpy as np
+    from ecg.app import unsaved
+    asked = []
+    B = QtWidgets.QMessageBox.StandardButton
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question",
+                        staticmethod(lambda *a, **k: asked.append(a[2]) or B.Cancel))
+    rec = window.recording
+    rec.signal.filtered = np.zeros(10)
+    rec.signal.filepath = "x.mat"
+    assert window.confirm_discard("Quit") is True and not asked
+    rec.analysis.annotations = [{"t_start": 1.0, "t_end": 2.0, "label": "stim"}]
+    assert window.confirm_discard("Open another recording") is False
+    assert "x.mat" in asked[-1] and "opening another recording" in asked[-1]
+    unsaved.mark_saved(window.figures)                   # as after Save / restore
+    assert window.confirm_discard("Quit") is True and len(asked) == 1
+    rec.analysis.freq_band_preset = "Behar 2018"         # the LF band counts as work
+    assert window.confirm_discard("Quit") is False and len(asked) == 2
+    rec.analysis.annotations = []
+    unsaved.forget(window.figures)
+    rec.analysis.freq_band_preset = type(rec.analysis)().freq_band_preset
 
 
 def test_result_for_changed_peaks_is_dropped(qtbot, window):

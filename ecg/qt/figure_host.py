@@ -39,6 +39,7 @@ PLACEHOLDERS = {
     "intervals": "Click Measure intervals: PR, QRS and the other intervals of every beat "
                  "appear here.",
     "qtc_rr": "Click Measure intervals to see QTc against RR.",
+    "ivl_time": "Click Measure intervals to see PR and QRS through the recording.",
     "beat_dist": "Click Measure intervals to see the beat distributions.",
     "epochs": "Click Compute epochs: the metrics ticked above, window by window, through "
               "the recording.",
@@ -51,8 +52,6 @@ PLACEHOLDERS = {
     "arr_ribbon": "Click Classify events: the episodes appear here along the recording.",
     "arr_detail": "Select an event in the list to see the ECG around it.",
     "compare": "Set the segments above, then click Compare.",
-    "quality_time": "Click Analyze: each beat's correlation with the template, over time.",
-    "quality_hist": "Click Analyze to see the distribution.",
 }
 
 
@@ -418,9 +417,11 @@ class FigureHost:
         self.ui = UIState()
         self._slots: "dict[str, FigureSlot]" = _Slots()
         self._screen_charts: "dict[str, Callable[[Any], None]]" = {}
-        # cb_freq_band: no band-preset selector (Tk had none either), so
-        # get_freq_bands() keeps the Mouse Thireau bands.
+        # cb_freq_band: none; get_freq_bands() reads the preset kept in
+        # analysis.freq_band_preset, which the Rhythm & HRV tab's Bands
+        # selector sets (on_freq_band_preset shows a restored one there).
         self.cb_freq_band = None
+        self.on_freq_band_preset: "Optional[Callable[[str], None]]" = None
         # The run buttons the controllers hand to _start_async_result (which
         # ignores them: Qt's jobs disable the actions). Not None: a None
         # button means "no tab built" and stops the run.
@@ -503,6 +504,36 @@ class FigureHost:
         return self._slots[name]
 
     # ── Tk app methods PlotController / AnalysisController call ──
+    def _current_comparison(self) -> Any:
+        """The last Compare segments result for the main exports; None when
+        there is none, or the recording, its peaks, its intervals or the LF /
+        HF bands changed since (an export never writes a comparison of other
+        peaks)."""
+        from ecg.experimental.respiration import peaks_basis
+        a = self.analysis
+        res = getattr(a, "last_comparison", None)
+        if res is None:
+            return None
+        if a.last_comparison_basis != (self.signal.filepath,
+                                       peaks_basis(self.detection.rpeaks_ok)):
+            return None
+        if (a.results or {}).get("intervals") is not a.last_comparison_intervals:
+            return None
+        # Another LF / HF band chosen since: the run's LF, HF and LF/HF are
+        # of the other band.
+        try:
+            _vlf, lf, hf = self.analysis_ctrl.get_freq_bands()
+        except Exception:                    # bands not readable: kept as is
+            return res
+        for got, now in ((getattr(res, "lf_band", None), lf), (getattr(res, "hf_band", None), hf)):
+            if got is not None and now is not None and tuple(map(float, got)) != tuple(map(float, now)):
+                return None
+        return res
+
+    def _get_freq_bands(self) -> tuple:
+        """The (vlf, lf, hf) of the band preset chosen (Rhythm & HRV › Bands)."""
+        return self.analysis_ctrl.get_freq_bands()
+
     def _qtc_formula(self) -> str:
         return self.analysis.qtc_formula
 

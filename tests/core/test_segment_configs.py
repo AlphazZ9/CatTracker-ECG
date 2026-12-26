@@ -86,3 +86,101 @@ def test_marker_trains_and_choices():
                               "B": [5.0 + 10.0 * k for k in range(200)]})
     assert len(many) == 50 and sum(t.startswith("A") for t, _ in many) == 25
     assert sp.marker_choices({}) == []
+
+
+# ── the stim time found from an annotation or a marker (StimRule) ─────────
+
+ANNS = [{"t_start": 2400.0, "t_end": 2400.0, "label": "Stim"},
+        {"t_start": 1803.0, "t_end": 1803.0, "label": " stim "},
+        {"t_start": 100.0, "t_end": 160.0, "label": "Injection"},
+        {"t_start": "x", "label": "Stim"}, {"t_start": 50.0, "label": ""}]
+
+
+def test_annotation_onsets_group_labels_without_case_in_time_order():
+    occ = sp.annotation_onsets(ANNS)
+    assert set(occ) == {"stim", "injection"}
+    assert [t for _l, t in occ["stim"]] == [1803.0, 2400.0]
+
+
+def test_stim_choices_list_annotations_then_markers():
+    ch = sp.stim_choices(ANNS, {"DigMark": [300.0, 300.02, 900.0], "Empty": []})
+    texts = [c[0] for c in ch]
+    assert texts == ["Annotation  Injection  100.0 s", "Annotation  stim #1  1803.0 s",
+                     "Annotation  stim #2  2400.0 s", "DigMark  300.0 s  ×2",
+                     "DigMark  900.0 s"]
+    assert ch[2][2] == sp.StimRule("annotation", "stim", 2)
+    assert ch[4][1:] == (900.0, sp.StimRule("marker", "DigMark", 2))
+
+
+def test_find_stim_by_annotation_and_marker():
+    rule = sp.StimRule("annotation", "STIM", 1)
+    assert sp.find_stim(rule, ANNS, {}) == 1803.0
+    assert sp.find_stim(sp.StimRule("annotation", "Stim", 2), ANNS, {}) == 2400.0
+    assert sp.find_stim(sp.StimRule("annotation", "Stim", 3), ANNS, {}) is None
+    assert sp.find_stim(sp.StimRule("annotation", "Shock", 1), ANNS, {}) is None
+    mk = {"DigMark": [300.0, 300.02, 900.0]}
+    assert sp.find_stim(sp.StimRule("marker", "digmark", 2), [], mk) == 900.0
+    assert sp.find_stim(sp.StimRule("marker", "DigMark", 3), [], mk) is None
+    assert sp.describe_rule(sp.StimRule("annotation", "Stim", 2)) == \
+        "the 2nd “Stim” annotation"
+    assert sp.describe_rule(sp.StimRule("marker", "DigMark", 11)) == \
+        "the 11th train of marker DigMark"
+
+
+def test_a_configuration_keeps_its_stim_rule(tmp_path):
+    path = tmp_path / "t.json"
+    rule = sp.StimRule("annotation", "Stim", 1)
+    sp.save_template(sp.config_from_rows("c", [("Pre", 1503, 1803), ("Post", 1803, 2103)],
+                                         1803, rule), path)
+    (t,) = sp.user_templates(path)
+    assert t.stim == rule
+    # another mouse: its first Stim annotation at 2400 s
+    stim = sp.find_stim(t.stim, [{"t_start": 2400.0, "label": "Stim"}], {})
+    assert [(w.lo, w.hi) for w in sp.apply_config(t, stim, 4000)] == \
+        [(2100.0, 2400.0), (2400.0, 2700.0)]
+    # without a rule, and with an unreadable one: the windows still load
+    sp.save_template(sp.config_from_rows("d", [("Pre", 0, 10)], 10), path)
+    import json
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["templates"][0]["stim"] = {"kind": "??", "name": "x"}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    ts = {t.name: t for t in sp.user_templates(path)}
+    assert ts["c"].stim is None and ts["d"].stim is None and len(ts["c"].windows) == 2
+
+
+def test_stim_choices_list_a_stim_once():
+    # Annotations made by Suggest from channels… from the STIM SUB markers:
+    # the marker entries stand for them (found by channel in the next file).
+    mk = {"STIM SUB": [1800.3, 1800.35, 1936.3, 2000.0, 2000.05]}
+    anns = [{"t_start": 1800.3, "label": "STIM SUB (2 markers)"},
+            {"t_start": 1936.3, "label": "STIM SUB"},
+            {"t_start": 2000.0, "label": "STIM SUB (2 markers)"}]
+    ch = sp.stim_choices(anns, mk)
+    assert [c[0] for c in ch] == ["STIM SUB  1800.3 s  ×2", "STIM SUB  1936.3 s",
+                                  "STIM SUB  2000.0 s  ×2"]
+    assert ch[2][2] == sp.StimRule("marker", "STIM SUB", 3)
+    # An annotation named by the user stays; the train at its start goes.
+    anns = [{"t_start": 1936.3, "label": "Stim"}]
+    ch = sp.stim_choices(anns, mk)
+    assert [c[0] for c in ch] == ["Annotation  Stim  1936.3 s", "STIM SUB  1800.3 s  ×2",
+                                  "STIM SUB  2000.0 s  ×2"]
+    assert ch[2][2] == sp.StimRule("marker", "STIM SUB", 3)
+    # Saved annotation rules are still found.
+    assert sp.find_stim(sp.StimRule("annotation", "STIM SUB (2 markers)", 2),
+                        [{"t_start": 1800.3, "label": "STIM SUB (2 markers)"},
+                         {"t_start": 2000.0, "label": "STIM SUB (2 markers)"}], mk) == 2000.0
+
+
+def test_stim_choices_keep_an_annotation_of_one_marker_code():
+    mk = {"Keyboard": [100.0, 200.0]}
+    anns = [{"t_start": 200.0, "label": "Keyboard '2'"}]
+    ch = sp.stim_choices(anns, mk)
+    assert [c[0] for c in ch] == ["Annotation  Keyboard '2'  200.0 s", "Keyboard  100.0 s"]
+
+
+def test_stim_choices_drop_a_key_typed_at_another_channels_train():
+    # One Keyboard marker typed at the STIM train's onset: the stim is listed
+    # once, as the train; a lone key elsewhere stays.
+    mk = {"STIM": [600.0, 600.05, 600.1], "Keyboard": [600.2, 1200.0]}
+    ch = sp.stim_choices([], mk)
+    assert [c[0] for c in ch] == ["STIM  600.0 s  ×3", "Keyboard  1200.0 s"]

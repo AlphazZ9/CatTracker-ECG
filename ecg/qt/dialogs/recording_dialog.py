@@ -45,9 +45,10 @@ class RecordingDialog(QtWidgets.QDialog):
                                "'M_206') unless typed here; written to the group table.")
         form.addRow("Sex (M / F)", self.ed_sex)
         self.ed_project = QtWidgets.QLineEdit()
-        self.ed_project.setToolTip("A label for the whole study (many recordings): kept when "
-                                   "another file is opened; groups the cohort registry")
-        form.addRow("Project", self.ed_project)
+        self.ed_project.setToolTip("The experiment of this recording (the header's Experiment "
+                                   "button chooses one of the list): kept when another file "
+                                   "is opened; the Group tab builds a group from it")
+        form.addRow("Experiment", self.ed_project)
         form.addRow(QtWidgets.QLabel("<b>Notes</b> (this recording: drug, dose, time…)"))
         self.txt_notes = QtWidgets.QPlainTextEdit()
         self.txt_notes.setMinimumHeight(120)
@@ -107,8 +108,11 @@ class RecordingDialog(QtWidgets.QDialog):
             return
         notes = self.txt_notes.toPlainText().strip()
         self.win.figures.session.recording_notes = notes
-        if _DB_AVAILABLE:
-            set_notes(path, notes)
+        if _DB_AVAILABLE and set_notes(path, notes) is False:
+            # The text is kept in the box: Save can be tried again.
+            self.win.set_status("Notes not saved: the registry is locked or not writable. "
+                                "Try Save again.")
+            return
         self.win.session_dirty = True
         self.win.set_status("Notes saved ✓")
 

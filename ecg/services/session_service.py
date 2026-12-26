@@ -24,7 +24,6 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Optional
 
-import numpy as np
 import pandas as pd
 
 from ecg.core.analysis import migrate_legacy_results, signal_crop_info
@@ -147,7 +146,8 @@ def _breathing_edit(d: Any) -> "Optional[dict]":
         return None
     try:
         if d.get("op") in ("add", "remove"):
-            return {"op": str(d["op"]), "t": float(d["t"])}
+            return {"op": str(d["op"]), "t": float(d["t"]),
+                    **({"exact": True} if d.get("exact") else {})}
         if d.get("op") == "noise":
             return {"op": "noise", "t_start": float(d["t_start"]), "t_end": float(d["t_end"])}
     except (KeyError, TypeError, ValueError):
@@ -181,7 +181,7 @@ def breathing_from_session(state: dict) -> dict:
 
 
 def restore_bundle(state: dict, path: str,
-                   prepare: "Callable[[np.ndarray, Any, dict], dict]" = prepare_signal) -> dict:
+                   prepare: "Callable[..., dict]" = prepare_signal) -> dict:
     """Everything a saved session *state* restores, for the recording file
     *path*: reloads the raw signal (cropped as saved), prepares it again
     with *prepare* (default ecg.core.pipeline.prepare_signal) and the saved
@@ -208,12 +208,18 @@ def restore_bundle(state: dict, path: str,
     prep = FilterParams.from_dict(prep_raw) if isinstance(prep_raw, dict) else fp
 
     try:
-        sig_raw, detected_ch, _, detected_fs = load_mat_signal(path, prep.channel)
+        sig_raw, detected_ch, _, detected_fs = load_mat_signal(path, prep.channel,
+                                                               session_fs=fs)
     except Exception as exc:
         raise RuntimeError(f"Could not reload signal from {path}: {exc}") from exc
 
     if detected_fs is not None:
         fs = int(detected_fs)
+        fs_source = "file"
+    else:
+        # "session": saved before the source was, never confirmed (the app
+        # then took the rate of the file opened before).
+        fs_source = "entered" if state.get("fs_source") == "entered" else "session"
 
     # Apply the same time-crop the saved signal was prepared with
     i0 = int(prep.t_start * fs) if prep.t_start > 0 else 0
@@ -236,7 +242,7 @@ def restore_bundle(state: dict, path: str,
     # so the SG + Derivative candidates use the saved window.
     if isinstance(prep_raw, dict) and prep_raw.get("sg_window_ms") is not None:
         prepare_params["sg_window_ms"] = prep_raw["sg_window_ms"]
-    signal_bundle = apply_gaps(prepare(sig_raw, fs, prepare_params), gaps, fs)
+    signal_bundle = apply_gaps(prepare(sig_raw, fs, prepare_params, markers=markers), gaps, fs)
     # The analysis window the saved results were computed on -- not the
     # window entries, which may have been applied since without
     # re-running Analyze. Older sessions did not save it: the entries
@@ -257,11 +263,25 @@ def restore_bundle(state: dict, path: str,
     legacy_notes = migrate_legacy_results(results)
     for _note in legacy_notes:
         log.info("Session restore: %s", _note)
+    # A filter or a detector that failed this time: the peaks are not those
+    # of the saved results.
+    prepare_warning = signal_bundle.get("detector_warning")
+    # The polarity of the trace just prepared. A session saved while Auto
+    # and Wavelet could undo Invert signal gets its trace the other way up.
+    saved_inverted = bool(state.get("signal_inverted", False))
+    signal_inverted = bool(signal_bundle.get("inverted", saved_inverted))
+    turned_over = bool(prepare_params.get("invert_signal")
+                       and saved_inverted and not signal_inverted)
+    if turned_over:
+        legacy_notes = list(legacy_notes or []) + [
+            "Invert signal is now obeyed, the trace is the other way up: "
+            "check it, then Detect peaks and Analyze again"]
     epoch_raw    = state.get("epoch_df")
     rolling_raw  = state.get("rolling_hrv_df")
 
     return {
         "fs":               fs,
+        "fs_source":        fs_source,
         "n_samples":        n_samples,
         "detected_ch":      detected_ch,
         "signal_raw":       sig_raw,
@@ -283,7 +303,12 @@ def restore_bundle(state: dict, path: str,
         "thresh_frac":      float(state.get("threshold_frac", 0.5)),
         "manual_excluded":  set(int(x) for x in state.get("manual_excluded", [])),
         "manual_added":     set(int(x) for x in state.get("manual_added",    [])),
-        "signal_inverted":  bool(state.get("signal_inverted", False)),
+        "signal_inverted":  signal_inverted,
+        "trace_turned_over": turned_over,
+        "prepare_warning":  prepare_warning,
+        "prepare_failed":   bool(signal_bundle.get("prepare_failed")),
+        # None in a session saved before the choice.
+        "freq_band_preset": state.get("freq_band_preset"),
         "no_filter_mode":   bool(state.get("no_filter_mode",  fp.no_filter)),
         "verified_for_training": bool(state.get("verified_for_training", False)),
         "results":          results,

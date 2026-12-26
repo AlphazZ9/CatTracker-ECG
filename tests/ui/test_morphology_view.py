@@ -218,7 +218,7 @@ def _status_app(ivl, wave_template=None):
                           lbl_ivl_status=_Label())
     ctrl = AnalysisController(app)
     ctrl._analysis_window_label = lambda: ("", "")
-    ctrl._freq_status = lambda *a: ("", "")
+    ctrl._freq_status = lambda *a, **k: ("", "")
     ctrl._nonlin_status = lambda *a: ("", "")
     return app, ctrl
 
@@ -374,8 +374,12 @@ def test_qtc_rr_fit_says_its_points_are_rolling():
 def test_changing_n_puts_the_intervals_out_of_date():
     class _Ctrl:
         @staticmethod
-        def hrv_breaks(_pk=None):
+        def hrv_breaks(_pk=None, missed=True):
             return None
+
+        @staticmethod
+        def missed_breaks():
+            return np.array([], dtype=np.int64)
 
         @staticmethod
         def hrv_rr_bounds(quiet=True):

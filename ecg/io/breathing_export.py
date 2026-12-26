@@ -19,6 +19,9 @@ from typing import Any, Optional, Sequence
 import numpy as np
 import pandas as pd
 
+from ecg.core.analysis import (breathing_alias_text, breathing_band_text, mean_hr_bpm,
+                              rr_interval_series)
+from ecg.core.models import MouseECG
 from ecg.experimental import breath_hr as bh
 from ecg.experimental import respiration as resp
 
@@ -48,6 +51,25 @@ class BreathingExport:
         """(key, name, unit, value) of the summary (metric_table's
         breathing rows)."""
         return [(k, n, u, self.summary.get(k, float("nan"))) for k, n, u in SUMMARY_METRICS]
+
+
+def _mean_hr(rpeaks: "Optional[np.ndarray]", fs: float,
+             breaks: "Optional[np.ndarray]" = None,
+             rr_bounds: "Optional[tuple[float, float]]" = None) -> float:
+    """Mean heart rate (bpm) over the intervals HRV keeps, or NaN.
+
+    Only used to say whether the breathing is past half of it (Nyquist of a
+    series sampled once per beat); no result rests on it.
+    """
+    if rpeaks is None or len(rpeaks) < 4 or not np.isfinite(fs) or fs <= 0:
+        return float("nan")
+    try:
+        lo, hi = rr_bounds or (MouseECG.RR_MIN_MS, MouseECG.HRV_RR_MAX_DEFAULT_MS)
+        rr = rr_interval_series(np.asarray(rpeaks), float(fs), lo, hi, breaks=breaks)
+        return mean_hr_bpm(rr["rr_ms"][rr["valid"]])
+    except Exception as exc:            # never stops an export
+        log.debug("breathing export: mean heart rate not computed: %s", exc)
+        return float("nan")
 
 
 def breath_rows(res: "Optional[resp.Breaths]", review: "Optional[Sequence[dict]]",
@@ -108,13 +130,16 @@ def _settings_rows(settings: "Optional[dict]", edits: "Sequence[dict]",
 def build(res: "Optional[resp.Breaths]", review: "Sequence[dict]", settings: "Optional[dict]",
           edits: "Sequence[dict]", rpeaks: "Optional[np.ndarray]", fs: float,
           t0: float = 0.0, state: str = "up to date",
-          n_peaks: "Optional[int]" = None) -> "Optional[BreathingExport]":
+          n_peaks: "Optional[int]" = None, breaks: "Optional[np.ndarray]" = None,
+          rr_bounds: "Optional[tuple[float, float]]" = None,
+          bands: "Optional[Sequence]" = None) -> "Optional[BreathingExport]":
     """The export of breaths *res* (None without breaths). *review*: the
     exclusions (respiration.exclusions); *edits*: the user's annotations;
     *rpeaks* / *fs*: the R peaks, for the heart rate with the breathing (not
     given when *state* is not up to date: the breaths were found between
     other peaks). *n_peaks*: how many R peaks the breaths were found between
-    (default: those of *rpeaks*)."""
+    (default: those of *rpeaks*). *breaks* / *rr_bounds*: the RR intervals
+    HRV leaves out; *bands*: its (vlf, lf, hf), to say where the breathing is."""
     if res is None or not res.n:
         return None
     summary = resp.breath_metrics(res, review=review)
@@ -127,12 +152,29 @@ def build(res: "Optional[resp.Breaths]", review: "Sequence[dict]", settings: "Op
         notes.append("Found on earlier R peaks: run the Breathing tab again for the "
                      "current peaks. Heart rate with the breathing not given.")
     else:
+        cp = None
         try:
-            summary.update(bh.coupling_metrics(bh.coupling(res, rpeaks, float(fs), review)))
+            cp = bh.coupling(res, rpeaks, float(fs), review,
+                             breaks=breaks, rr_bounds=rr_bounds)
+            summary.update(bh.coupling_metrics(cp))
         except Exception as exc:        # the breaths still go out, without the coupling
             log.warning("breathing export: heart rate with the breathing not computed: %s", exc)
             summary.update(nan_coupling)
             notes.append(f"Heart rate with the breathing not computed: {exc}")
+        # Aliasing first: a folded-back peak is not in the band it looks to be in.
+        alias_note = breathing_alias_text(summary.get("br_rate"),
+                                          _mean_hr(rpeaks, fs, breaks, rr_bounds))
+        if alias_note:
+            notes.append(alias_note)
+        else:
+            band_note = breathing_band_text(summary.get("br_rate"), bands)
+            if band_note:
+                notes.append(band_note)
+        n_alias = int(getattr(cp, "hf_aliased", 0) or 0) if cp is not None else 0
+        if n_alias:
+            notes.append(f"HF power at the breathing rate: {n_alias} window(s) of "
+                         f"{bh.HF_WIN_S:.0f} s left out because the breathing was past half "
+                         "the heart rate there.")
     rows = breath_rows(res, review, t0)
     if n_peaks is None:
         n_peaks = len(rpeaks) if rpeaks is not None else 0
@@ -161,4 +203,28 @@ def from_app(app: Any) -> "Optional[BreathingExport]":
                and len(basis) == 2 and basis[0] else None)
     return build(res, resp.exclusions(an), getattr(an, "breathing_settings", None),
                  list(getattr(an, "breathing_edits", None) or []),
-                 app.detection.rpeaks_ok, float(app.signal.fs), t0, state, n_peaks)
+                 app.detection.rpeaks_ok, float(app.signal.fs), t0, state, n_peaks,
+                 **rr_options(app), bands=results_bands(app))
+
+
+def rr_options(app: Any) -> "dict[str, Any]":
+    """coupling's *breaks* and *rr_bounds*: the RR intervals HRV leaves out
+    in the recording open. Main thread only."""
+    ctrl = getattr(app, "analysis_ctrl", None)
+    if ctrl is None:
+        return {"breaks": None, "rr_bounds": None}
+    return {"breaks": ctrl.hrv_breaks(), "rr_bounds": ctrl.hrv_rr_bounds(quiet=True)}
+
+
+def rr_options_key(opts: "dict[str, Any]") -> tuple:
+    """rr_options as a comparable key."""
+    b = opts["breaks"]
+    return (None if b is None else np.asarray(b).tobytes(), opts["rr_bounds"])
+
+
+def results_bands(app: Any) -> "Optional[Sequence]":
+    """The (vlf, lf, hf) of the frequency HRV computed, or of the preset."""
+    fd = (getattr(app.analysis, "results", None) or {}).get("hrv_freq")
+    bands = (getattr(fd, "attrs", None) or {}).get("bands") if fd is not None else None
+    ctrl = getattr(app, "analysis_ctrl", None)
+    return bands or (ctrl.get_freq_bands() if ctrl is not None else None)

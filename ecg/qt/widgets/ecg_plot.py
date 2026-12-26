@@ -126,6 +126,7 @@ class EcgPlot(QtWidgets.QWidget):
         self._signal: "Optional[np.ndarray]" = None
         self._time: "Optional[np.ndarray]" = None
         self._regions: "list[pg.LinearRegionItem]" = []
+        self._places: "list[pg.LinearRegionItem]" = []
         self._annotations: list = []
         self._syncing = False
 
@@ -146,16 +147,15 @@ class EcgPlot(QtWidgets.QWidget):
         self.over_view.setFixedHeight(OVERVIEW_HEIGHT_PX)
         lay.addWidget(self.over_view)
         self.overview = self.over_view.addPlot(row=0, col=0)
-        # The RR / HR / Quality strip under the trace (the Tk detail_rrhr
-        # panel): each beat's RR and HR at its second peak, and its template
-        # correlation, on the trace's time axis.
+        # The RR / HR strip under the trace (the Tk detail_rrhr panel): each
+        # beat's RR and HR at its second peak, on the trace's time axis.
         # One time axis for the whole stack (the trace's): the lanes under it
         # share it instead of repeating it, which also spares three axes to
         # repaint on every move of the view.
         self.strip = []
         # Short titles, small: a lane is ~60 px high and the full ones ran
         # into each other.
-        for r, label in ((1, "RR ms"), (2, "HR bpm"), (3, "Corr.")):
+        for r, label in ((1, "RR ms"), (2, "HR bpm")):
             p = self.view.addPlot(row=r, col=0)
             p.setXLink(self.detail)
             p.setMouseEnabled(x=False, y=False)
@@ -168,15 +168,13 @@ class EcgPlot(QtWidgets.QWidget):
             p.setMaximumHeight(STRIP_MAX_PX)
             self.view.ci.layout.setRowStretchFactor(r, 1)
             self.strip.append(p)
-        self.rr_curve, self.hr_curve, self.q_curve = (
-            pg.PlotDataItem(symbol="o", symbolSize=3) for _ in range(3))
-        for p, c in zip(self.strip, (self.rr_curve, self.hr_curve, self.q_curve)):
+        self.rr_curve, self.hr_curve = (
+            pg.PlotDataItem(symbol="o", symbolSize=3) for _ in range(2))
+        for p, c in zip(self.strip, (self.rr_curve, self.hr_curve)):
             p.addItem(c)
             # On the plot, not the curve: PlotItem.addItem gives each curve
             # the plot's own (default: off) clip and downsampling settings.
             p.setClipToView(True)
-        self.q_line = pg.InfiniteLine(pos=0.90, angle=0, movable=False)  # the 0.90 corr. line
-        self.strip[2].addItem(self.q_line)
         self._rr = None
         # Grid: on the trace only (chart_style: opaque, major ticks). The
         # former translucent grid with its minor lines, on all five plots,
@@ -367,17 +365,17 @@ class EcgPlot(QtWidgets.QWidget):
         self._peak_span = (a, b)
 
     def set_strip_visible(self, on: bool) -> None:
-        """Show / hide the RR / HR / Quality lanes."""
+        """Show / hide the RR / HR lanes."""
         self._strip_on = bool(on)
         self._layout_strip()
 
     def _layout_strip(self) -> None:
-        """The lanes shown (Quality gives way in a short window, so the trace
+        """The lanes shown (HR gives way in a short window, so the trace
         keeps its height) and the time axis at the bottom of the stack: the
         trace's, or the last lane's."""
         on = getattr(self, "_strip_on", True)
         compact = self.height() < COMPACT_HEIGHT_PX
-        shown = [on, on, on and not compact]
+        shown = [on, on and not compact]
         for p, vis in zip(self.strip, shown):
             p.setVisible(vis)
             # A hidden item keeps its place in a graphics layout: none then.
@@ -411,12 +409,10 @@ class EcgPlot(QtWidgets.QWidget):
         if (ev.size().height() < COMPACT_HEIGHT_PX) != (ev.oldSize().height() < COMPACT_HEIGHT_PX):
             self._layout_strip()
 
-    def set_beats(self, peaks: "Optional[np.ndarray]", quality_t: "Optional[np.ndarray]" = None,
-                  quality: "Optional[np.ndarray]" = None) -> None:
-        """The strip: RR and HR of *peaks* (sample indices), and the beat
-        quality *quality* at the times *quality_t* (s)."""
+    def set_beats(self, peaks: "Optional[np.ndarray]") -> None:
+        """The strip: RR and HR of *peaks* (sample indices)."""
         if self._signal is None or peaks is None or len(peaks) < 2:
-            for c in (self.rr_curve, self.hr_curve, self.q_curve, self.hr_over):
+            for c in (self.rr_curve, self.hr_curve, self.hr_over):
                 c.setData([], [])
             self._rr = None
             self._show_overview_hr(False)
@@ -429,10 +425,6 @@ class EcgPlot(QtWidgets.QWidget):
         self.hr_curve.setData(rr_t, self._rr[2])
         self.hr_over.setData(rr_t, _running_median(self._rr[2], HR_SMOOTH_BEATS))
         self._show_overview_hr(True)
-        if quality_t is not None and quality is not None and len(quality):
-            self.q_curve.setData(np.asarray(quality_t, float), np.asarray(quality, float))
-        else:
-            self.q_curve.setData([], [])
         self._fit_strip()
 
     def _show_overview_hr(self, on: bool) -> None:
@@ -488,16 +480,6 @@ class EcgPlot(QtWidgets.QWidget):
             half *= 1.08
             p.setYRange(c - half, c + half, padding=0)
             few_ticks(p.getAxis("left"), c - half, c + half, 2)
-        # Quality (template correlation, up to 1): from a little under the
-        # lowest beat in view, at most 0.85, so the 0.90 line and the beats
-        # near 1 are both readable.
-        q_t, q = self.q_curve.getData()
-        lo = 0.85
-        if q_t is not None and len(q_t):
-            inside = (q_t >= t0) & (q_t <= t1) & np.isfinite(q)
-            if inside.any():
-                lo = min(lo, float(np.min(q[inside])) - 0.03)
-        self.strip[2].setYRange(max(-1.0, lo), 1.01, padding=0)
 
     def set_unconfirmed(self, peaks: "Optional[np.ndarray]") -> None:
         """Circle the beats Check agreement found unconfirmed (sample indices)."""
@@ -520,6 +502,30 @@ class EcgPlot(QtWidgets.QWidget):
             item.setZValue(-10)
             self.detail.addItem(item)
             self._regions.append(item)
+
+    def set_quality_places(self, places: "list[tuple[float, float]]") -> None:
+        """Shade the artifacts of the quality panel ((t_start, t_end) in s),
+        behind the trace: an isolated spike gets a few ms either side, so it
+        stays visible at any zoom."""
+        for r in self._places:
+            self.detail.removeItem(r)
+        self._places = []
+        p = theme.current()
+        for t0, t1 in places or []:
+            pad = max(0.0, 0.004 - (t1 - t0) / 2)
+            item = pg.LinearRegionItem(values=(float(t0) - pad, float(t1) + pad), movable=False,
+                                       brush=pg.mkBrush(_alpha(p.ORANGE, 60)),
+                                       pen=pg.mkPen(None))
+            item.setZValue(-9)
+            self.detail.addItem(item)
+            self._places.append(item)
+
+    def show_time(self, t: float) -> None:
+        """Centre the view on *t* (s), keeping its width."""
+        t0, t1 = self.window()
+        half = max((t1 - t0) / 2, 0.5)
+        lo = max(0.0, float(t) - half)
+        self.set_window(lo, lo + 2 * half)
 
     def set_annotations(self, annotations: "list[dict]") -> None:
         """Shade the annotated periods ({t_start, t_end, label, color}) in
@@ -574,6 +580,7 @@ class EcgPlot(QtWidgets.QWidget):
         self.set_unconfirmed(None)
         self.set_beats(None)
         self.set_noise_regions([])
+        self.set_quality_places([])
 
     # ── window ──────────────────────────────────────────────
     def window(self) -> "tuple[float, float]":
@@ -1011,12 +1018,10 @@ class EcgPlot(QtWidgets.QWidget):
         self._clip_peaks(force=True)
         for plot in self.strip:
             style_plot(plot, p, grid=False)
-        for c, col in ((self.rr_curve, p.plot_rr), (self.hr_curve, p.RED),
-                       (self.q_curve, p.GREEN)):
+        for c, col in ((self.rr_curve, p.plot_rr), (self.hr_curve, p.RED)):
             c.setPen(pg.mkPen(col, width=1))
             c.setSymbolBrush(pg.mkBrush(col))
             c.setSymbolPen(pg.mkPen(None))
-        self.q_line.setPen(pg.mkPen(p.MUTED, width=0.8, style=QtCore.Qt.PenStyle.DashLine))
         self.band.setBrush(pg.mkBrush(_alpha(p.TEXT, 28)))
         for line in self.band.lines:
             line.setPen(pg.mkPen(p.TEXT, width=2))

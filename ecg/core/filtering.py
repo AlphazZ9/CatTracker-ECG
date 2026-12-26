@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 from scipy.signal import butter, filtfilt, iirnotch, sosfiltfilt
@@ -64,7 +64,8 @@ def bandpass(
     return sosfiltfilt(sos, signal)
 
 
-def filter_description(params: "Optional[dict]", fs: "Optional[float]" = None) -> str:
+def filter_description(params: "Optional[dict]", fs: "Optional[float]" = None,
+                       failed: "Sequence[str]" = ()) -> str:
     """What the preview pipeline (SignalController.compute_preview_bundle)
     applies for *params* (FilterParams.to_dict() keys: no_filter, lp / hp
     = band-pass low / high cut-off in Hz, notch, clean_method) -- recorded
@@ -73,7 +74,10 @@ def filter_description(params: "Optional[dict]", fs: "Optional[float]" = None) -
 
     With *fs* the band-pass is the one ``bandpass`` really applies: cut-offs
     clipped to [NORM_FLOOR, NORM_CEIL] × Nyquist are stated as clipped, and a
-    degenerate band as skipped."""
+    degenerate band as skipped.
+
+    *failed*: the steps that raised and were left out ("band-pass", "notch",
+    "ecg_clean"), stated as not applied."""
     p = params or {}
     if p.get("no_filter", False):
         return "none (raw signal, z-score normalised)"
@@ -94,9 +98,14 @@ def filter_description(params: "Optional[dict]", fs: "Optional[float]" = None) -
             parts = [text]
     except (TypeError, ValueError, ZeroDivisionError):
         parts = ["Butterworth band-pass (order 3, zero-phase)"]
+    if "band-pass" in failed:
+        parts = ["band-pass not applied (failed)"]
     if p.get("notch", p.get("notch_filter", False)):
-        parts.append("50 Hz notch (Q = 30)")
-    parts.append(f"NeuroKit2 ecg_clean ({p.get('clean_method', 'neurokit')})")
+        parts.append("50 Hz notch " + ("not applied (failed)" if "notch" in failed else "(Q = 30)"))
+    method = p.get("clean_method", "neurokit")
+    if method != "none":
+        parts.append(f"NeuroKit2 ecg_clean ({method})"
+                     + (" not applied (failed)" if "ecg_clean" in failed else ""))
     return " + ".join(parts)
 
 
@@ -137,6 +146,83 @@ def normalize(signal: np.ndarray) -> np.ndarray:
         log.warning("normalize: signal std ≈ 0 — returning unchanged")
         return signal
     return (signal - signal.mean()) / std
+
+
+
+# The high-pass the waves are delineated on when the detection signal is
+# filtered (baseline wander only): NeuroKit's ecg_clean adds a 20 ms moving
+# average and Pan-Tompkins / Elgendi keep 5-20 Hz (PR 35 -> 24 ms on 15 -
+# STIM OPTO DMX), and even a 500 Hz low-pass smooths the 1-sample notches of
+# a fragmented mouse QRS (PR 35 -> 39 ms there). No low-pass.
+DELINEATION_HIGHPASS_HZ: float = 0.5
+
+
+def delineation_signal(
+    raw: "Optional[np.ndarray]",
+    filtered: np.ndarray,
+    fs: float,
+    no_filter_mode: bool,
+    rpeaks: "Optional[np.ndarray]" = None,
+    notch_on: bool = False,
+) -> "tuple[np.ndarray, str]":
+    """(signal, description) the P / QRS / T landmarks are measured on.
+
+    The detection signal itself when it is unfiltered (no-filter mode).
+    Otherwise the raw signal high-passed at ``DELINEATION_HIGHPASS_HZ`` (plus the
+    notch when the detection used one), normalised and given the polarity of
+    the detection signal at its R peaks: the filters that help find R peaks
+    reshape the waves around them. The detection signal when there is no raw
+    signal of the same length."""
+    if no_filter_mode or raw is None or len(raw) != len(filtered):
+        return filtered, ("detection signal (unfiltered)" if no_filter_mode
+                          else "detection signal (filtered)")
+    sig = np.asarray(raw, dtype=float)
+    sig = np.where(np.isfinite(sig), sig, 0.0)
+    # Not ``bandpass``: its low-pass would smooth the QRS notches; a
+    # high-pass alone keeps the waves' shape.
+    from scipy.signal import butter as _butter, sosfiltfilt
+    lo = DELINEATION_HIGHPASS_HZ
+    sig = sosfiltfilt(_butter(2, lo, btype="high", fs=fs, output="sos"), sig)
+    desc = f"raw signal, high-pass {lo:g} Hz"
+    if notch_on:
+        try:
+            sig = notch(sig, fs)
+            desc += " + 50 Hz notch"
+        except ValueError as exc:
+            log.warning("delineation notch skipped: %s", exc)
+    sig = normalize(sig)
+    rp = np.asarray(rpeaks if rpeaks is not None else [], dtype=int)
+    rp = rp[(rp >= 0) & (rp < len(sig))]
+    if len(rp):
+        same = np.sign(np.median(sig[rp])) == np.sign(np.median(filtered[rp]))
+    else:
+        same = float(np.dot(sig, filtered)) >= 0
+    if not same:
+        sig = -sig
+    return sig, desc + " (not the detection filters)"
+
+
+def delineation_scale(raw: "Optional[np.ndarray]", sig: np.ndarray,
+                      rpeaks: "Optional[np.ndarray]" = None) -> float:
+    """Factor from the normalised delineation signal *sig* back to the raw
+    signal's units: the least-squares gain of the raw signal (high-passed
+    as *sig* is, so baseline drift does not weigh) on *sig* around the R
+    peaks, sign dropped. 1.0 when there is no raw signal of that length."""
+    if raw is None or len(raw) != len(sig):
+        return 1.0
+    x = np.asarray(raw, dtype=float)
+    x = np.where(np.isfinite(x), x, 0.0)
+    rp = np.asarray(rpeaks if rpeaks is not None else [], dtype=int)
+    if len(rp):
+        h = 40                                   # samples around each R
+        idx = (rp[:, None] + np.arange(-h, h + 1)[None, :]).ravel()
+        idx = idx[(idx >= 0) & (idx < len(x))]
+    else:
+        idx = np.arange(len(x))
+    a, b = x[idx] - np.mean(x[idx]), np.asarray(sig, dtype=float)[idx]
+    b = b - np.mean(b)
+    den = float(np.dot(b, b))
+    return abs(float(np.dot(a, b)) / den) if den > 0 else 1.0
 
 
 # ════════════════════════════════════════════════════════════

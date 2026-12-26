@@ -28,6 +28,7 @@ class FilterWidgetHost(Protocol):
     ent_minrr: Any
     sl_thr: Any
     sw_artifact: Any
+    sw_stim_artifacts: Any
     sw_epoch: Any
     sw_invert_signal: Any
     cb_det_method: Any
@@ -67,7 +68,8 @@ class MouseECG:
     # (~120 ms at 500 bpm).  Normal vagal RR swings in mice are only 5–10 ms,
     # so pNN50 is near 0 % for virtually every healthy mouse.
     # pNN6 (6 ms ≈ 5 % of mean RR) is the mouse-appropriate threshold.
-    # Reference: Thireau et al. 2008, Am J Physiol 294:H977.
+    # HRV in mice: Thireau et al. 2008, Exp Physiol 93(1):83-94. The 6 ms
+    # itself is this app's choice; it was not checked in that article.
     PNN_THRESHOLD: int = 6       # ms  — use for nk.hrv_time and manual pNN calc
 
     # ── Bandpass filter ─────────────────────────────────────
@@ -119,10 +121,18 @@ class MouseECG:
     # Full mouse P-QRS-T spans ~60–120 ms → ±100 ms window captures it safely
     BEAT_HALF_WIN_S: float = 0.10    # seconds  (±100 ms)
 
-    # ── HRV frequency bands (rodent, Thireau 2008) ──────────
+    # ── HRV frequency bands (mouse) ─────────────────────────
+    # LF from 0.15 Hz is the user's choice (from 0.4 Hz up to 6.5; both are
+    # offered, see FREQ_BAND_PRESETS). Behar et al. 2018 (PMC6083004) find the
+    # VLF / LF limit at 0.152 Hz in conscious mice, with LF centred on 0.34 Hz.
+    # Baudrie et al. 2007 (Am J Physiol Regul Integr Comp Physiol
+    # 292:R904-R912): 0.15-0.6 Hz (blood pressure) and 2.5-5 Hz (RR).
+    # Articles that cite Thireau et al. 2008 (Exp Physiol 93(1):83-94) use LF
+    # 0.15-1.5 and HF 1.5-5 Hz, and one (doi:10.3389/fphys.2012.00456) notes
+    # that others use 0.4-1.5 Hz for LF.
     # Mouse respiratory rate ≈ 2–4 Hz → HF band extends to 5 Hz
-    VLF: tuple = (0.00, 0.40)    # Hz
-    LF:  tuple = (0.40, 1.50)    # Hz
+    VLF: tuple = (0.00, 0.15)    # Hz
+    LF:  tuple = (0.15, 1.50)    # Hz
     HF:  tuple = (1.50, 5.00)    # Hz
     PSD_XLIM:        float = 5.0   # Hz  — x-axis limit for PSD plot
     PSD_INTERP_FS:   float = 20.0  # Hz  — fixed interpolation rate (Nyquist >> 5 Hz)
@@ -150,16 +160,37 @@ class MouseECG:
     # little VLF smoothing; a long one fabricates a ramp that swamps LF/HF.
     # Spectral HRV is therefore WITHHELD (not computed) when either the
     # longest run of consecutive excluded intervals exceeds
-    # SPECTRAL_MAX_GAP_S -- 2 s is ~1 cycle of the 0.4 Hz LF floor and
+    # SPECTRAL_MAX_GAP_S -- 2 s is ~1 cycle at 0.4 Hz and
     # ~16 mouse beats -- or excluded time exceeds this fraction of the
     # analysed span.
+    # LF is said to be uncertain on less than 10 periods of its lower bound
+    # (Task Force 1996). Comment only: the values are kept.
+    LF_MIN_PERIODS:             float = 10.0
+    # RMSSD is said to be limited by the sampling rate when placing R to the
+    # sample raises it by more than this. Comment only: the value is kept.
+    RMSSD_MAX_SAMPLING_EXCESS:  float = 0.05
     SPECTRAL_MAX_GAP_S:         float = 2.0    # s
     SPECTRAL_MAX_EXCLUDED_FRAC: float = 0.05   # 5 % of the analysed span
 
     FREQ_BAND_PRESETS: "list[tuple[str, tuple[float, float], tuple[float, float], tuple[float, float]]]" = [
-        ("Mouse Thireau (default)", (0.00, 0.40), (0.40, 1.50), (1.50, 5.00)),
+        ("LF 0.15–1.5 Hz (default)", (0.00, 0.15), (0.15, 1.50), (1.50, 5.00)),
+        ("LF 0.4–1.5 Hz", (0.00, 0.40), (0.40, 1.50), (1.50, 5.00)),
         ("Mouse LF/HF custom", (0.00, 0.40), (0.40, 2.00), (2.00, 5.00)),
+        # Behar et al. 2018 (Front Physiol 9:1001, PMC6083004) fit the band
+        # limits to the RR spectra of 8 conscious C57BL/6 mice instead of
+        # taking them from articles: VLF/LF at 0.152 Hz, LF/HF at 1.240 Hz
+        # and the top of HF at 3.471 Hz (their HF mean sits at ~2.5 Hz, in
+        # the 60-220 breaths/min range). Their VLF also starts at 0.0056 Hz,
+        # but only because they used 3-min windows -- a window length, not a
+        # physiological limit -- so VLF starts at 0 here like the others.
+        # The only preset whose numbers were measured rather than cited.
+        ("Behar 2018 mouse (measured)", (0.00, 0.152), (0.152, 1.240), (1.240, 3.471)),
     ]
+    # The presets offered on the Rhythm & HRV page. The first two differ only
+    # in where LF starts (articles use both, see LF above); the Behar preset
+    # moves HF as well, so values from it are not comparable with the others.
+    FREQ_BAND_CHOICES: "tuple[str, ...]" = ("LF 0.15–1.5 Hz (default)", "LF 0.4–1.5 Hz",
+                                            "Behar 2018 mouse (measured)")
 
     # ── ECG interval reference ranges (adult mouse, ms) ─────
     # Normal ranges: typical values in healthy adult mice
@@ -172,7 +203,7 @@ class MouseECG:
     # Values outside these are physiologically impossible in mice;
     # they indicate delineation failures and are replaced with NaN.
     # Set at ~2× the normal range to allow for outlier beats.
-    # Reference: Gehrmann 2000, Mitchell 1998, Thireau 2008.
+    # Working bounds of this app, not limits taken from an article.
     PR_ABS_MIN:  float = 10.0   # ms  (< 10 ms = not physically possible)
     PR_ABS_MAX:  float = 80.0   # ms  (> 80 ms = delineation failure)
     QRS_ABS_MIN: float =  3.0   # ms  (< 3 ms  = noise / artefact)
@@ -192,12 +223,21 @@ class MouseECG:
 
 
 # QTc correction formulas (computed by ecg.core.analysis.compute_qtc), in
-# selector order; the first is the default. Mitchell et al. 1998 (Am J
-# Physiol 274:H747) is Bazett normalised to a 100 ms mouse RR rather than
-# to a 1 s human RR. Bazett/Fridericia are kept for comparison with
-# human-calibrated studies. The QT–RR relation is weak in mice, so the
-# uncorrected QT should always be reported alongside any QTc.
+# selector order; the first is the default. "none" is the default because
+# the mouse QT–RR relation does not support a correction: Roussel et al.
+# 2016 (J Pharmacol Toxicol Methods 77:66) fitted 22 QT–RR series and found
+# 12 positive, 6 negative and 4 non-significant slopes, so a formula with
+# one fixed exponent is as likely to add a rate dependence as to remove
+# one. Mice also raise their heart rate by 30–40 %, against ~300 % in man,
+# so the range a correction would span is narrow to begin with. The three
+# formulas are kept for studies that report a QTc: with any of them chosen,
+# read the QTc–RR panel, which says whether the correction did what it
+# claims. Mitchell et al. 1998 (Am J Physiol 274:H747) is Bazett normalised
+# to a 100 ms mouse RR rather than to a 1 s human RR; Bazett/Fridericia are
+# human-calibrated. The uncorrected QT should always be reported alongside
+# any QTc.
 QTC_FORMULA_LABELS = {
+    "none":       "None (raw QT, mouse default)",
     "mitchell":   "Mitchell (QT/√(RR/100))",
     "bazett":     "Bazett (QT/√RR, human)",
     "fridericia": "Fridericia (QT/∛RR, human)",
@@ -229,7 +269,7 @@ QT_NOT_REPORTED_TEXT: str = (
 # plot and export while QT_REPORTED is False. RR_ensemble_ms is the RR the
 # QTc of a rolling-median row was corrected with.
 QT_COLUMNS: "tuple[str, ...]" = ("QT_ms", "QTc_ms", "T_peak_s", "T_peak_ms", "T_offset_s",
-                                 "T_offset_ms", "RR_ensemble_ms", "RR_prev_ms")
+                                 "T_offset_ms", "RR_ensemble_ms", "RR_prev_ms", "T_amp")
 
 
 def reported_interval_columns(columns) -> "list[str]":
@@ -252,7 +292,13 @@ def reported_intervals(df):
 
 def normalize_qtc_formula(value: object) -> str:
     """Return a supported QTc formula key from a key, a current or legacy
-    selector label; old/unknown values default to Mitchell."""
+    selector label; old/unknown values default to Mitchell.
+
+    Mitchell, not the current default "none", on purpose: a value stored by
+    an older version was written when every QTc was corrected, so a restored
+    session reproduces the QTc it showed. "none" is what a *new* analysis
+    starts from (``ecg.ui.state``, ``compute_qtc``, ``run_full_analysis``).
+    """
     formula = str(value).strip().lower()
     for key, label in QTC_FORMULA_LABELS.items():
         if formula == key or formula == label.lower():
@@ -286,6 +332,16 @@ def _max_rr_from(v: Any) -> float:
     return f if f > 0 and f == f else MouseECG.HRV_RR_MAX_DEFAULT_MS
 
 
+def _clean_method_from(d: dict) -> str:
+    """The stored cleaning. "neurokit" stored with Filtering off is the old
+    default, never applied: it does not come back when Filtering is turned
+    on. Stored with Filtering on (or missing there: older still), it is what
+    the peaks were detected with."""
+    stored = str(d.get("clean_method", "neurokit"))
+    unused = bool(d.get("no_filter", True))
+    return "none" if unused and stored == "neurokit" else stored
+
+
 @dataclasses.dataclass
 class FilterParams:
     """Canonical schema for all parameters that _prepare_signal consumes.
@@ -307,7 +363,10 @@ class FilterParams:
     lp:           float = MouseECG.BP_LO_HZ
     hp:           float = MouseECG.BP_HI_HZ
     notch_filter: bool  = False   # OFF by default — use no-filter mode
-    clean_method: str   = "neurokit"
+    # "none", or a NeuroKit2 ecg_clean method. Those are made for human ECG
+    # ("neurokit": a 20 ms moving average, longer than a mouse QRS) and put
+    # the peaks of Filtering ON on other waves.
+    clean_method: str   = "none"
     no_filter:    bool  = True
     min_rr_ms:        float = MouseECG.MIN_RR_MS
     # Upper RR bound for HRV: intervals longer than this are excluded (not
@@ -317,6 +376,9 @@ class FilterParams:
     peak_distance_ms: float = MouseECG.PEAK_DISTANCE_MS
     thresh:           float = 0.5
     artifact_correction: bool = False   # OFF by default — use manual review instead
+    # Peaks on a stimulation pulse without a beat's shape are dropped
+    # (ecg.core.stim_artifacts). OFF by default.
+    stim_artifacts: bool = False
     # Time course: cheap views (Epochs, Sliding, Autonomic) computed when
     # shown, epochs after a core analysis run alone. On by default (from
     # Tom ECG Analysis 6.3, P2-3).
@@ -364,13 +426,14 @@ class FilterParams:
             lp           = float(d.get("lp",            MouseECG.BP_LO_HZ)),
             hp           = float(d.get("hp",            MouseECG.BP_HI_HZ)),
             notch_filter = bool( notch_val),
-            clean_method = str(  d.get("clean_method",  "neurokit")),
+            clean_method = _clean_method_from(d),
             no_filter    = bool( d.get("no_filter",     True)),
             min_rr_ms        = float(d.get("min_rr_ms",         MouseECG.MIN_RR_MS)),
             max_rr_ms        = _max_rr_from(d.get("max_rr_ms")),
             peak_distance_ms = float(d.get("peak_distance_ms",  MouseECG.PEAK_DISTANCE_MS)),
             thresh           = float(d.get("thresh",            0.5)),
             artifact_correction = bool(d.get("artifact_correction", False)),
+            stim_artifacts = bool(d.get("stim_artifacts", False)),
             auto_epochs  = bool( d.get("auto_epochs",   True)),
             invert_signal = bool(d.get("invert_signal",  False)),
             detection_method = str(d.get("detection_method", "auto")),
@@ -400,6 +463,8 @@ class FilterParams:
             peak_distance_ms = float(getattr(app, '_peak_distance_ms', MouseECG.PEAK_DISTANCE_MS)),
             thresh           = float(app.sl_thr.get()),  # type: ignore[union-attr]
             artifact_correction = bool(app.sw_artifact.get()),
+            stim_artifacts = (bool(app.sw_stim_artifacts.get())
+                              if getattr(app, "sw_stim_artifacts", None) is not None else False),
             auto_epochs  = bool(app.sw_epoch.get()),
             invert_signal = bool(app.sw_invert_signal.get()) if app.sw_invert_signal is not None else False,  # type: ignore[union-attr]
             detection_method = (app.cb_det_method.get()

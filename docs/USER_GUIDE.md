@@ -111,19 +111,39 @@ tooltip.
 
 Click **Open** and pick a Spike2 `.smr` file or a MATLAB `.mat` file —
 legacy v5/v6 or v7.3/HDF5 (Spike2 exports), both are handled automatically,
-including sampling-rate detection. No channel name is assumed: the first
-time a file is opened, the app lists its channels and asks which one to
-analyse. The analysable ones can be picked (with their rate and duration;
-the one that looks like an ECG is marked and selected first, or the channel
-chosen last when the file has it); the others are greyed out with the
-reason (an empty input that only shows a few ADC steps of noise, a flat
-channel, under 5 s). A file with a single analysable channel takes it
-without asking, and a restored session keeps its own channel. To skip the
-question, tick **Open the most ECG-like channel directly** in Settings
-(Signal): the channel that looks like an ECG then opens at once (the list is
-still shown when none does). **Choose channel…** on the Recording sheet
-loads another channel of the open file (its peaks and results are cleared,
-after a confirmation). The signal appears as soon as the channel is chosen, as read from the file
+including sampling-rate detection. No channel name is assumed: the channel
+that looks most like an ECG opens at once, and the list of channels is shown
+only when none does (or when **Open the most ECG-like channel directly** is
+unticked in Settings › Signal). In the list the analysable channels can be
+picked (with their rate and duration; the one that looks like an ECG is
+marked and selected first, or the channel chosen last when the file has it);
+the others are greyed out with the reason (an empty input that only shows a
+few ADC steps of noise, a flat channel, under 5 s). A file with a single
+analysable channel takes it without asking, and a restored session keeps its
+own channel. **Open ▾ › Change channel…** (or **Choose channel…** on the
+Recording sheet) loads another channel of the open file (its peaks and
+results are cleared, after a confirmation).
+
+**The experiment of the recording.** Once the file is loaded the app asks
+which experiment it is part of (in the channel window when that one is
+shown: one window, not two): one of the experiments of this computer (the
+last used first), a new one (a name and a date), or none (an isolated
+recording). The experiment shows in the header (**Experiment: …**, click it
+to change) and is the Recording sheet's **Experiment**; Save session keeps
+it, a restored session brings it back without asking, and the Group tab's
+**From an experiment…** builds the group from its saved sessions. In the
+dialog each experiment can be **Rename**d (its saved sessions follow) or
+**Delete**d from the list (its sessions keep their name). The app writes no
+result file on its own: each result is saved from its tab.
+
+**Work not saved.** Opening another recording (Open, a recent file) or
+closing the window first asks **Save the session?** when the recording has
+work that is not in its saved session: peaks added or removed by hand,
+annotations, noisy regions, breaths corrected, the Compare segments setup,
+the Recording sheet, the LF band or results. Open and Detect peaks alone do
+not count, nor a recomputation after a restore.
+
+The signal appears as soon as the channel is chosen, as read from the file
 (**Raw** is selected above the trace); **Detect peaks** then filters it and
 finds the beats. **Settings…** (header **More**) holds the channel and the
 sampling rate (editable if auto-detection guesses wrong), and the
@@ -368,8 +388,10 @@ the others, and the last status line says what is up to date and what is not
 ("Analyze all done: 6/6 up to date (12 s)"). While the chain runs the button
 reads **Stop**: it stops after the step under way, whose result is kept. The
 tab you are on does not change. **Settings › Analyze all includes** leaves out
-Intervals or Breathing for a quicker run (kept for the next runs); each tab's
-own button still computes its module alone. While
+Intervals or Breathing for a quicker run (kept for the next runs), and **Save
+the session when Analyze all ends** (off by default) saves the session once
+every step has run (not when it was stopped); each tab's own button still
+computes its module alone. While
 Frequency and Non-linear are still running, Rhythm & HRV and the Report tab say
 **computing**, and an export first asks whether to wait: if you go on, the Excel
 Cover, the Prism notes, the PDF footer and the text report name what is missing.
@@ -458,7 +480,7 @@ HRV_Frequency sheets and Prism, and the PSD title flags it. In the raw
 elsewhere), `HRV_LFpeak (Hz)`.
 
 **RR distribution (valid intervals)**, at the bottom: the RR statistics (count,
-mean, SD, quartiles, excluded; **Copy for Excel**) beside their histogram.
+mean, SD, quartiles, excluded; **Copy table**) beside their histogram.
 **Show the text tables** (below it) gives the raw time-domain, frequency-domain
 and non-linear values side by side (right click a table: *Copy as table* for
 Excel).
@@ -964,7 +986,7 @@ Choose the **Event-locked** tab of Time course.
    event, the onset, HR Δ, CSI and CPI pre → post and whether it is valid.
    **Every series and the within-recording test** opens the full list: pre, post
    and delta for HR, D, SD1, SD2, CSI, CPI (and LF / HF), and the Wilcoxon;
-   **📋 Copy for Excel** copies one row per event. An
+   **📋 Copy table** copies one row per event. An
    event is **valid** when **no other annotation starts inside its pre or
    post window or at its onset** (the paper's minimum duration per
    condition; every annotation counts, also those the Events filter leaves
@@ -981,7 +1003,7 @@ Choose the **Event-locked** tab of Time course.
    not population inference. **p** is the test's p (exact for small
    samples), **p(z)** the normal p of the z shown (MATLAB `signrank`'s
    approximate p); near 0.05 they can disagree.
-6. **💾 Save to cohort registry.** Fill in **Subject ID** and **Project** in
+6. **💾 Save for calibration.** Fill in **Subject ID** and **Project** in
    the Recording sheet (the file chip in the header) first: they are stored with
    every event, together with the method, window, ks, kp and pre / post
    windows. **Set the Subject ID for each animal**: the Recording sheet keeps
@@ -993,7 +1015,7 @@ Choose the **Event-locked** tab of Time course.
    replaces this recording's previously saved events of the same method
    and window (so a deleted annotation does not linger); saving one label
    only adds or updates that label's events. The status bar confirms how
-   many events were written. **Export CSV…** saves the same rows to a
+   many events were written. **CSV…** saves the same rows to a
    file.
 
 Changing the annotations, the peaks or the Autonomic parameters drops the
@@ -1099,26 +1121,17 @@ figure exports need Analyze.
 
 ## Interval delineation
 
-<img src="screenshots/10_morphology_intervals.png" width="800" alt="Morphology &amp; Intervals tab: the bar, the three steps, the interval table and the mean beat with its landmarks">
+<img src="screenshots/10_morphology_intervals.png" width="800" alt="Morphology &amp; Intervals tab: Measure intervals, the interval table and the mean beat with its measured landmarks">
 
-The bar on top holds **Rolling median (beats)**, **Permissive bounds**, **Wave
-template…** and **Measure intervals**; under it, the status line, the three steps
-and the interval table (median, IQR and share of beats measured per interval), then
-the **Mean beat and landmarks** card (on the left; above the beat, each
-landmark's search window as a thin bar in its colour under its name, the view
-fitted to the beat), the **Beat distributions** under the interval table, and
-**Intervals per beat** below. The tab goes in three steps; each carries a mark (green dot up to date, orange
-diamond out of date) and the step you are on is in bold.
-
-1. **Mean beat**, from Analyze.
-2. **Check landmarks on the template.** Open **Landmarks…**: on the mean beat,
-   drag a landmark's line to move the centre of its search window, a window edge to
-   resize it; **Auto-calibrate**, **Refine from delineation** and template files are
-   there too. The change goes to this recording's template when you apply it; the
-   intervals on screen stay as measured, and step 3 turns out of date, until you
-   measure again. Nothing records that you checked: this step stays current until
-   the beats are measured.
-3. **Measure every beat.**
+One button, **Measure intervals**, beside **Rolling median (beats)** and
+**Permissive bounds**; under it, the status line and the interval table
+(median, IQR and share of beats measured per interval), then the **Mean beat
+and landmarks** card (on the left): the lines on the mean beat are where the
+beats were measured (P onset, QRS onset and J point, with the PR and QRS
+spans and their medians), the **Beat distributions** under the interval
+table, and **Intervals per beat** below. Where each landmark is looked for is
+under **Advanced > Search windows…** (see *Wave template* below); applying
+new windows measures the intervals again.
 
 Click **Measure intervals** to locate P/Q/R/S/J/T landmarks, the QRS onset
 and the QRS offset (J point) on every beat and compute PR/QRS/QT/QTc
@@ -1324,15 +1337,13 @@ line under the plots states which definitions the numbers use.
 **Wave template (per recording).** The search windows that guide the
 landmark detection belong to the recording. A newly opened recording starts
 from the saved default template, or the built-in mouse defaults when none
-was saved. Change it in **Landmarks…** (Morphology & Intervals tab): drag lines or
-window edges, **Auto-calibrate** on the mean beat, **Refine from
-delineation** (centres the P/Q/S/T windows on this recording's measured
-landmarks, after a first Measure intervals run), **Load…** a template file,
-then **Apply to this recording** — this writes nothing to disk and the
-template is saved with the recording's session. **Save as default
-template** is the only action that changes the default for recordings opened
-later (recordings already analyzed keep their own template); **Save to
-file…** writes a named template you can load on other recordings. Delineation
+was saved. Change it in **Advanced > Search windows…** (on the Morphology & Intervals
+tab): drag lines or window edges, **Fit to this beat** (on the mean beat) or
+**Back to defaults**, then **Apply** — this writes nothing to disk,
+the template is saved with the recording's session, and the intervals are
+measured again. **Save as default for new recordings** is the only action
+that changes the default for recordings opened later (recordings already
+analyzed keep their own template). Delineation
 itself never changes or saves a template, so a recording gives the same
 intervals whatever was analyzed before it. Another channel of the same file
 counts as another recording (often another animal): Detect peaks on a
@@ -1355,7 +1366,7 @@ report the IQR, as the range is dominated by delineation outliers. The
 text report, the Excel Cover sheet and the Prism notes carry the same
 "Interval definitions" and "QT variability" rows, and the PDF report a QT IQR
 row and a definitions footer. Check the landmarks on the mean beat (and
-correct the template with **Landmarks…**) if the automatic placement looks
+correct the template with **Advanced > Search windows…**) if the automatic placement looks
 wrong before trusting the QT/QTc numbers. The **QTc formula** dropdown (shown
 when QT is reported) switches
 between (RR in ms):
@@ -1394,7 +1405,7 @@ step through the events, ← / → pan the trace, **Window (s)** sets its width
 (the wheel over the trace zooms it around the pointer, as Tk), and **Edit
 peaks here** corrects a peak on that trace (left click: exclude /
 restore, right click: add or remove one added by hand; Ctrl+Z undoes it).
-**Copy for Excel** copies the list as tab-separated text.
+**Copy table** copies the list as tab-separated text.
 
 The baseline is always the first N seconds of the analysis window. The mockup's
 second choice, "30 s before an annotation", is **not available**: it would be a new
@@ -1432,7 +1443,7 @@ WARNING) and **premature run ≥3** (ALERT). The header of the event list
 and the action-bar status give the counts and **per-hour rates** — per
 hour of the analyzed span (first to last analyzed beat), so a rate from a
 short window is an extrapolation; the span is shown next to it. The same
-counts, rates, span and definition go to "Copy for Excel", the Excel
+counts, rates, span and definition go to "Copy table", the Excel
 export (`Premature_Beats` and `Abnormal_Events` sheets, Cover rows), the
 PDF report's abnormal-events panel, the first page of the abnormal-event
 strips PDF, and the Prism project notes.
@@ -1661,7 +1672,7 @@ data for your strain and experimental conditions.
   **Events (PDF)…**. Time course > Autonomic
   results add their own Excel sheets and Prism tables (see
   [Exports](#exports) in the Autonomic section).
-- **Save to cohort registry** (Time course > Event-locked) keeps
+- **Save for calibration** (Time course > Event-locked) keeps
   each recording's per-event autonomic results in the local registry, for
   the cohort calibration of ks / kp.
 - If you're building a training set for the ML R-peak detector, **Add
@@ -1669,7 +1680,7 @@ data for your strain and experimental conditions.
   caches this recording's corrected peaks without needing a full
   session save (see [ML R-peak detector](#ml-r-peak-detector)).
 - A saved session also restores the Recording sheet (Subject ID, sex,
-  project, notes), the detection bar (method, threshold), the Settings
+  experiment, notes), the detection bar (method, threshold), the Settings
   (filters, RR bounds, SG options), the auto-correction switch, the analysis
   window and the Compare segments setup.
 - **On screen and in the exports, the same data.** The charts of the
@@ -1697,7 +1708,7 @@ again).
 
 The tab shows, on one line, the settings (band, blanking, k, **Subtract
 beat**), **Auto-tune**,
-**Find breaths**, **Export CSV…** and **?** (how the breaths are found, the
+**Find breaths**, **CSV…** and **?** (how the breaths are found, the
 settings chosen, the rules below); then the summary tiles (breaths, median
 rate, interval CV and RMSSD, burst duration, **HR swing / breath**, flagged breaths)
 and one view at a time:
@@ -1724,7 +1735,7 @@ and one view at a time:
   duration shaded; each graph's title gives the median before → after, the
   median change and the paired two-sided Wilcoxon test (an event counts for a
   rate when 80 % of both windows have it; the excluded intervals are left
-  out). **Export events CSV…** writes one line per event (before, after,
+  out). **Events CSV…** writes one line per event (before, after,
   change, whether it counts).
 
 **The heart with the breathing.** The **HR swing / breath** tile is the

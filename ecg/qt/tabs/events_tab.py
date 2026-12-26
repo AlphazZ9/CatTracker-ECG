@@ -111,7 +111,7 @@ class EventsTab(QtWidgets.QWidget):
         self.sp_min_beats = spin("Min run (beats)", 10, 3, 10000,
                                  "Shortest bradycardia / tachycardia episode, beats")
         row.addStretch(1)
-        self.btn_copy = QtWidgets.QPushButton("Copy for Excel")
+        self.btn_copy = QtWidgets.QPushButton("Copy table")
         self.btn_copy.setToolTip("The events as tab-separated text: paste them into Excel")
         self.btn_copy.clicked.connect(host.analysis_ctrl.copy_arrhythmia_tsv)
         row.addWidget(self.btn_copy)

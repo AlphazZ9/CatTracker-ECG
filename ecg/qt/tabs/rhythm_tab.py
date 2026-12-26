@@ -228,6 +228,26 @@ class RhythmTab(QtWidgets.QScrollArea):
                                  "RR bounds")
         self.btn_freq.clicked.connect(window.recompute_freq)
         frow.addWidget(self.btn_freq)
+        # The LF / HF bands: changing them recomputes nothing, what is shown
+        # keeps its bands and reads out of date (the banner says so).
+        self.cb_bands = QtWidgets.QComboBox()
+        self.cb_bands.addItems(list(MouseECG.FREQ_BAND_CHOICES))
+        self.cb_bands.setToolTip(
+            "The VLF / LF / HF limits. The first two presets differ only in where LF starts: "
+            "articles on mice use 0.15 or 0.4 Hz, VLF ends there and HF stays 1.5–5 Hz. "
+            "Behar 2018 (LF 0.152–1.24, HF 1.24–3.47 Hz) are the only limits measured on mouse "
+            "RR spectra rather than taken from articles, so they are the ones to cite — but "
+            "they move HF too. Used by Frequency, Time course, Autonomic, Compare segments and "
+            "the group tables at their next run. Do not compare values computed with different "
+            "bands. From 0.15 Hz, use windows of about 35 s or more (5 periods).")
+        self.cb_bands.setCurrentText(window.recording.analysis.freq_band_preset)
+        self.cb_bands.currentTextChanged.connect(self._bands_changed)
+        host.on_freq_band_preset = self._show_bands
+        lbl_bands = QtWidgets.QLabel("Bands")
+        lbl_bands.setProperty("muted", True)
+        frow.addSpacing(12)
+        frow.addWidget(lbl_bands)
+        frow.addWidget(self.cb_bands)
         frow.addStretch(1)
         psd_col.addLayout(frow)
         host.lbl_freq_status = StatusLabel("")
@@ -302,7 +322,7 @@ class RhythmTab(QtWidgets.QScrollArea):
         s4.addWidget(host.txt_rr)
         self.charts.hist.setMinimumHeight(240)
         s4.addWidget(self.charts.hist, 1)
-        self.btn_copy_rr = QtWidgets.QPushButton("Copy for Excel")
+        self.btn_copy_rr = QtWidgets.QPushButton("Copy table")
         self.btn_copy_rr.setToolTip("The RR statistics as a table: paste them into Excel")
         self.btn_copy_rr.clicked.connect(
             lambda: QtWidgets.QApplication.clipboard().setText(host.txt_rr.tsv or ""))
@@ -418,6 +438,17 @@ class RhythmTab(QtWidgets.QScrollArea):
         self.win.figures.ui.hrv_show_all = on
         if self._table is not None:
             self.show_table(self._table)
+
+    def _bands_changed(self, choice: str) -> None:
+        self.win.figures.analysis_ctrl.on_freq_band_change(choice)
+        # Values of the other bands now read out of date.
+        self.win.refresh_banners()
+
+    def _show_bands(self, preset: str) -> None:
+        """The selector on *preset* (a restored session), without a status."""
+        self.cb_bands.blockSignals(True)
+        self.cb_bands.setCurrentText(preset)
+        self.cb_bands.blockSignals(False)
 
     def show_table(self, t: MetricTable) -> None:
         """PlotController.refresh_rhythm_table, as a Qt table."""

@@ -58,14 +58,19 @@ class BeatChart(_Chart):
         self.say("Click Analyze: the mean beat and its landmarks appear here.")
 
     def set_beat(self, results: "Optional[dict]", landmarks: "Optional[dict]" = None,
-                 labels: "Optional[dict]" = None, colors: "Optional[dict]" = None) -> None:
+                 labels: "Optional[dict]" = None, colors: "Optional[dict]" = None,
+                 measured: "Optional[dict]" = None, medians: "Optional[dict]" = None) -> None:
         """*results*: Analyze's (beat_time, beat_template, beat_sd,
-        beat_matrix); *landmarks*: {key: (centre_ms, half_width_ms)}."""
+        beat_matrix); *landmarks*: {key: (centre_ms, half_width_ms)}, the
+        search windows; *measured*: {label: ms from R} where the beats were
+        measured (plot_controller.measured_landmarks), drawn as lines with the
+        PR and QRS spans between them; *medians*: {"PR": ms, "QRS": ms}."""
         self._data = None
         if results is not None and results.get("beat_template") is not None \
                 and results.get("beat_time") is not None:
             self._data = dict(results=results, landmarks=landmarks or {},
-                              labels=labels or {}, colors=colors or {})
+                              labels=labels or {}, colors=colors or {},
+                              measured=measured or {}, medians=medians or {})
         self._draw()
 
     def _draw(self) -> None:
@@ -148,8 +153,33 @@ class BeatChart(_Chart):
             label.setFont(font)
             label.setPos(c, y_bar + 0.02 * span)
             add(label, bounds=False)
+        # Where the beats were measured (median of the rows), and the PR and
+        # QRS spans between those landmarks.
+        measured = self._data.get("measured") or {}
+        y_bot = y_lo - 0.06 * span
+        for name, lo_k, hi_k, col in (("PR", "P on", "QRS on", p.ORANGE),
+                                      ("QRS", "QRS on", "J", p.GREEN)):
+            if lo_k in measured and hi_k in measured:
+                a_, b_ = float(measured[lo_k]), float(measured[hi_k])
+                region = pg.LinearRegionItem(values=(a_, b_), movable=False,
+                                             brush=pg.mkBrush(_alpha(col, 40)),
+                                             pen=pg.mkPen(None))
+                region.setZValue(-10)
+                add(region, bounds=False)
+                med = (self._data.get("medians") or {}).get(name)
+                if med is not None:
+                    txt = pg.TextItem(f"{name} {med:.1f} ms", color=col, anchor=(0.5, 0))
+                    txt.setFont(font)
+                    txt.setPos((a_ + b_) / 2, y_bot)
+                    add(txt, bounds=False)
+        for label_m, t_ms in measured.items():
+            add(pg.InfiniteLine(float(t_ms), angle=90, pen=pg.mkPen(p.TEXT, width=1.6)),
+                bounds=False)
+            txt = pg.TextItem(label_m, color=p.TEXT, anchor=(0.5, 0))
+            txt.setPos(float(t_ms), y_lo - 0.02 * span)
+            add(txt, bounds=False)
         self.setXRange(x0, x1, padding=0)
-        self.setYRange(y_lo - 0.08 * span, y_hi + 0.08 * span + n_rows * row_h + 0.02 * span,
+        self.setYRange(y_lo - (0.16 if measured else 0.08) * span, y_hi + 0.08 * span + n_rows * row_h + 0.02 * span,
                        padding=0)
 
     def resizeEvent(self, ev) -> None:  # noqa: N802 (Qt name)

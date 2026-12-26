@@ -42,6 +42,7 @@ COMPUTING = "computing"
 _BASIS_TEXT = {
     "peaks":   "peaks changed",
     "removed": "removed beats or noisy regions changed",
+    "missed":  "beats the detection missed: their intervals are now left out of HR and HRV",
     "window":  "analysis window changed",
     "rr":      "RR bounds changed",
 }
@@ -175,10 +176,12 @@ class FreshnessService:
         a, det = self.app.analysis, self.app.detection
         ctrl = self.app.analysis_ctrl
         pk = peaks if peaks is not None else det.rpeaks_ok
-        breaks = ctrl.hrv_breaks(pk) if pk is not None else None
+        breaks = ctrl.hrv_breaks(pk, missed=False) if pk is not None else None
+        missed = ctrl.missed_breaks() if pk is not None else ()
         return {
             "peaks":   self._peaks_signature(pk),
             "removed": _array_signature(breaks) if breaks is not None else None,
+            "missed":  _array_signature(missed) if len(missed) else None,
             "window":  _window_key(window if window is not None else (a.t_start, a.t_end)),
             "rr":      _rr_key(rr_bounds if rr_bounds is not None
                                else ctrl.hrv_rr_bounds(quiet=True)),
@@ -208,7 +211,8 @@ class FreshnessService:
             if rec is not None:
                 saved[module] = {"window": list(rec["window"]), "rr": list(rec["rr"]),
                                  "peaks_changed": rec.get("peaks") != now["peaks"],
-                                 "removed_changed": rec.get("removed") != now["removed"]}
+                                 "removed_changed": rec.get("removed") != now["removed"],
+                                 "missed_changed": rec.get("missed") != now["missed"]}
         return saved
 
     def _restored_basis(self, saved: Any, fallback: "Optional[dict]") -> "Optional[dict]":
@@ -218,19 +222,25 @@ class FreshnessService:
             basis = self.capture(window=saved["window"], rr_bounds=saved["rr"])
         except (KeyError, IndexError, TypeError, ValueError):
             return fallback
+        # Saved before missed beats were left out (nothing recorded): the
+        # results hold them, if there are any.
+        if saved.get("missed_changed", basis["missed"] is not None):
+            basis["missed"] = _CHANGED_BEFORE_SAVE
         if saved.get("peaks_changed"):
             basis["peaks"] = _CHANGED_BEFORE_SAVE
         if saved.get("removed_changed"):
             basis["removed"] = _CHANGED_BEFORE_SAVE
         return basis
 
-    def stamp_restored(self, saved: "Optional[dict]" = None) -> None:
+    def stamp_restored(self, saved: "Optional[dict]" = None, peaks_moved: bool = False) -> None:
         """After a session restore: each module takes what *saved*
         (``saved_basis``) recorded, so results older than a peak edit stay out
         of date and results dropped by one still read as needing a re-run.
         A session older than that record cannot tell: what it brought back is
         taken to rest on the restored peaks and on the core results' recorded
-        window and RR bounds, which can differ from the restored entries."""
+        window and RR bounds, which can differ from the restored entries.
+        *peaks_moved*: the peaks were found again on another trace than the
+        results' (turned over since, or a filter or the detector failed), so every result is out of date."""
         a = self.app.analysis
         a.basis.clear()
         self._computed_times().clear()      # the banner then gives reasons, not times
@@ -238,6 +248,8 @@ class FreshnessService:
         saved = saved if isinstance(saved, dict) else {}
         fallback = (self.capture(window=a.analysed_window, rr_bounds=recorded_rr_bounds(r))
                     if r else self.capture())
+        if fallback["missed"] is not None:
+            fallback["missed"] = _CHANGED_BEFORE_SAVE       # as in _restored_basis
         computed = {
             "core":      bool(r),
             "frequency": _frame_computed(r.get("hrv_freq")),
@@ -249,6 +261,8 @@ class FreshnessService:
         for module, has_result in computed.items():
             basis = self._restored_basis(saved.get(module), fallback if has_result else None)
             if basis is not None:
+                if peaks_moved:
+                    basis = {**basis, "peaks": _CHANGED_BEFORE_SAVE}
                 a.basis[module] = basis
 
     def _differences(self, module: str, ignore: "tuple[str, ...]" = ()) -> "list[str]":
@@ -256,6 +270,8 @@ class FreshnessService:
         if rec is None:
             return []
         now = self.capture()
+        if rec.get("peaks") != now["peaks"]:
+            ignore = (*ignore, "missed")        # they follow the peaks: said once
         return [_BASIS_TEXT[k] for k in _BASIS_TEXT
                 if k not in ignore and rec.get(k) != now[k]]
 
@@ -268,6 +284,30 @@ class FreshnessService:
         reasons = self._differences(module, ignore) + list(extra)
         return (ModuleFreshness(OUT_OF_DATE, tuple(reasons)) if reasons
                 else ModuleFreshness(UP_TO_DATE))
+
+    def _bands_moved(self, lf: Any, hf: Any) -> "list[str]":
+        """The reason when a result's LF / HF bands are not the preset's now;
+        none for a result that recorded no bands."""
+        try:
+            used = [tuple(float(x) for x in b) for b in (lf, hf)]
+        except (TypeError, ValueError):
+            return []
+        now = [tuple(float(x) for x in b) for b in self.app.analysis_ctrl.get_freq_bands()[1:]]
+        if used == now:
+            return []
+        return [f"LF band changed (computed with {used[0][0]:g}–{used[0][1]:g} Hz, "
+                f"now {now[0][0]:g}–{now[0][1]:g} Hz)"]
+
+    def _windowed_bands_moved(self, view: str, df: Any) -> "list[str]":
+        shown = (self.app.analysis.windowed_view or {}).get(view) or {}
+        bands = shown.get("bands")
+        if bands:
+            return self._bands_moved(*bands[1:3])
+        # A view saved before its bands were kept: LF was from 0.4 Hz then.
+        if "bands" not in shown and df is not None and any(
+                c in df and df[c].notna().any() for c in ("LF_nu", "HF_nu", "LF_HF")):
+            return self._bands_moved((0.4, 1.5), (1.5, 5.0))
+        return []
 
     # ── per module ───────────────────────────────────────────────────────
 
@@ -283,6 +323,9 @@ class FreshnessService:
     def _status_frequency(self) -> ModuleFreshness:
         r = self.app.analysis.results or {}
         extra = ["older version's spectrum: re-run Frequency HRV"] if hrv_freq_is_legacy(r) else []
+        bands = (getattr(r.get("hrv_freq"), "attrs", None) or {}).get("bands")
+        if bands:
+            extra += self._bands_moved(*bands[1:3])
         return self._from_basis("frequency", _frame_computed(r.get("hrv_freq")), extra)
 
     def _status_nonlinear(self) -> ModuleFreshness:
@@ -308,15 +351,17 @@ class FreshnessService:
             now_n = getattr(self.app.analysis, "ensemble_beats", used_n)
             if now_n != used_n:
                 extra.append(f"rolling median changed (measured with N = {used_n}, now {now_n})")
-        return self._from_basis("intervals", computed, extra)
+        return self._from_basis("intervals", computed, extra, ignore=("missed",))
 
     def _status_epochs(self) -> ModuleFreshness:
         df = self.app.analysis.epoch_df
-        return self._from_basis("epochs", df is not None and not df.empty)
+        return self._from_basis("epochs", df is not None and not df.empty,
+                                self._windowed_bands_moved("epochs", df))
 
     def _status_rolling(self) -> ModuleFreshness:
         df = self.app.analysis.rolling_hrv_df
-        return self._from_basis("rolling", df is not None and not df.empty)
+        return self._from_basis("rolling", df is not None and not df.empty,
+                                self._windowed_bands_moved("rolling", df))
 
     def _status_autonomic(self) -> ModuleFreshness:
         a = self.app.analysis
@@ -326,8 +371,10 @@ class FreshnessService:
                 return ModuleFreshness(OUT_OF_DATE, (str(note).strip(),))
             return self._from_basis("autonomic", False)
         # Those existing reasons already cover the analysis window.
+        sp = (a.autonomic_spwvd or {}).get("params") or {}
         return self._from_basis("autonomic", True,
-                                self.app.analysis_ctrl.autonomic_stale_reasons(),
+                                self.app.analysis_ctrl.autonomic_stale_reasons()
+                                + self._bands_moved(sp.get("lf_band"), sp.get("hf_band")),
                                 ignore=("window",))
 
     def _status_event_locked(self) -> ModuleFreshness:

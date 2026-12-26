@@ -80,13 +80,14 @@ _RULES = (
     # Abnormal events or Data analysed.
     (BREATHING, re.compile(r"\bbreath", _I)),
     (QUALITY, re.compile(r"quality|correlation|exclud|artifact|artefact|removed|coverage|"
-                         r"poor-shape|below 0\.9|\bbound\b|duplicate|non-physio|ectopic", _I)),
+                         r"poor-shape|background noise|missed beat|analysable|below 0\.9|\bbound\b|duplicate|non-physio|ectopic", _I)),
     (AUTONOMIC, re.compile(r"\br?c[sp]i\b|\bsd0[12]\b|\bd0\b|^d$|\bccd\b|autonomic", _I)),
     (ASYMMETRY, re.compile(r"porta|guzik|asymmetr|decelerations|accelerations|^pairs\b|"
                            r"no change", _I)),
     (EVENTS, re.compile(r"premature|couplet|\bruns?\b|pause|brady|tachy|av[_ ]delay|"
                         r"irregular|arrhythm", _I)),
-    (INTERVALS, re.compile(r"\b(PR|QRS|QTc?)\b|[PT][ -]wave|beats measured", _I)),
+    (INTERVALS, re.compile(r"\b(PR|QRS|QTc?)\b|[PT][ -]wave|\b[PRSJT] (wave )?amplitude|"
+                          r"beats measured", _I)),
     (NONLINEAR, re.compile(r"\bsd[12]\b|sd1/sd2|poincar|entrop|sampen|apen|dfa|α|alpha|"
                            r"fractal|non-?linear", _I)),
     (FREQUENCY, re.compile(r"\b(u?v?lf|hf|vhf|tp)\b|lf/hf|n\.u\.|power|spectr", _I)),

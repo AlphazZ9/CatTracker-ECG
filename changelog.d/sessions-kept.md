@@ -1,0 +1,2 @@
+### Fixed
+- **A recording moved or renamed keeps its session.** Sessions were tied to the exact place of the file: moving the recording, or renaming one of its folders, left its session unfound though still on the disk. It is now found and offered when the recording is opened, with the place it was saved from; Save Session then keeps one for the new place. This also works for sessions already saved, when the file's date did not change in the move and the computer is the same. Sessions saved from now on are recognised by the recording's content, whatever its date.

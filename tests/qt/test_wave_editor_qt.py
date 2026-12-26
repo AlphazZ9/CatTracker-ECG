@@ -28,11 +28,26 @@ def test_drag_calibrate_and_apply(qtbot, monkeypatch, tmp_path):
     assert {k: tuple(v) for k, v in dlg.lm.items()} == \
         {k: tuple(v) for k, v in ref.landmarks.items()}
     assert dlg.src == "auto-calibrated"
-    path = tmp_path / "t.json"
-    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
-                        staticmethod(lambda *a, **k: (str(path), "")))
-    dlg.save_file()
-    assert WaveTemplate.load(str(path)).landmarks == dlg.pending().landmarks
-    dlg.apply()
+    # Two rows: Fit / Back to defaults, then Save as default / Cancel / Apply
+    # (no file load / save, no refine: Tom ECG Analysis 6.5.0).
+    texts = {b.text() for b in dlg.findChildren(QtWidgets.QPushButton) if b.text()}
+    assert texts == {"Fit to this beat", "Back to defaults", "Save as default for new recordings",
+                     "Cancel", "Apply"}
+    assert dlg.windowTitle() == "Search windows"
+    dlg.buttons["Apply"].click()
     assert dlg.saved and wt.confirmed and wt.source == "auto-calibrated"
     assert wt.landmarks == dlg.pending().landmarks
+
+
+def test_applying_new_windows_measures_the_intervals_again(qtbot, monkeypatch):
+    from ecg.qt.dialogs import wave_editor
+    from ecg.qt.main_window import MainWindow
+    w = MainWindow()
+    qtbot.addWidget(w)
+    measured = []
+    monkeypatch.setattr(w.morphology, "measure", lambda then=None: measured.append(1) or True)
+    monkeypatch.setattr(wave_editor.WaveTemplateEditor, "exec",
+                        lambda self: self.apply() or 1)
+    w.morphology.act_windows.trigger()
+    assert measured == [1] and w.session_dirty
+    assert "measuring the intervals again" in w.statusBar().currentMessage()

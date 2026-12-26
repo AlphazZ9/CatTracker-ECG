@@ -5,7 +5,7 @@ event_locked_controller.py
 EventLockedController -- Time course > Event-locked: the per-event
 pre / post statistics of the Autonomic result around the time annotations
 (core.event_locked, Candia-Rivera et al., J Physiol 2025), their trace
-plot and table, the cohort registry (ecg.io.db event_locked table: save,
+plot and table, the calibration registry (ecg.io.db event_locked table: save,
 CSV export) and the ks / kp calibration dialog.
 
 Logic lives in ecg.app.event_locked_view (pure, tested); this controller
@@ -50,6 +50,7 @@ class EventLockedController:
         "peaks":       "  Peaks changed — compute the Autonomic mode, then event-locked, again",
         "autonomic":   "  Autonomic indices recomputed — click ⟳ Compute event-locked again",
         "annotations": "  Annotations changed — click ⟳ Compute event-locked again",
+        "intervals":   "  Intervals measured — click ⟳ Compute event-locked again for PR / QRS",
     }
 
     def __init__(self, app: "ECGApp") -> None:
@@ -149,7 +150,7 @@ class EventLockedController:
         """Drop the event-locked result (and its table) and blank the panel
         -- via AnalysisController._invalidate_event_locked whenever the
         Autonomic result goes, and when the annotations it was locked to
-        change. *reason* "peaks", "autonomic" or "annotations" says why a
+        change. *reason* "peaks", "autonomic", "annotations" or "intervals" says why a
         result went stale; None shows the idle hint. Main thread only."""
         a = self.app.analysis
         # From the state, not the slot: the slot may already be blank.
@@ -273,7 +274,8 @@ class EventLockedController:
             el = compute_event_locked(res, events, p["pre_s"], p["post_s"],
                                       spwvd=a.autonomic_spwvd, label_filter=p["label"],
                                       other_onsets=other_annotation_onsets(a.annotations,
-                                                                           events))
+                                                                           events),
+                                      intervals=(a.results or {}).get("intervals"))
         except ValueError as exc:
             self._fail(str(exc))
             return
@@ -286,7 +288,7 @@ class EventLockedController:
         text, color = self.show() or ("", _theme.ORANGE)
         app._set_status(f"Event-locked — {text.strip()}", color)
 
-    # ── cohort registry / CSV ────────────────────────────────────────────
+    # ── calibration registry / CSV ────────────────────────────────────────────
 
     def _identity(self) -> "tuple[str, str, str]":
         """(filepath, subject, project name) of the loaded recording."""
@@ -306,7 +308,7 @@ class EventLockedController:
         return fp, sub, proj
 
     def save_to_registry(self) -> int:
-        """Write the per-event rows to the cohort registry (SQLite) with the
+        """Write the per-event rows to the calibration registry (SQLite) with the
         subject ID, project name and configuration. With the "All" label
         filter the rows replace this recording's earlier events of the same
         method / window (an event removed since is dropped); with one label
@@ -325,11 +327,11 @@ class EventLockedController:
                                project_name=project, params=registry_params(el),
                                replace=replace)
         if n <= 0:
-            self._fail("Nothing written to the cohort registry (database unavailable "
+            self._fail("Nothing written to the calibration registry (database unavailable "
                        "or the rows were rejected — see the log).")
             return 0
         p = el.params
-        msg = (f"Saved {n} event(s) of {os.path.basename(filepath)} to the cohort registry — "
+        msg = (f"Saved {n} event(s) of {os.path.basename(filepath)} to the calibration registry — "
                f"subject “{subject or '—'}”, project “{project or '—'}”, "
                f"{p.get('method')} · {float(p.get('window_s')):g} s")
         if replace:

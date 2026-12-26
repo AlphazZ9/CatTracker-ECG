@@ -111,6 +111,7 @@ class AnalyzeAllPipeline:
         self.cancelled = False
         self.current: Optional[int] = None
         self.core_ended = False                  # set by MainWindow at the end of Analyze
+        self.stopped: Optional[str] = None       # why it stopped early (None: it ran through)
         self._gen: Optional[int] = None
         self._t0 = 0.0
         self._step_t0 = 0.0
@@ -220,6 +221,7 @@ class AnalyzeAllPipeline:
 
     def _finish(self, stopped: "Optional[str]" = None) -> None:
         self.running = False
+        self.stopped = stopped
         self.current = None
         text, warn = self.summary(stopped)
         log.info(text)

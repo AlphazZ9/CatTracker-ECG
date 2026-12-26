@@ -412,7 +412,12 @@ def test_a_small_initial_wave_starts_the_qrs(amp):
     beat, t = _beat(_initial_wave_waves(amp))
     plain = analysis.detect_waves_on_beat(beat, t, _confirmed())
     init = analysis.detect_waves_on_beat(beat, t, _confirmed(), qrs_initial_wave=True)
-    assert plain["QRS_onset"] == pytest.approx(Q_ON, abs=0.5)        # the Q edge
+    if amp < 0.1:
+        assert plain["QRS_onset"] == pytest.approx(Q_ON, abs=0.5)    # the Q edge
+    else:
+        # A wave of 18 % of R (60 % of the Q) is a QRS deflection on any beat:
+        # the onset walk goes through it (wave_template QRS_EARLIER_FRAC).
+        assert plain["QRS_onset"] == pytest.approx(QRS_INIT_ON, abs=0.5)
     assert init["QRS_onset"] == pytest.approx(QRS_INIT_ON, abs=0.3)
     assert {k: v for k, v in init.items() if k != "QRS_onset"} ==         {k: v for k, v in plain.items() if k != "QRS_onset"}
 
@@ -763,7 +768,9 @@ def test_qtc_pairs_the_median_qt_with_the_ensemble_mean_rr():
     # Alternating RR: the row's own RR swings, the beats of its median do not on average.
     rr = [RR + (12.0 if k % 2 else -12.0) for k in range(200)]
     sig, rp = _train(rr)
-    df = _measure(sig, rp, 32)
+    # A formula is chosen on purpose: the pairing is what is under test, and
+    # the default "none" leaves QTc empty (ecg.core.models).
+    df = _measure(sig, rp, 32, qtc_formula="mitchell")
     mid = df.iloc[40:160]
     assert mid["RR_ms"].std() > 10.0            # still the row's own preceding RR
     assert mid["RR_ensemble_ms"].std() < 1.0

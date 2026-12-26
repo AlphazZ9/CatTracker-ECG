@@ -47,6 +47,9 @@ expérimentales de votre étude.
   canal et de la fréquence d'échantillonnage.
 - **Filtrage** — passe-bande, filtre coupe-bande, suppression de la dérive
   de ligne de base, avec un aperçu live avant/après filtrage.
+  Désactivé par défaut. *Signal cleaning* (`ecg_clean` de NeuroKit2) vaut *none* par
+  défaut : ses méthodes sont faites pour l'ECG humain. Celle de *neurokit* ajoute une moyenne
+  mobile de 20 ms, plus longue qu'un QRS de souris, qui déplace les pics entre deux ondes.
 - **Détection des pics R** — cinq méthodes interchangeables (automatique via
   NeuroKit2, Savitzky-Golay + dérivée, transformée en ondelettes continue,
   enveloppe maximale, et un détecteur par ML classique entraînable sur vos
@@ -72,30 +75,24 @@ expérimentales de votre étude.
   battements sont détectés, que le seul pourcentage par battements
   sous-estimerait).
 
-#### Score de qualité du signal
+#### Qualité du signal
 
-Depuis 7.5.0, le score ne dépend plus de la fréquence cardiaque
-(`ecg/core/quality.py`, repris de l'application Tk). Sur le tracé de durée
-*D*, zones de bruit et trous d'échantillons de durée totale *N* :
+`ecg/core/quality.py`, sur le tracé filtré et ses pics R acceptés, hors zones
+de bruit et trous d'échantillons. La *hauteur du R* est l'écart entre le R et
+la médiane du tracé jusqu'au battement suivant ; la hauteur « habituelle » est
+sa médiane glissante sur 51 battements.
 
-| Terme | Définition |
+| Valeur | Définition |
 |---|---|
-| *M*, forme | moyenne des r de Pearson (bornés à 0–1) de ≤ 300 battements répartis sur le tracé, hors zones de bruit, avec le gabarit en deux passes |
-| *K*, complétude | 1 − T_manq / (D − N) ; T_manq = Σ (RR − m) sur les RR > 1,6 m, m = médiane glissante de 15 RR ; RR chevauchant une zone de bruit exclus |
-| *E*, extras | part des RR < 0,5 m |
+| Background noise (bruit de fond) | ce qui change d'un battement au suivant : le tracé de 50 à 30 % du RR avant le R, moins le même passage avant le R suivant, tendance linéaire retirée ; écart-type / √2, en % de la hauteur habituelle du R. Les ondes P et T s'annulent, donc la valeur ne dépend pas de la fréquence cardiaque. Médiane sur ≤ 500 paires d'intervalles réparties sur le tracé |
+| Artifacts (artéfacts) | entre deux R (12 ms autour de chacun exclus), une déflexion au-dessus de **50 %** de la hauteur habituelle du R ; ou un R de moins de la moitié ou plus du double de cette hauteur. Un artéfact dure jusqu'au retour au calme (pas de 10 ms dont l'amplitude crête à crête est sous 10 % de la hauteur du R) ; à moins de 1 s d'écart ils n'en font qu'un. La durée affichée est celle des intervalles RR touchés |
+| Possible missed beats (battements peut-être manqués) | RR plus long que 1,6 × la médiane glissante de 15 RR. Concerne la détection, pas le signal ; une vraie pause donne la même chose. Un intervalle qui contient plus de déflexions que de battements manquants, ou une plus longue qu'un QRS, est un artéfact |
+| Analysable time | part du tracé hors zones de bruit et trous (`quality.coverage`) |
 
-**score = round(100 × M × K × (1 − 2E))** (un pic en trop fausse deux
-intervalles), affiché avec le temps analysable *(D − N) / D* à côté, pas
-dedans (« 100 / 100 · good · 99 % analyzable » ; exporté en
-`quality.coverage`). Mots : good ≥ 80, fair ≥ 50, poor en dessous. Pas de
-score avec moins de 5 RR. Simple indicateur : aucun résultat n'en dépend.
-Même score avant et après Analyze sur les mêmes pics.
-
-L'ancien score multipliait la corrélation moyenne par le nombre de pics sur
-le nombre attendu à 500 bpm (borné 0,5–1,5) : un tracé propre à 324 bpm
-donnait 64, et avant Analyze il utilisait 1 − CV des RR, qui prend
-l'arythmie sinusale pour du bruit. Tableau de calibration :
-[METHODS.md](METHODS.md#signal-quality-score).
+Simple affichage : aucun résultat n'en dépend. Ces valeurs remplacent un score
+sur 100 fondé surtout sur la ressemblance au battement moyen, qui restait
+« good » quand des battements étaient manqués. Comparaison sur deux
+enregistrements : [METHODS.md](METHODS.md#signal-quality).
 
 ### Onglets
 
@@ -122,8 +119,21 @@ est devenu Sliding, *Beat Template* et *Intervals* sont Morphology & Intervals,
   triangulaire VRC / TINN.
 - **Domaine temporel** — l'ensemble complet des métriques `nk.hrv_time()`
   (SDNN, RMSSD, pNN6, SDANN, MedianNN, TINN, HTI...).
+  **RMSSD bas et fréquence d'échantillonnage :** R est placé à l'échantillon
+  près, ce qui ajoute dt²/2 au RMSSD² (0,71 ms à 1000 Hz pour un rythme
+  parfaitement régulier). Quand cela relève le RMSSD de plus de 5 % (sous
+  2,3 ms à 1000 Hz, 1,2 ms à 2000 Hz, 0,23 ms à 10 kHz), l'app indique
+  **RMSSD limited by the sampling rate**. La valeur n'est pas modifiée ; SD1
+  suit.
 - **Fréquentiel** — PSD de Welch avec bandes VRC VLF/LF/HF spécifiques à la
-  souris (pas la convention humaine 0,04–0,15/0,15–0,4 Hz). Un seul spectre
+  souris (pas la convention humaine 0,04–0,15/0,15–0,4 Hz). LF commence à
+  0,15 Hz par défaut (0,4 Hz jusqu'à la 6.5), ou à 0,4 Hz (sélecteur **Bands** :
+  les articles chez la souris utilisent les deux) ; HF reste à 1,5–5 Hz. Un
+  troisième préréglage, *Behar 2018 mouse (measured)*, utilise VLF 0–0,152,
+  LF 0,152–1,240 et HF 1,240–3,471 Hz : des bornes ajustées sur les spectres
+  RR de 8 souris C57BL/6 éveillées (Behar et al. 2018, Front Physiol 9:1001)
+  au lieu d'être reprises d'articles. Il déplace aussi HF, donc ses
+  puissances ne se comparent pas à celles des deux autres. Un seul spectre
   pour tout : les intervalles RR valides sont rééchantillonnés à 20 Hz
   (spline cubique sur leurs vrais instants) puis la méthode de Welch est
   appliquée (fenêtre de Hann, recouvrement 75 %, résolution ≈ 0,02 Hz) ; le
@@ -132,6 +142,40 @@ est devenu Sliding, *Beat Template* et *Intervals* sont Morphology & Intervals,
   **LFn / HFn** sont les unités normalisées de la Task Force, LF ou HF /
   (LF + HF) ; LF/HF = LF / HF. Le même estimateur sert à la VRC glissante et
   à la comparaison de segments.
+  **Fenêtres courtes :** LF demande une fenêtre d'au moins 10 périodes de sa
+  borne basse (Task Force 1996) : 67 s dès 0,15 Hz, 25 s dès 0,4 Hz. En dessous,
+  les valeurs sont gardées et l'app indique **LF/HF uncertain** à côté, dans le
+  rapport et les exports, sous les tableaux Epochs et Sliding et dans Compare
+  segments. Sur des battements simulés à LF/HF constant, la valeur se disperse
+  d'environ 50 % sur 10 s, 25 % sur 30 s, 17 % sur 67 s et 6 % sur 5 min.
+  **Limite de HF :** il n'y a qu'un intervalle RR par battement, donc une
+  oscillation plus rapide que la moitié de la FC n'est pas mesurable (300 bpm :
+  2,5 Hz). Elle est comptée à une fréquence plus basse, dans HF ou même LF.
+  Quand la bande HF dépasse cette limite, l'app le dit à côté des valeurs, sur
+  le graphe PSD et dans les exports ; les valeurs ne sont pas modifiées.
+  **Respiration hors de HF :** une fois les respirations trouvées (onglet
+  Breathing), l'app dit quand la fréquence respiratoire est hors de la bande
+  HF et donne la puissance des RR à ± 20 % de cette fréquence (au moins
+  ± 0,1 Hz), par fenêtre de 60 s, médiane des fenêtres
+  (`breath_hr.respiratory_hf`). Cette largeur est un choix de l'app : sur 14
+  enregistrements sous anesthésie, la fréquence respiratoire reste surtout à
+  ± 10 % environ dans une même minute. Une fenêtre dont la bande dépasserait
+  la moitié de sa propre FC est écartée, et leur nombre est indiqué (la tuile
+  et les notes de l'export) au lieu de voir la valeur disparaître en silence.
+  **Respiration au-delà de la moitié de la FC**
+  (`analysis.breathing_alias_text`) : la série RR est échantillonnée une fois
+  par battement, donc sa fréquence de Nyquist vaut la moitié de la FC. Une
+  fréquence respiratoire au-dessus n'est pas absente du spectre : elle est
+  repliée en |f − k·fs| et comptée là, et c'est ainsi qu'un pic respiratoire
+  apparaît dans LF. L'app le dit à côté de LF/HF et dans le Report, avec la
+  fréquence où elle atterrit. Chez la souris le cas est réel : 5 Hz à 600 bpm
+  contre 6–12 Hz en flairage. Aucune valeur n'est modifiée.
+  **Amplitude en fonction de la fréquence respiratoire** (onglet Breathing,
+  *Swing vs rate*) : l'amplitude de chaque cycle contre la fréquence de ce
+  cycle, avec la droite des moindres carrés et le r de Pearson. L'amplitude
+  augmente d'elle-même quand la respiration ralentit, à commande vagale
+  inchangée : deux conditions qui respirent à des rythmes différents ne se
+  comparent donc pas sur la seule amplitude.
 - **Échantillons manquants** (valeurs NaN / infinies dans le fichier,
   `ecg.core.gaps`) : chaque trou est comblé par une droite entre ses voisins
   valides pour que les filtres et les détecteurs fonctionnent, et couvert par
@@ -154,7 +198,30 @@ est devenu Sliding, *Beat Template* et *Intervals* sont Morphology & Intervals,
   fenêtre d'analyse. Sans suite de ce type, le spectre est exactement le
   même qu'avant. Le décompte *spanning removed beats* (noms de colonnes
   Excel et Prism conservés pour la compatibilité) inclut les intervalles des
-  zones bruitées.
+  zones bruitées et ceux des battements manqués.
+- **Artefacts de stimulation** (option *Remove stimulation artifacts*,
+  désactivée par défaut). Un pic détecté est retiré s'il est à moins de 1,5 ms
+  d'une impulsion d'un canal STIM du fichier Spike2 **et** si ses alentours
+  (± 12 ms, sans les ± 2 ms de l'impulsion) ont une corrélation inférieure à 0,7
+  avec le battement médian pris loin des impulsions. Il faut les deux : une
+  extrasystole ne tombe pas sur une impulsion, et un battement sous une
+  impulsion garde son QRS. Si le détecteur avait pris l'impulsion à la place de
+  l'onde R, l'intervalle double qui reste est traité comme celui d'un battement
+  manqué. Non appliquée avec Filtering ON : les filtres étalent les impulsions
+  sur les battements voisins, et de vrais battements étaient alors retirés.
+- **Battements manqués par la détection** : un intervalle RR qui en contient
+  un est exclu de la fréquence cardiaque et de toute la VRC, sans être
+  comblé. Il est reconnu avec les deux critères que *Review artifacts*
+  utilisait déjà pour proposer d'ajouter un battement : l'intervalle vaut au
+  moins 1,6 fois la médiane de ses voisins et est proche d'un multiple entier
+  de celle-ci (1 à 4 battements manquants), **et** le tracé montre une onde R
+  d'au moins 40 % de la hauteur R médiane à ± 15 ms de la place attendue. Un
+  long intervalle sans cette onde (pause, bloc, bradycardie) est gardé. Un
+  intervalle dont la proposition a été refusée puis appliquée dans *Review
+  artifacts* l'est aussi. Y ajouter le battement rend ses deux intervalles.
+  **Valeurs modifiées :** auparavant, l'intervalle double était compté, ce qui
+  augmentait SDNN, RMSSD, LF et HF et abaissait la fréquence cardiaque. La
+  classification des événements ne change pas.
 - **Non linéaire** — nuage de points de Poincaré avec ellipse SD1/SD2,
   entropie d'échantillon, DFA α1/α2, et une courbe d'**entropie
   multi-échelle (MSEn)** à travers les échelles de coarse-graining — détecte
@@ -442,18 +509,28 @@ est devenu Sliding, *Beat Template* et *Intervals* sont Morphology & Intervals,
   par les versions antérieures affichent « Wave template: not recorded ».
 - Distributions PR/QRS/QT/QTc (violon + boîte).
 - Formule de correction QTc sélectionnable (RR en ms) :
-  - **Mitchell** (par défaut, calibrée souris ; Mitchell et al. 1998) —
+  - **None** (par défaut) — aucune correction : c'est le QT brut qui est
+    rapporté et la colonne QTc reste vide ;
+  - **Mitchell** (calibrée souris ; Mitchell et al. 1998) —
     QTc = QT / √(RR / 100), c.-à-d. Bazett normalisée à un RR murin de
     100 ms (QTc égal au QT à ~600 bpm) ;
   - **Bazett** (humain) — QTc = QT / √(RR / 1000) ;
   - **Fridericia** (humain) — QTc = QT / ∛(RR / 1000).
 
+  **L'absence de correction est le défaut, volontairement.** Roussel et al.
+  2016 (J Pharmacol Toxicol Methods 77:66) ont ajusté 22 séries QT–RR de
+  souris : 12 pentes positives, 6 négatives et 4 non significatives. Une
+  formule à exposant fixe a donc autant de chances d'ajouter une dépendance
+  à la fréquence que d'en retirer une ; et la souris n'augmente sa fréquence
+  cardiaque que de 30 à 40 %, contre ~300 % chez l'homme, donc la plage que
+  la correction couvrirait est d'emblée étroite. Choisissez une formule pour
+  comparer avec des études qui rapportent un QTc — et lisez alors le
+  diagramme QTc-vs-RR ci-dessous, qui dit si elle a fait ce qu'elle promet.
   Bazett et Fridericia sont normalisées à un RR humain de 1 s et gonflent
   le QTc d'un facteur ~2 à 3,5 aux fréquences cardiaques murines : à n'utiliser
-  que pour comparer avec des études qui les emploient. La relation QT–RR est
-  faible chez la souris : lisez le **QT non corrigé** à côté de tout QTc. La
-  formule utilisée est enregistrée dans les exports Excel (feuille Cover),
-  Prism (notes du projet) et PDF.
+  que pour comparer avec des études qui les emploient. Lisez le **QT non
+  corrigé** à côté de tout QTc. La formule utilisée est enregistrée dans les
+  exports Excel (feuille Cover), Prism (notes du projet) et PDF.
 - Un diagramme de régression QTc-vs-RR pour juger si la correction choisie a
   réellement supprimé la dépendance à la fréquence cardiaque (un QTc bien
   corrigé est plat en fonction du RR), plutôt que de faire confiance
@@ -464,6 +541,23 @@ est devenu Sliding, *Beat Template* et *Intervals* sont Morphology & Intervals,
   dérivations d'un même battement), nom sous lequel les versions antérieures
   la présentaient ; l'étendue est dominée par les erreurs de délinéation,
   rapportez l'IQR.
+
+**Valeurs modifiées (début du QRS entre deux creux, 7.7) :** quand deux creux de
+profondeur voisine précèdent R (15 - STIM OPTO NA, voie BIP : −4,5 et −1,5 ms, avec une
+pointe entre les deux), l'onde Q était le plus profond des deux, si bien que le début du
+QRS sautait de 6 ms d'une ligne à l'autre (PR 34 / 40 ms, QRS 14 / 8 ms, par blocs). La
+remontée depuis Q (ou R) continue désormais à travers une déflexion plus précoce du
+complexe (au-delà du seuil de R, au moins la moitié de l'onde déjà parcourue, commençant
+moins de 8 ms avant elle et séparée par moins de 1 ms de ligne de base) : le QRS commence
+au bord de la plus précoce. Sur ce fichier, PR 34,0–34,6 ms et QRS 14,1–14,4 ms sur toutes
+les fenêtres de 2 min testées. Avec le filtrage activé, les repères sont mesurés sur le
+signal brut passé-haut à 0,5 Hz (et le coupe-bande s'il est actif), plus sur le signal
+préparé pour la détection (le nettoyage NeuroKit ajoute une moyenne mobile de 20 ms).
+
+**Amplitudes (7.7) :** P, R, S et onde J, depuis la ligne de base PR (médiane de 4 à 1 ms
+avant le début du QRS), dans les unités de l'enregistrement et la polarité du signal
+analysé ; sur une médiane glissante, médiane des N lignes autour. L'amplitude de T suit le
+QT (non rapportée). La durée de P n'est pas mesurée (pas de fin de P validée).
 
 ### Événements anormaux (classification du rythme)
 
@@ -494,7 +588,7 @@ est devenu Sliding, *Beat Template* et *Intervals* sont Morphology & Intervals,
   isolés, les doublets et les salves ≥ 3 sont désormais tous rapportés,
   avec effectifs et taux par heure (par heure de la durée analysée, du
   premier au dernier battement analysé) dans l'onglet Events, sa
-  ligne d'état et sa frise, le texte « Copy for Excel », l'Excel (feuilles
+  ligne d'état et sa frise, le texte « Copy table », l'Excel (feuilles
   `Premature_Beats`, `Abnormal_Events` et lignes de la Cover), les
   rapports PDF et les notes Prism. Les battements que la correction
   d'artefacts a supprimés comme ectopiques sont réinsérés pour cette
@@ -742,7 +836,7 @@ RR valides sont rééchantillonnés par spline à 20 Hz, sans tendance linéaire
 puis transformés en signal analytique ; la distribution de Wigner–Ville
 (4096 retards) est filtrée dans le domaine d'ambiguïté par le noyau
 exp(−π (μ²)^λ), μ = (τ/τ₀)² + (ν/ν₀)², et sommée sur les bandes LF / HF du
-préréglage VRC (souris par défaut LF 0,4–1,5 Hz, HF 1,5–5 Hz ; l'article
+préréglage VRC (souris par défaut LF 0,15–1,5 Hz, HF 1,5–5 Hz ; l'article
 utilisait chez le rat 0,1–1 et 1–3,5 Hz). Les constantes du noyau ν₀ = 0,03,
 τ₀ = 0,06, λ = 0,3 sont celles codées en dur dans `compute_PWVD.m` — le
 seul jeu de la boîte à outils, sans variante par espèce (les valeurs par
@@ -755,9 +849,9 @@ Les lacunes RR de plus de 2 s scindent la série : chaque portion entre
 elles est calculée comme une série à part (sa propre spline, sa tendance et
 son signal analytique — rien n'est lissé à travers une lacune, alors que le
 code de référence interpole tout) et les lacunes sont vides, de même que
-les portions trop courtes pour être calculées (moins de 10 s avec les
-bandes souris : deux périodes de la borne basse LF et le noyau de retard
-de ~12 s). Les lacunes plus courtes sont interpolées par la spline ; si
+les portions trop courtes pour être calculées (moins de ~13 s
+avec LF dès 0,15 Hz, deux périodes de la borne basse LF ; 10 s dès 0,4 Hz,
+pour le noyau de retard de ~12 s). Les lacunes plus courtes sont interpolées par la spline ; si
 elles couvrent plus de 5 % du temps, le calcul LF / HF est refusé. Les
 longs enregistrements sont traités par blocs chevauchants (cœurs de 120 s,
 marges de 60 s) pour borner la mémoire ; par rapport à un calcul en une
@@ -781,7 +875,7 @@ statistique de l'article aux indices calculés :
 2. Réglez **Pre** / **Post** (30 s / 30 s par défaut) puis cliquez
    **⟳ Compute event-locked**. Le tableau par événement donne la moyenne
    de CSI, CPI, FC, D, SD1, SD2 (et LF / HF) sur chaque fenêtre et le delta
-   après − avant (**📋 Copy for Excel** copie une ligne par événement). Le
+   après − avant (**📋 Copy table** copie une ligne par événement). Le
    graphique montre la médiane ± MAD de groupe sur les événements de
    l'enregistrement, sur un axe −pre…+post avec l'instant de l'événement en
    0, en z-score par enregistrement pour l'affichage comme dans les figures
@@ -800,7 +894,7 @@ statistique de l'article aux indices calculés :
    test (scipy : exact pour les petits échantillons) et p(z), le p normal
    de ce z (le p approché de `signrank` sous MATLAB) — les deux peuvent
    tomber de part et d'autre de 0,05.
-4. **💾 Save to cohort registry** enregistre les valeurs avant / après /
+4. **💾 Save for calibration** enregistre les valeurs avant / après /
    delta par événement dans le registre SQLite local avec le **Subject ID**
    et le **Project** de la fiche Recording (clic sur la pastille du fichier
    dans l'en-tête) et la configuration
@@ -812,7 +906,7 @@ statistique de l'article aux indices calculés :
    ressemble à la valeur par défaut (`subject_01`) ou quand un autre
    enregistrement du projet est déjà classé sous ce sujet, car la
    calibration par sujet regrouperait ces enregistrements comme un seul
-   animal. **Export CSV…** écrit les mêmes lignes dans un fichier.
+   animal. **CSV…** écrit les mêmes lignes dans un fichier.
 
 ### Calibrer ks / kp sur votre cohorte
 

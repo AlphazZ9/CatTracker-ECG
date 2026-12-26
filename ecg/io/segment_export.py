@@ -59,6 +59,9 @@ class ComparisonResult:
     # None = every segment against the first, as results kept before the
     # reference could be chosen.
     comparators: "Optional[list[Optional[int]]]" = None
+    # Each segment's colour as chosen in the tab ("segK" a palette colour,
+    # "#rrggbb" its own; compare_helpers.segment_color_slots): None, by place.
+    colors: "Optional[list[str]]" = None
 
     @property
     def tags(self) -> "list[str]":
@@ -115,6 +118,62 @@ def comparison_frame(res: ComparisonResult) -> "pd.DataFrame":
     return pd.DataFrame(rows, columns=cols)
 
 
+# The main measures, whose Δ % get their own sheet and Prism tables
+# (delta_frame): heart rate and RR, the HRV time and frequency domains, the
+# Poincaré plot, the intervals and wave amplitudes, and the breathing rate
+# when measured. Counts, durations, normalised units and the block rows stay
+# in the full table.
+MAIN_DELTA_KEYS: "tuple[str, ...]" = (
+    "hr_mean", "rr_mean", "sdnn", "rmssd", "pnn6", "lf", "hf", "lf_hf",
+    "sd1", "sd2", "pr_median", "qrs_median",
+    "p_amp", "r_amp", "s_amp", "j_amp", "t_amp", "br_rate",
+)
+# Their labels in the comparison table (the titles of their Δ % tables,
+# "Δ % SDNN", in Compare segments and the Group tab alike).
+MAIN_DELTA_LABELS: "tuple[str, ...]" = (
+    "Mean HR (60000/mean NN)", "Mean RR", "SDNN", "RMSSD", "pNN6", "LF power", "HF power",
+    "LF/HF", "Poincaré SD1", "Poincaré SD2", "PR (median)", "QRS (median)",
+    "P amplitude (median)", "R amplitude (median)", "S amplitude (median)",
+    "J wave amplitude (median)", "T amplitude (median)", "Breathing rate (median)",
+)
+DELTA_TITLE = "Δ % (main metrics)"
+DELTA_PREFIX = "Δ % "
+# The Δ % of a main measure along every segment, the reference at 0 %
+# (prism_template.course_tables): "Δ % SDNN · all segments".
+COURSE_SUFFIX = " · all segments"
+
+
+def main_metrics(res: ComparisonResult) -> "list[tuple[str, str, str]]":
+    """The rows of res.metrics that are main measures (MAIN_DELTA_KEYS), in
+    the table's order."""
+    return [m for m in res.metrics if m[0] in MAIN_DELTA_KEYS]
+
+
+def pair_names(res: ComparisonResult) -> "list[str]":
+    """The name of each compared pair of res.pairs, "B vs A" (by label, with
+    the tags when the labels repeat or are missing)."""
+    from ecg.io.group_stats import pair_title
+    tags = res.tags
+    labels = [str(s.get("label") or "").strip() for s in res.segs]
+    return [pair_title(tags[j], tags[k], labels[j], labels[k]) for j, k in res.pairs]
+
+
+def delta_frame(res: ComparisonResult) -> "pd.DataFrame":
+    """The Δ % of the main measures: one row per metric (its label, no unit:
+    the values are percentages), one column per compared pair ("Post vs Pre":
+    each segment against its comparator, res.pairs). Empty without a pair."""
+    pairs = res.pairs
+    cols = pair_names(res)
+    rows = []
+    for key, label, _unit in main_metrics(res):
+        vals = [_num(s.get(key)) for s in res.segs]
+        row: "dict[str, Any]" = {"Metric": label}
+        for col, (j, k) in zip(cols, pairs):
+            row[col] = delta_pct(vals[j], vals[k])
+        rows.append(row)
+    return pd.DataFrame(rows, columns=["Metric", *cols])
+
+
 def quality_frame(res: ComparisonResult) -> "pd.DataFrame":
     """One row per segment: its window, beats and the quality checks."""
     flags = res.flags or [[] for _ in res.segs]
@@ -155,7 +214,7 @@ def summary_rows(res: ComparisonResult, exported_at: str = "") -> "list[tuple[st
     summary, and the descriptive caveat."""
     from ecg.core.analysis import segment_comparison_text
     tags = res.tags
-    from ecg.core.analysis import delta_hr
+    from ecg.core.analysis import delta_hr, hf_limit_text, lf_min_duration_s, rmssd_limit_text, short_window_text
     rows = [("Subject", res.subject or "—"),
             ("File", os.path.basename(res.filepath or "") or "—")]
     # The main measure first: the change of mean HR (60000 / mean NN).
@@ -186,8 +245,25 @@ def summary_rows(res: ComparisonResult, exported_at: str = "") -> "list[tuple[st
         rows.append(("Δ %", res.caption))
     if res.lf_band:
         rows.append(("LF band (Hz)", f"{res.lf_band[0]:.2f}–{res.lf_band[1]:.2f}"))
+        # LF needs 10 periods of its lower bound (values kept, only said).
+        short = [f"{tag}: {_num(s.get('duration_s')):.0f}" for tag, s in zip(tags, res.segs)
+                 if np.isfinite(_num(s.get("lf_hf")))
+                 and short_window_text(None, res.lf_band, _num(s.get("duration_s")))]
+        if short:
+            rows.append((f"LF/HF uncertain, segment under {lf_min_duration_s(res.lf_band):.0f} s (s)",
+                         "  ·  ".join(short)))
     if res.hf_band:
         rows.append(("HF band (Hz)", f"{res.hf_band[0]:.2f}–{res.hf_band[1]:.2f}"))
+        # HF is only measurable up to half the heart rate of each segment.
+        past = [f"{tag}: {_num(s.get('hr_mean')) / 120.0:.2f}" for tag, s in zip(tags, res.segs)
+                if hf_limit_text(None, res.hf_band, _num(s.get("hr_mean")))]
+        if past:
+            rows.append(("HF measurable up to (Hz, half the heart rate)", "  ·  ".join(past)))
+    # R placed to the sample raises a low RMSSD (values kept, only said).
+    low = [f"{tag}: {_num(s.get('rmssd')):.2f}" for tag, s in zip(tags, res.segs)
+           if s.get("fs_hz") and rmssd_limit_text(None, _num(s.get("rmssd")), s["fs_hz"])]
+    if low:
+        rows.append(("RMSSD limited by the sampling rate (ms)", "  ·  ".join(low)))
     if res.block_s:
         rows.append(("Block length (s)", f"{res.block_s:g}"))
     for (j, k), c in zip(res.pairs, res.cmps):
@@ -260,8 +336,10 @@ def _with_family(df: "pd.DataFrame") -> "pd.DataFrame":
 def _sheets(res: ComparisonResult, exported_at: str,
             prefix: str = "") -> "list[tuple[str, pd.DataFrame]]":
     """(title, frame) of every sheet, the comparison first."""
-    out = [(f"{prefix}Comparison", _with_family(comparison_frame(res))),
-           (f"{prefix}Quality", quality_frame(res)),
+    out = [(f"{prefix}Comparison", _with_family(comparison_frame(res)))]
+    if res.pairs:
+        out.append((f"{prefix}Δ %", delta_frame(res)))
+    out += [(f"{prefix}Quality", quality_frame(res)),
            (f"{prefix}Summary", pd.DataFrame(summary_rows(res, exported_at),
                                              columns=["Item", "Value"])),
            (f"{prefix}Blocks", blocks_frame(res))]
@@ -326,6 +404,8 @@ def prism_tables(res: ComparisonResult, prefix: str = ""
 
     * Column "Comparison": one row per metric (row titles), one column per
       segment -- the values of this animal;
+    * Column "Δ % (main metrics)": one row per main measure (row titles),
+      one column per compared pair -- its Δ %;
     * Column "HR block means": one column per segment, a value per block --
       plot it as a scatter / box to see the within-recording spread;
     * XY "RR <segment>": time within the segment (s) vs RR (ms);
@@ -337,6 +417,8 @@ def prism_tables(res: ComparisonResult, prefix: str = ""
     out: "list[tuple[str, pd.DataFrame, Any, bool]]" = []
     table = comparison_frame(res).set_index("Metric")[tags]
     out.append((f"{prefix}Comparison", table, 0, True))
+    if res.pairs:
+        out.append((f"{prefix}{DELTA_TITLE}", delta_frame(res).set_index("Metric"), 0, True))
     blocks = {}
     for tag, s in zip(tags, res.segs):
         blocks[tag] = pd.Series(np.asarray((s.get("blocks") or {}).get("hr_mean", []),

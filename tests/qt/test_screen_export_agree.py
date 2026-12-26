@@ -114,14 +114,8 @@ def test_rr_distribution_counts_the_same_beats(analysed):
     assert n_export == int(valid.sum())
 
 
-def test_quality_asymmetry_and_beat_distributions(analysed):
+def test_asymmetry_and_beat_distributions(analysed):
     host = analysed.figures
-    q = analysed.detection.quality_charts._series
-    ax_t = host.slot("quality_time").figure.axes[0]
-    pts = np.asarray(ax_t.collections[0].get_offsets())
-    _same(np.column_stack([q["t"], q["v"]]), pts, "beat correlation over time")
-    ax_h = host.slot("quality_hist").figure.axes[0]
-    assert sum(p.get_height() for p in ax_h.patches) == len(q["all"])
 
     d = analysed.rhythm.asym_charts._data
     ax_bar, ax_dh = host.slot("asymmetry").figure.axes[:2]

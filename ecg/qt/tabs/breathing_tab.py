@@ -171,7 +171,7 @@ class BreathingTab(QtWidgets.QWidget):
         self.btn_run = QtWidgets.QPushButton("Find breaths")
         self.btn_run.setToolTip("Find the breaths with the settings as typed")
         self.btn_run.clicked.connect(lambda: self.run())
-        self.btn_csv = QtWidgets.QPushButton("Export CSV…")
+        self.btn_csv = QtWidgets.QPushButton("CSV…")
         self.btn_csv.setEnabled(False)
         self.btn_csv.clicked.connect(self.export_csv)
         self.btn_help = QtWidgets.QPushButton("?")
@@ -269,7 +269,7 @@ class BreathingTab(QtWidgets.QWidget):
             e.returnPressed.connect(self.draw)
             ne.addWidget(e)
             self.ent_evt[key] = e
-        self.btn_evt_csv = QtWidgets.QPushButton("Export events CSV…")
+        self.btn_evt_csv = QtWidgets.QPushButton("Events CSV…")
         self.btn_evt_csv.clicked.connect(lambda: self.export_events_csv())
         ne.addWidget(self.btn_evt_csv)
         nav.addWidget(self.nav_evt)
@@ -450,8 +450,12 @@ class BreathingTab(QtWidgets.QWidget):
         rp = self.win.recording.detection.rpeaks_ok
         if res is None or rp is None:
             return None, True
+        # The RR intervals HRV leaves out (removed, missed beats, noisy
+        # regions, RR bounds) are left out of the coupling too.
+        from ecg.io.breathing_export import rr_options, rr_options_key
+        opts = rr_options(self.win.figures)
         key = (tuple((d.get("kind"), d.get("t"), d.get("ok"), d.get("t_start"), d.get("t_end"))
-                     for d in review), resp.peaks_basis(rp))
+                     for d in review), resp.peaks_basis(rp), *rr_options_key(opts))
         hit = self._cp_cache
         if hit is not None and hit[0] is res and hit[1] == key:
             return hit[2], True
@@ -459,7 +463,7 @@ class BreathingTab(QtWidgets.QWidget):
             self._cp_timer.start()
             return None, False
         try:
-            cp = bh.coupling(res, rp, float(self.win.recording.signal.fs), review)
+            cp = bh.coupling(res, rp, float(self.win.recording.signal.fs), review, **opts)
         except Exception as exc:          # never stops the tab
             log.debug("breathing coupling: %s", exc)
             cp = None
@@ -471,6 +475,8 @@ class BreathingTab(QtWidgets.QWidget):
         self._show_coupling(cp)
 
     def _show_coupling(self, cp: "Optional[Any]") -> None:
+        """The three coupling tiles: HR swing per breath, breath-HR coupling
+        (phase locking), HF power at the breathing rate."""
         tile = self.tiles["rsa_bpm"]
         v = cp.rsa_bpm if cp is not None else float("nan")
         tile.value.setText(f"{v:.1f}" if np.isfinite(v) else "—")
@@ -478,6 +484,29 @@ class BreathingTab(QtWidgets.QWidget):
         lag = cp.lag_s if cp is not None else float("nan")
         tile.note.setText(tile.unit + (f"\nHR lags {lag:+.0f} s (r {cp.lag_r:.2f})"
                                        if cp is not None and np.isfinite(lag) else ""))
+        tile = self.tiles["rsa_plv"]
+        v = cp.plv if cp is not None else float("nan")
+        tile.value.setText(f"{v:.2f}" if np.isfinite(v) else "—")
+        tile.value.setEnabled(True)
+        amp = cp.plv_amp_bpm if cp is not None else float("nan")
+        where = (f" at {cp.plv_phase_pct:.0f} % of the cycle"
+                 if cp is not None and np.isfinite(cp.plv_phase_pct) else "")
+        tile.note.setText("0 = unrelated, 1 = the same swing every breath"
+                          + (f"\n{amp:.1f} bpm{where} ({cp.plv_cycles} cycles)"
+                             if cp is not None and np.isfinite(amp)
+                             else f"\nunder {bh.PLV_MIN_CYCLES} breath cycles measured"))
+        tile = self.tiles["br_hf_ms2"]
+        v = cp.hf_ms2 if cp is not None else float("nan")
+        tile.value.setText(f"{v:.2f}" if np.isfinite(v) else "—")
+        tile.value.setEnabled(True)
+        peak = cp.hf_ratio if cp is not None else float("nan")
+        # Windows dropped because the breathing is past half the heart rate:
+        # said, rather than the value just missing.
+        n_alias = int(getattr(cp, "hf_aliased", 0) or 0) if cp is not None else 0
+        tile.note.setText(tile.unit
+                          + (f"\npeak ×{peak:.1f} the bands beside" if np.isfinite(peak) else "")
+                          + (f"\n{n_alias} × {bh.HF_WIN_S:.0f} s left out: breathing past half "
+                             "the heart rate" if n_alias else ""))
 
     # ── refresh ───────────────────────────────────────────────────
     def refresh(self, quick: bool = False) -> None:
@@ -497,9 +526,10 @@ class BreathingTab(QtWidgets.QWidget):
         cp, cp_known = self.coupling(res, review, later=quick)
         for key, _l, unit, fmt in bv._TILES:
             tile = self.tiles[key]
-            if key == "rsa_bpm":
+            if key in bv._COUPLING_TILES:
                 if cp_known:
-                    self._show_coupling(cp)
+                    if key == "rsa_bpm":    # fills every coupling tile
+                        self._show_coupling(cp)
                 else:                       # being computed: the last value, dimmed
                     tile.value.setEnabled(False)
                 continue
@@ -603,6 +633,10 @@ class BreathingTab(QtWidgets.QWidget):
                                   + "wheel to zoom, click a time to see the trace there")
         elif which == bv.V_EVT:
             self.lbl_view.setText(er_msg or "onset: each annotation's start")
+        elif which == bv.V_PHASE:
+            self.lbl_view.setText("every breath cycle stretched to the same length, then averaged")
+        elif which == bv.V_SWING:
+            self.lbl_view.setText("one point per breath cycle: its swing against its own rate")
         else:
             self.lbl_view.setText("the two rules, drawn: the orange lines are the thresholds")
         rp = self.win.recording.detection.rpeaks_ok
@@ -611,10 +645,19 @@ class BreathingTab(QtWidgets.QWidget):
         ev = bv._events(self.win.recording)
         edits = list(self.edits())
         xs = np.asarray(x)
+        cp_view, cp_msg = None, ""
+        if which in (bv.V_PHASE, bv.V_SWING):
+            if rp is None or not len(rp):
+                cp_msg = "Detect the beats first: the heart rate is read between them."
+            elif self.state() == OUT_OF_DATE:
+                cp_msg = "The breaths were found on earlier peaks: Find breaths again."
+            else:
+                cp_view, _known = self.coupling(res, review, later=False)
         self.unhover()
         self.canvas.update_figure(
             lambda fig: bv.draw_breathing(fig, res, xs, fs, t0, view, rp, which, review, cur,
-                                          ev, edits, rate_span, show_median, er, er_msg, width))
+                                          ev, edits, rate_span, show_median, er, er_msg, width,
+                                          cp_view, cp_msg))
 
     # ── Around events ─────────────────────────────────────────────
     def events_response(self) -> "tuple[Optional[bh.EventResponse], str]":
@@ -777,7 +820,8 @@ class BreathingTab(QtWidgets.QWidget):
             self._drag = self._drag_last = float(event.xdata) - t0
             return
         if self._which == bv.V_TRACE and self._edit:
-            self.edit_at(float(event.xdata) - t0)
+            self.edit_at(float(event.xdata) - t0, pick_s=bv.pick_s(event),
+                         exact=bv.shift_held(event))
             return
         if self._which == bv.V_RATE:
             self._view = float(event.xdata) - t0 - self._width / 2
@@ -837,8 +881,8 @@ class BreathingTab(QtWidgets.QWidget):
                    round(pv.get("t_off", 0.0), 3))
             layer_for(self.canvas).show(key, lambda fig: bv.noise_hover_marker(fig, pv, t0))
             return
-        pv = resp.edit_preview(res, at)
-        key = (pv["op"], round(pv["t"], 3), id(res))
+        pv = resp.edit_preview(res, at, bv.pick_s(event), bv.shift_held(event))
+        key = (pv["op"], round(pv["t"], 3), bool(pv.get("exact")), id(res))
         layer_for(self.canvas).show(key, lambda fig: bv.breath_hover_marker(fig, res, pv, t0))
 
     def unhover(self) -> None:
@@ -858,16 +902,19 @@ class BreathingTab(QtWidgets.QWidget):
             self.show_view(bv.V_TRACE)
         self._update_edit_bar()
 
-    def edit_at(self, t: float) -> None:
-        """Add a breath at *t* (s from the trace start), or remove the one there."""
+    def edit_at(self, t: float, pick_s: float = resp.EDIT_MATCH_S,
+                exact: bool = False) -> None:
+        """Add a breath at *t* (s from the trace start), or remove the one
+        there (within *pick_s*); *exact* (Shift+click): add one right there."""
         res = self.current()
         if res is None:
             return
         edits = self.edits()
         before = list(edits)
-        if resp.toggle_edit(edits, res, t) == "exists":
+        if resp.toggle_edit(edits, res, t, pick_s, exact) == "exists":
             self.lbl_edits.setText("a breath is already at the top of the activity there: "
-                                   "click its dot to remove it")
+                                   "click its dot to remove it, or Shift+click to add one "
+                                   "exactly where you click")
             self.lbl_edits.setStyleSheet(_warn_css())
             return
         if len(edits) < len(before):
@@ -1124,6 +1171,11 @@ class BreathingTab(QtWidgets.QWidget):
             an.breathing = resp.apply_edits(box["res"], self.edits())
             an.breathing_basis = basis
             self.refresh()
+            # LF / HF say where the breathing is: their status line and the PSD.
+            host = self.win.figures
+            host.analysis_ctrl.refresh_result_labels()
+            if (an.results or {}).get("hrv_freq") is not None:
+                host.plot_ctrl.plot_psd(an.results)
             self._notify_compare()
 
         def end() -> None:
