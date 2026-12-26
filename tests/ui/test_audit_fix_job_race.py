@@ -183,7 +183,7 @@ def test_analyze_without_changes_still_lands(ana_app):
 def test_restore_worker_reads_the_file_it_was_started_for(monkeypatch):
     read: list = []
 
-    def _load(path, channel):
+    def _load(path, channel, **_kw):
         read.append(path)
         raise IOError("stop here")
     monkeypatch.setattr(session_service, "load_mat_signal", _load)

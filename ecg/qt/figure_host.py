@@ -51,8 +51,6 @@ PLACEHOLDERS = {
     "arr_ribbon": "Click Classify events: the episodes appear here along the recording.",
     "arr_detail": "Select an event in the list to see the ECG around it.",
     "compare": "Set the segments above, then click Compare.",
-    "quality_time": "Click Analyze: each beat's correlation with the template, over time.",
-    "quality_hist": "Click Analyze to see the distribution.",
 }
 
 
@@ -418,9 +416,11 @@ class FigureHost:
         self.ui = UIState()
         self._slots: "dict[str, FigureSlot]" = _Slots()
         self._screen_charts: "dict[str, Callable[[Any], None]]" = {}
-        # cb_freq_band: no band-preset selector (Tk had none either), so
-        # get_freq_bands() keeps the Mouse Thireau bands.
+        # cb_freq_band: none; get_freq_bands() reads the preset kept in
+        # analysis.freq_band_preset, which the Rhythm & HRV tab's Bands
+        # selector sets (on_freq_band_preset shows a restored one there).
         self.cb_freq_band = None
+        self.on_freq_band_preset: "Optional[Callable[[str], None]]" = None
         # The run buttons the controllers hand to _start_async_result (which
         # ignores them: Qt's jobs disable the actions). Not None: a None
         # button means "no tab built" and stops the run.
@@ -503,6 +503,10 @@ class FigureHost:
         return self._slots[name]
 
     # ── Tk app methods PlotController / AnalysisController call ──
+    def _get_freq_bands(self) -> tuple:
+        """The (vlf, lf, hf) of the band preset chosen (Rhythm & HRV › Bands)."""
+        return self.analysis_ctrl.get_freq_bands()
+
     def _qtc_formula(self) -> str:
         return self.analysis.qtc_formula
 

@@ -72,8 +72,8 @@ def test_the_strip_names_the_noisy_regions():
     from ecg.app.context_fields import exclusion_field
     vals = {"rr.n_excluded": 4, "rr.n_spanning_removed": 4, "rr.excluded_pct": 1.0}
     t = NS(has=lambda k: k in vals, value=lambda k, d=None: vals.get(k, d))
-    assert "spanning a removed beat" in exclusion_field(t).text
-    assert "4 in a noisy region or across a removed beat" in exclusion_field(t, True).text
+    assert "spanning a removed or missed beat" in exclusion_field(t).text
+    assert "4 in a noisy region or across a removed or missed beat" in exclusion_field(t, True).text
 
 
 def test_delta_hr_is_bpm_and_percent_of_the_reference():

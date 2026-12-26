@@ -28,7 +28,7 @@ import numpy as np
 from PySide6 import QtWidgets
 
 from ecg.core.analysis import normalize_ensemble_beats, recompute_qtc_column, ENSEMBLE_BEATS_DEFAULT
-from ecg.core.models import normalize_qtc_formula
+from ecg.core.models import MouseECG, normalize_qtc_formula
 from ecg.io.session import load_session
 from ecg.qt.figure_host import Value
 from ecg.qt.dialogs.settings_dialog import set_max_rr
@@ -104,13 +104,16 @@ class QtSession:
         return True
 
     def _saved(self, result: dict, gen: int) -> None:
+        from ecg.app.session_controller import REGISTRY_FAILED
         name = Path(result["out_path"]).name
+        failed = "" if result.get("registry_ok", True) else f"  |  {REGISTRY_FAILED}"
         if gen != self.win.generation:
-            self.win.set_status(f"Session saved — {name} (the recording open before this one)")
+            self.win.set_status(f"Session saved — {name} (the recording open before this one)"
+                                + failed)
             return
         self.win.session_dirty = False
         self.saved_at = result["saved_at"]
-        self.win.set_status(f"Session saved — {name}")
+        self.win.set_status(f"Session saved — {name}{failed}")
 
     # ── restore ─────────────────────────────────────────────
     def check(self, path: str, ask: bool = True,
@@ -132,11 +135,15 @@ class QtSession:
                 otherwise()
             return
         if ask:
+            # Found by its content after the file was moved or renamed
+            # (ecg.io.session.find_moved_session): where it was is said.
+            moved = state.get("moved_from")
+            was_at = f"  Saved when the file was at:\n  {moved}\n" if moved else ""
             answer = QtWidgets.QMessageBox.question(
                 self.win, "Session found",
                 "A saved analysis was found for this file:\n\n"
                 f"  Saved:  {state.get('saved_at', 'unknown time')}\n"
-                f"  Beats:  {state.get('n_beats', '?')}\n\n"
+                f"  Beats:  {state.get('n_beats', '?')}\n{was_at}\n"
                 "Restore it?  (No = load raw signal — click Detect peaks to re-run)")
             if answer != QtWidgets.QMessageBox.StandardButton.Yes:
                 if otherwise is not None and gen == self.win.generation:
@@ -167,6 +174,18 @@ class QtSession:
 
         fs, n_samples = bundle["fs"], bundle["n_samples"]
         s.fs = fs
+        s.fs_source = bundle.get("fs_source")
+        # The Sampling rate field: a rate never confirmed (an old session of a
+        # file without its rate) counts as not entered, Detect peaks asks.
+        ent = getattr(host, "ent_fs", None)
+        if ent is not None:
+            ent.set(fs if s.fs_source == "entered" else 0)
+        # The band preset the session's spectra used (None: saved before the
+        # choice, LF from 0.4 Hz; the preset in effect stays, and values of
+        # another band read out of date).
+        preset = bundle.get("freq_band_preset")
+        if preset in MouseECG.FREQ_BAND_CHOICES:
+            host.analysis_ctrl.set_freq_band_preset(str(preset))
         s.raw = bundle["signal_raw"]
         s.channel = bundle.get("detected_ch")
         s.time = np.arange(n_samples) / fs
@@ -283,7 +302,9 @@ class QtSession:
         if n_reapplied:
             det.refresh()
         quality_note = self.ctrl.restore_beat_quality_times(bundle)
-        host.freshness.stamp_restored(bundle.get("freshness_basis"))
+        host.freshness.stamp_restored(bundle.get("freshness_basis"),
+                                      peaks_moved=bool(bundle.get("trace_turned_over")
+                                                       or bundle.get("prepare_failed")))
         ui = host.ui
         ui.computed_at = bundle.get("computed_at")
         ui.peaks_edited_at = bundle.get("peaks_edited_at")
@@ -308,6 +329,12 @@ class QtSession:
         n_beats = len(d.rpeaks_ok) if d.rpeaks_ok is not None else 0
         legacy = "; ".join(list(bundle.get("legacy_notes") or [])
                            + ([quality_note] if quality_note else []))
+        if bundle.get("prepare_warning"):
+            legacy = "; ".join(x for x in (bundle["prepare_warning"], legacy) if x)
+        if s.fs_source == "session":
+            # First: every value depends on it.
+            legacy = "; ".join(x for x in (f"{fs} Hz is not in the file: check it "
+                                           "(Detect peaks asks for it)", legacy) if x)
         status = (f"Session restored — {n_beats} beats  |  {n_samples / fs:.0f} s recording"
                   + ("  |  results ready" if a.results is not None else "")
                   + (f"  |  older session: {legacy}" if legacy else ""))

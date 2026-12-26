@@ -25,25 +25,23 @@ import pandas as pd
 
 from ecg.core.models import MouseECG
 from ecg.core.models import QT_REPORTED, reported_interval_columns
-from ecg.core.analysis import recorded_rr_max
-from ecg.core.analysis import interval_definitions_text
+from ecg.core.analysis import interval_definitions_text, recorded_rr_max
 from ecg.core.filtering import downsample_xy_for_display
 from ecg.core.wave_template import WaveTemplate
 from ecg.core.analysis import (
     ensemble_beats_used, ensemble_short_text,
     intervals_use_legacy_definitions, qt_beat_variability, qtc_rr_column,
-    hrv_freq_is_legacy, hrv_freq_withheld_reason,
+    hf_limit_text, hrv_freq_is_legacy, hrv_freq_withheld_reason,
     rr_bounds_label, LEGACY_SPECTRAL_TEXT,
     rr_exclusion_text,
     rr_interval_series, rr_timeseries,
     hrv_spectrum_gapped, successive_valid_pairs, rr_asymmetry_indices,
-    beat_quality_times,
     MIN_BEATS_SPECTRAL, band_mask, hrv_spectrum, mean_hr_bpm,
     spectral_band_metrics,
 )
 from ecg.core.metric_table import (
     MIN_PAIRS_ASYMMETRY, MISSING, MetricTable, _first_value, asymmetry_text,
-    build_metric_table, format_metric, nonlinear_basis_text, quality_tile_texts,
+    build_metric_table, format_metric, nonlinear_basis_text, artifact_text,
     results_rr_valid, rhythm_cards,
 )
 from ecg.app.plots import centered_ylim, style_axes, wrap_fig_text
@@ -160,26 +158,6 @@ def draw_qtc_rr(axr: Any, fit: dict, annotate: bool = True) -> None:
     axr.set_xlabel("Ensemble mean preceding RR (ms)" if fit.get("smoothed")
                    else "Preceding RR (ms)", fontsize=8)
     axr.set_ylabel("QTc (ms)", fontsize=8)
-
-
-def quality_plot_series(r: dict, rpeaks_s: "Optional[np.ndarray]" = None) -> dict:
-    """What the quality panel plots, from the results *r*: the scored beats'
-    times and correlations (t, v), their rolling mean (win, roll_t, roll)
-    and every finite correlation (all, for the histogram)."""
-    t, v = beat_quality_times(r, rpeaks_s)
-    n_pts = len(v)
-    # Rolling mean over the aligned (time, corr) pairs, so the line has
-    # exactly one time per value.
-    win = min(50, max(10, n_pts // 20)) if n_pts >= 10 else 0
-    if win >= 2 and n_pts >= win:
-        roll = np.convolve(v, np.ones(win) / win, mode="valid")
-        roll_t = t[win - 1: win - 1 + len(roll)]
-    else:
-        roll = np.array([])
-        roll_t = np.array([])
-    bc_all = np.asarray(r.get("beat_corr", []), dtype=float)
-    return {"t": t, "v": v, "win": win, "roll": roll, "roll_t": roll_t,
-            "all": bc_all[np.isfinite(bc_all)]}
 
 
 # ── RR tachogram and histogram (PlotController.plot_rr) ───────────────────
@@ -735,7 +713,7 @@ class PlotController:
 
         Same "no Core Analysis dependency" RR/HR computation as the
         Detection tab's strip (rp/fs only, np.diff(rp)/fs*1000) --
-        the Detection tab's own RR/HR/Quality mini-strip already updates
+        the Detection tab's own RR/HR mini-strip already updates
         live on every peak add/remove/threshold change; this brings the
         HRV tab's full tachogram in line instead of it going blank
         ("Run analysis to display") until the next Analyze click.
@@ -1092,8 +1070,8 @@ class PlotController:
         "n_points", "df_hz", "stored": bool, "stale_numbers": bool}."""
         fd = r.get("hrv_freq")
         attrs = getattr(fd, "attrs", {}) if fd is not None else {}
-        bands = attrs.get("bands") or [list(MouseECG.VLF), list(MouseECG.LF),
-                                        list(MouseECG.HF)]
+        # Nothing stored: the bands the next frequency HRV will use.
+        bands = attrs.get("bands") or self.app._get_freq_bands()
         bands = [tuple(float(x) for x in b) for b in bands]
         out: dict = {"withheld": None, "freqs": None, "psd": None, "metrics": {},
                      "bands": bands, "n_points": 0, "df_hz": float("nan"),
@@ -1217,6 +1195,12 @@ class PlotController:
             df = disp["df_hz"]
             n_pts = disp["n_points"]
             stale = disp["stale_numbers"]
+            # HF past half the mean heart rate: marked, the values unchanged.
+            hr_mean = float((r.get("hr") or {}).get("mean") or float("nan"))
+            hf_limit = hr_mean / 120.0 if hf_limit_text(None, hf, hr_mean) else None
+            # The breathing rate found on the Breathing tab, wherever it falls.
+            ctrl = getattr(self.app, "analysis_ctrl", None)
+            br_min = ctrl.breathing_rate() if ctrl is not None else None
 
             # Band colours (BLUE_DARK/PURPLE/GREEN_DARK) are lightened for
             # dark mode by theme.py's _adapt_for_mode(); at a fixed alpha
@@ -1241,6 +1225,12 @@ class PlotController:
                 if hf_peak_hz is not None and hf_mask.any():
                     ax.plot(hf_peak_hz, float(psd[hf_mask].max()),
                             marker="v", ms=7, color=GREEN_DARK, zorder=5)
+                if br_min is not None and br_min / 60.0 < MouseECG.PSD_XLIM:
+                    ax.axvline(br_min / 60.0, color=ORANGE_DARK, lw=1.4, zorder=4,
+                               label=f"Breathing ({br_min / 60.0:.2f} Hz, {br_min:.0f}/min)")
+                if hf_limit is not None and hf_limit < MouseECG.PSD_XLIM:
+                    ax.axvline(hf_limit, color=ORANGE, lw=1.2, ls="--", zorder=4,
+                               label=f"Half the heart rate ({hf_limit:.2f} Hz): HF not measurable beyond")
                 ax.set_xlabel("Frequency (Hz)")
                 ax.set_ylabel("PSD (ms²/Hz)")
                 ax.set_xlim(0, MouseECG.PSD_XLIM)
@@ -1749,99 +1739,12 @@ class PlotController:
         if show is not None:
             show(self.app, name, data)
 
-    def plot_quality_panel(self, r: dict, t: MetricTable) -> None:
-        """The Signal & Detection tab's quality panel: the values from the
-        metric table, the correlation over time and its histogram.
-
-        Surfaces numbers the app already computes: mean beat-to-template
-        correlation, % of beats below the 0.90 threshold, the artifact-
-        correction breakdown. This is a judgment about DATA TRUSTWORTHINESS,
-        not physiology -- deliberately has no experimental-context-dependent
-        reference ranges. The score itself follows detection, not results
-        (TabDetectionMixin._refresh_quality_live).
-        """
-        # sq_noisy_time: duration-weighted counterpart of sq_badbeats (a
-        # beat-count percentage can understate noise burden on rodent ECG).
-        for key, text in quality_tile_texts(t).items():
-            lbl = self.app._quality_vals.get(key)
-            if lbl is not None:
-                lbl.configure(text=text)
-
-        beat_corr = r.get("beat_corr")
-        if beat_corr is None or len(beat_corr) <= 4 or self.app.detection.rpeaks_ok is None:
-            return
-        # Times of the beats actually scored (edge beats are not), from
-        # the results; the windowed peaks only for older results.
-        _rp = None
-        if r.get("beat_corr_t_s") is None:
-            _wp = self.app._windowed_peaks()
-            _rp = (_wp if _wp is not None else self.app.detection.rpeaks_ok
-                   ).astype(float) / self.app.signal.fs
-        q = quality_plot_series(r, _rp)
-        _bc_t, _bc_v = q["t"], q["v"]
-        _win, _roll, _roll_t = q["win"], q["roll"], q["roll_t"]
-        self._on_screen("quality", q)
-
-        def _compact(ax) -> None:
-            style_axes(ax)
-            ax.tick_params(labelsize=7)
-
-        def draw_quality_time(fig):
-            ax = fig.add_subplot(111)
-            _compact(ax)
-            if len(_bc_v) == 0:
-                # No (time, corr) pair -- only possible for older
-                # results without beat times when the windowed peaks
-                # are empty (e.g. mid session restore). Nothing valid
-                # to plot this frame.
-                ax.text(0.5, 0.5, "No quality data for the current window",
-                        transform=ax.transAxes, ha="center", va="center",
-                        fontsize=8, color=PLOT["muted"])
-                return
-            # Scatter individual beats, coloured by quality
-            if len(_bc_t) != len(_bc_v):
-                log.debug("quality plot length mismatch: %d vs %d",
-                          len(_bc_t), len(_bc_v))
-            sc = ax.scatter(_bc_t, _bc_v, s=2, c=_bc_v, cmap="viridis",
-                            vmin=0.7, vmax=1.0, alpha=0.35, rasterized=True, zorder=2)
-            if len(_roll_t) and len(_roll):
-                ax.plot(_roll_t, _roll, color=BLUE, lw=1.4, zorder=3,
-                        label=f"rolling mean (n={_win})")
-            ax.axhline(0.90, color=ORANGE, lw=1.0, ls=":", alpha=0.8,
-                       label="threshold 0.90")
-            ax.set_xlabel("Time (s)", fontsize=7)
-            ax.set_ylim(max(0, float(np.nanmin(_bc_v)) - 0.05), 1.02)
-            ax.legend(framealpha=0, fontsize=6, loc="lower right")
-            try:
-                # The only key to the point colours.
-                cb = fig.colorbar(sc, ax=ax, fraction=0.05, pad=0.02, aspect=12,
-                                  ticks=[0.7, 0.85, 1.0])
-                cb.set_label("correlation", fontsize=6, color=PLOT["muted"])
-                cb.ax.tick_params(labelsize=6, length=2, colors=PLOT["muted"])
-                cb.outline.set_edgecolor(PLOT["border"])
-            except Exception as e:
-                log.debug("colorbar render failed: %s", e)
-
-        dst = self.app._slots.get("quality_time")
-        if dst is not None:
-            dst.update(draw_quality_time)
-
-        _bc_all = q["all"]
-
-        def draw_quality_hist(fig):
-            ax = fig.add_subplot(111)
-            _compact(ax)
-            if not len(_bc_all):
-                return
-            # Same bin rule as the Beat Template's correlation histogram.
-            ax.hist(_bc_all, bins=min(40, max(10, len(_bc_all) // 4)),
-                    color=GREEN, alpha=0.75, edgecolor="none")
-            ax.axvline(0.90, color=ORANGE, lw=1.0, ls=":")
-            ax.set_xlabel("Correlation with template", fontsize=7)
-
-        dst = self.app._slots.get("quality_hist")
-        if dst is not None:
-            dst.update(draw_quality_hist)
+    def plot_quality_panel(self, t: MetricTable) -> None:
+        """The one value of the quality panel that follows the results; the
+        rest follows the peaks (TabDetectionMixin._refresh_quality_live)."""
+        lbl = self.app._quality_vals.get("sq_artifact")
+        if lbl is not None:
+            lbl.configure(text=artifact_text(t))
 
     def plot_table_views(self, r: dict) -> None:
         """What reads the shared table of *r*: the Signal & Detection tab's quality
@@ -1866,9 +1769,9 @@ class PlotController:
             r, sig_quality=self.app.detection.sig_quality,
             artifact_report=self.app.analysis.artifact_report,
             window=self._report_window(), signal_end_s=self._signal_end_s(),
-            asymmetry=asym_ix, quality_coverage=self.app.detection.quality_coverage())
+            asymmetry=asym_ix)
 
-        self.plot_quality_panel(r, t)
+        self.plot_quality_panel(t)
         self.plot_rhythm_view(t)
 
         # ── asymmetry: RR asymmetry (Porta / Guzik index), Rhythm & HRV ───────

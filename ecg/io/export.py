@@ -26,10 +26,12 @@ from ecg.core.models import (
 )
 from ecg.core.models import QT_REPORTED, reported_interval_columns, reported_intervals
 from ecg.core.detection import premature_summary_rows
+from ecg.core.quality import Quality, quality_text
 from ecg.core.analysis import (
     HR_RANGE_TEXT, LEGACY_SPECTRAL_TEXT, SPECTRAL_METHOD_TEXT, spectrum_segments_text,
+    hf_limit_text, short_window_text,
     analysed_duration_s, analysis_provenance_rows, analysis_window_span,
-    hrv_freq_is_legacy, hrv_freq_withheld_reason,
+    fs_source_text, hrv_freq_is_legacy, hrv_freq_withheld_reason,
     interval_bins, interval_disclosure_rows, interval_sheet_frames,
     nonlinear_subset_text, qtc_formula_text, rr_exclusion_report,
     RR_ASYMMETRY_TEXT,
@@ -498,13 +500,14 @@ class ExcelExporter:
         fs:          int,
         filepath:    "Optional[str]",
         subject:     str,
-        sig_quality: "Optional[int]",
+        sig_quality: "Optional[Quality]",
         epoch_df:    "Optional[pd.DataFrame]",
         qtc_formula: "Optional[str]" = None,
         analysis_window: "Optional[tuple]" = None,
         artifact_report: "Optional[dict]" = None,
         filter_text:     "Optional[str]" = None,
         signal_crop:     "Optional[dict]" = None,
+        fs_source:       "Optional[str]" = None,
     ) -> "Workbook":
         """Build and return a formatted openpyxl Workbook.
 
@@ -562,7 +565,7 @@ class ExcelExporter:
         provenance = analysis_provenance_rows(
             cast(dict, results), window=analysis_window, signal_end_s=sig_end,
             artifact_report=artifact_report, filter_text=filter_text,
-            qtc_formula=None, signal_crop=signal_crop)
+            qtc_formula=None, signal_crop=signal_crop, fs_source=fs_source)
         n_ivl_rows = len(interval_disclosure_rows(results.get("intervals")))
         if n_ivl_rows:
             provenance, ivl_rows = provenance[:-n_ivl_rows], provenance[-n_ivl_rows:]
@@ -578,7 +581,7 @@ class ExcelExporter:
             *provenance,
             ("HR mean",        f"{hr['mean']:.1f} bpm  (60000 / mean NN)"),
             ("HR range",       f"{hr['min']:.0f} – {hr['max']:.0f} bpm  ({HR_RANGE_TEXT})"),
-            ("Signal quality", f"{sig_quality}%" if sig_quality is not None else "—"),
+            ("Signal quality", quality_text(sig_quality)),
         ]
         # A withheld spectrum leaves no HRV_Frequency sheet: say why here.
         freq_withheld = hrv_freq_withheld_reason(cast(dict, results))
@@ -592,6 +595,10 @@ class ExcelExporter:
                 cover_rows.append(("Frequency HRV",
                                    LEGACY_SPECTRAL_TEXT if hrv_freq_is_legacy(cast(dict, results))
                                    else SPECTRAL_METHOD_TEXT + (f"; {_seg}" if _seg else "")))
+                if _short := short_window_text(cast(dict, results)):
+                    cover_rows.append(("LF band", _short))
+                if _limit := hf_limit_text(cast(dict, results)):
+                    cover_rows.append(("HF band", _limit))
         # Beats behind the non-linear metrics (entropy block may be capped).
         _nl = results.get("hrv_nonlin")
         if _nl is not None and not _nl.empty:
@@ -737,6 +744,7 @@ class ExcelExporter:
         filepath: "Optional[str]",
         fs:       "Optional[float]",
         time:     "Optional[np.ndarray]" = None,
+        fs_source: "Optional[str]" = None,
     ) -> "Workbook":
         """A workbook holding only a Cover sheet (subject, file, rate,
         duration, and that the core HRV results were not computed), for an
@@ -757,11 +765,13 @@ class ExcelExporter:
         val_font = Font(name="Calibri", size=11)
         fill = PatternFill("solid", fgColor="EFF3FB")
         rate = _finite(fs)
+        rate_note = fs_source_text(fs_source)
         rows = [
             ("Subject",       subject),
             ("File",          os.path.basename(filepath or "—")),
             ("Analysis date", datetime.now().strftime("%Y-%m-%d  %H:%M:%S")),
-            ("Sampling rate", f"{rate:g} Hz" if rate is not None else "—"),
+            ("Sampling rate", f"{rate:g} Hz" + (f", {rate_note}" if rate_note else "")
+                              if rate is not None else "—"),
             ("Recording duration", f"{float(time[-1]):.1f} s" if time is not None and len(time)
                                    else "—"),
             ("Core HRV",      cls.AUTONOMIC_ONLY_NOTE),
@@ -1422,6 +1432,7 @@ def _prism_notes(
     hrv_window: Any, signal_end_s: "Optional[float]",
     artifact_report: "Optional[dict]", filter_text: "Optional[str]",
     qtc_formula: "Optional[str]", signal_crop: "Optional[dict]",
+    fs_source: "Optional[str]",
     premature_summary: "Optional[dict]", autonomic: Any,
     autonomic_spwvd: "Optional[dict]", event_table: "Optional[pd.DataFrame]",
     event_params: "Optional[dict]", comparison: Any, left_out: str,
@@ -1440,7 +1451,7 @@ def _prism_notes(
     rows += analysis_provenance_rows(
         cast(dict, results), window=hrv_window, signal_end_s=signal_end_s,
         artifact_report=artifact_report, filter_text=filter_text,
-        qtc_formula=qtc_formula, signal_crop=signal_crop)
+        qtc_formula=qtc_formula, signal_crop=signal_crop, fs_source=fs_source)
     # A withheld spectrum leaves no frequency-domain table: say why.
     freq_withheld = hrv_freq_withheld_reason(cast(dict, results))
     if freq_withheld:
@@ -1449,6 +1460,10 @@ def _prism_notes(
         _seg = spectrum_segments_text(getattr(results.get("hrv_freq"), "attrs", None))
         if _seg:
             rows.append(("Frequency HRV", "spectrum " + _seg))
+        if _short := short_window_text(cast(dict, results)):
+            rows.append(("LF band", _short))
+        if _limit := hf_limit_text(cast(dict, results)):
+            rows.append(("HF band", _limit))
     # Premature beats (RR-based): counts, per-hour rates, definition.
     rows += [(label.strip(), value)
              for label, value in premature_summary_rows(premature_summary)]
@@ -1523,6 +1538,7 @@ class PrismExporter:
         artifact_report: "Optional[dict]" = None,
         filter_text:     "Optional[str]" = None,
         signal_crop:     "Optional[dict]" = None,
+        fs_source:       "Optional[str]" = None,
         left_out:        str = "",
         metrics:         Any = None,
     ) -> int:
@@ -1599,7 +1615,7 @@ class PrismExporter:
             results, subject=subject, context_label=context_label,
             hrv_window=hrv_window, signal_end_s=signal_end_s,
             artifact_report=artifact_report, filter_text=filter_text,
-            qtc_formula=qtc_formula, signal_crop=signal_crop,
+            qtc_formula=qtc_formula, signal_crop=signal_crop, fs_source=fs_source,
             premature_summary=premature_summary, autonomic=autonomic,
             autonomic_spwvd=autonomic_spwvd, event_table=event_table,
             event_params=event_params, comparison=comparison, left_out=left_out)

@@ -450,8 +450,12 @@ class BreathingTab(QtWidgets.QWidget):
         rp = self.win.recording.detection.rpeaks_ok
         if res is None or rp is None:
             return None, True
+        # The RR intervals HRV leaves out (removed, missed beats, noisy
+        # regions, RR bounds) are left out of the coupling too.
+        from ecg.io.breathing_export import rr_options, rr_options_key
+        opts = rr_options(self.win.figures)
         key = (tuple((d.get("kind"), d.get("t"), d.get("ok"), d.get("t_start"), d.get("t_end"))
-                     for d in review), resp.peaks_basis(rp))
+                     for d in review), resp.peaks_basis(rp), *rr_options_key(opts))
         hit = self._cp_cache
         if hit is not None and hit[0] is res and hit[1] == key:
             return hit[2], True
@@ -459,7 +463,7 @@ class BreathingTab(QtWidgets.QWidget):
             self._cp_timer.start()
             return None, False
         try:
-            cp = bh.coupling(res, rp, float(self.win.recording.signal.fs), review)
+            cp = bh.coupling(res, rp, float(self.win.recording.signal.fs), review, **opts)
         except Exception as exc:          # never stops the tab
             log.debug("breathing coupling: %s", exc)
             cp = None
@@ -471,6 +475,8 @@ class BreathingTab(QtWidgets.QWidget):
         self._show_coupling(cp)
 
     def _show_coupling(self, cp: "Optional[Any]") -> None:
+        """The three coupling tiles: HR swing per breath, breath-HR coupling
+        (phase locking), HF power at the breathing rate."""
         tile = self.tiles["rsa_bpm"]
         v = cp.rsa_bpm if cp is not None else float("nan")
         tile.value.setText(f"{v:.1f}" if np.isfinite(v) else "—")
@@ -478,6 +484,29 @@ class BreathingTab(QtWidgets.QWidget):
         lag = cp.lag_s if cp is not None else float("nan")
         tile.note.setText(tile.unit + (f"\nHR lags {lag:+.0f} s (r {cp.lag_r:.2f})"
                                        if cp is not None and np.isfinite(lag) else ""))
+        tile = self.tiles["rsa_plv"]
+        v = cp.plv if cp is not None else float("nan")
+        tile.value.setText(f"{v:.2f}" if np.isfinite(v) else "—")
+        tile.value.setEnabled(True)
+        amp = cp.plv_amp_bpm if cp is not None else float("nan")
+        where = (f" at {cp.plv_phase_pct:.0f} % of the cycle"
+                 if cp is not None and np.isfinite(cp.plv_phase_pct) else "")
+        tile.note.setText("0 = unrelated, 1 = the same swing every breath"
+                          + (f"\n{amp:.1f} bpm{where} ({cp.plv_cycles} cycles)"
+                             if cp is not None and np.isfinite(amp)
+                             else f"\nunder {bh.PLV_MIN_CYCLES} breath cycles measured"))
+        tile = self.tiles["br_hf_ms2"]
+        v = cp.hf_ms2 if cp is not None else float("nan")
+        tile.value.setText(f"{v:.2f}" if np.isfinite(v) else "—")
+        tile.value.setEnabled(True)
+        peak = cp.hf_ratio if cp is not None else float("nan")
+        # Windows dropped because the breathing is past half the heart rate:
+        # said, rather than the value just missing.
+        n_alias = int(getattr(cp, "hf_aliased", 0) or 0) if cp is not None else 0
+        tile.note.setText(tile.unit
+                          + (f"\npeak ×{peak:.1f} the bands beside" if np.isfinite(peak) else "")
+                          + (f"\n{n_alias} × {bh.HF_WIN_S:.0f} s left out: breathing past half "
+                             "the heart rate" if n_alias else ""))
 
     # ── refresh ───────────────────────────────────────────────────
     def refresh(self, quick: bool = False) -> None:
@@ -497,9 +526,10 @@ class BreathingTab(QtWidgets.QWidget):
         cp, cp_known = self.coupling(res, review, later=quick)
         for key, _l, unit, fmt in bv._TILES:
             tile = self.tiles[key]
-            if key == "rsa_bpm":
+            if key in bv._COUPLING_TILES:
                 if cp_known:
-                    self._show_coupling(cp)
+                    if key == "rsa_bpm":    # fills every coupling tile
+                        self._show_coupling(cp)
                 else:                       # being computed: the last value, dimmed
                     tile.value.setEnabled(False)
                 continue
@@ -603,6 +633,10 @@ class BreathingTab(QtWidgets.QWidget):
                                   + "wheel to zoom, click a time to see the trace there")
         elif which == bv.V_EVT:
             self.lbl_view.setText(er_msg or "onset: each annotation's start")
+        elif which == bv.V_PHASE:
+            self.lbl_view.setText("every breath cycle stretched to the same length, then averaged")
+        elif which == bv.V_SWING:
+            self.lbl_view.setText("one point per breath cycle: its swing against its own rate")
         else:
             self.lbl_view.setText("the two rules, drawn: the orange lines are the thresholds")
         rp = self.win.recording.detection.rpeaks_ok
@@ -611,10 +645,19 @@ class BreathingTab(QtWidgets.QWidget):
         ev = bv._events(self.win.recording)
         edits = list(self.edits())
         xs = np.asarray(x)
+        cp_view, cp_msg = None, ""
+        if which in (bv.V_PHASE, bv.V_SWING):
+            if rp is None or not len(rp):
+                cp_msg = "Detect the beats first: the heart rate is read between them."
+            elif self.state() == OUT_OF_DATE:
+                cp_msg = "The breaths were found on earlier peaks: Find breaths again."
+            else:
+                cp_view, _known = self.coupling(res, review, later=False)
         self.unhover()
         self.canvas.update_figure(
             lambda fig: bv.draw_breathing(fig, res, xs, fs, t0, view, rp, which, review, cur,
-                                          ev, edits, rate_span, show_median, er, er_msg, width))
+                                          ev, edits, rate_span, show_median, er, er_msg, width,
+                                          cp_view, cp_msg))
 
     # ── Around events ─────────────────────────────────────────────
     def events_response(self) -> "tuple[Optional[bh.EventResponse], str]":
@@ -1128,6 +1171,11 @@ class BreathingTab(QtWidgets.QWidget):
             an.breathing = resp.apply_edits(box["res"], self.edits())
             an.breathing_basis = basis
             self.refresh()
+            # LF / HF say where the breathing is: their status line and the PSD.
+            host = self.win.figures
+            host.analysis_ctrl.refresh_result_labels()
+            if (an.results or {}).get("hrv_freq") is not None:
+                host.plot_ctrl.plot_psd(an.results)
             self._notify_compare()
 
         def end() -> None:

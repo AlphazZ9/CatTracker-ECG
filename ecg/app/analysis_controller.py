@@ -23,8 +23,7 @@ from ecg.core.models import (
 )
 from ecg.core.models import reported_interval_columns
 from ecg.core.detection import (
-    active_removed_samples,
-    drop_removed_peaks, merge_artifact_reports,
+    active_removed_samples, drop_removed_peaks, merge_artifact_reports, missed_beat_breaks,
     premature_summary_rows,
     removed_beats_for_classification,
 )
@@ -35,7 +34,9 @@ from ecg.core.analysis import (
     hrv_freq_withheld_reason,
     normalize_ensemble_beats,
     recompute_qtc_column, rr_bounds_label, rr_exclusion_text,
-    noise_breaks, spectrum_segments_text,
+    noise_breaks, spectrum_segments_text, hf_limit_text,
+    rmssd_limit_text, short_window_text,
+    breathing_band_text, breathing_alias_text,
 )
 from ecg.core.autonomic import COV_METHODS
 from ecg.core.filtering import break_line_at_gaps, delineation_scale, delineation_signal
@@ -191,7 +192,8 @@ class AnalysisController:
     # segment comparison) takes the same two inputs besides the peaks: the
     # user's RR acceptance bounds and the BREAKS -- real beats removed by
     # artifact correction, whose spanning interval must be excluded rather
-    # than treated as a normal-to-normal one (see core.analysis
+    # than treated as a normal-to-normal one, and the beats the detection
+    # missed, whose interval would read as a pause (see core.analysis
     # rr_interval_series). Removed spurious detections (duplicates, split
     # peaks) and peaks deleted by hand in edit mode are not breaks.
 
@@ -243,16 +245,20 @@ class AnalysisController:
         fs = fs if fs is not None else (self.app.signal.fs or MouseECG.FS_DEFAULT)
         return max(1, int(round(self.BREAK_REDETECT_TOL_MS / 1000.0 * float(fs))))
 
-    def hrv_breaks(self, rpeaks: "np.ndarray | None" = None) -> "np.ndarray | None":
+    def hrv_breaks(self, rpeaks: "np.ndarray | None" = None,
+                   missed: bool = True) -> "np.ndarray | None":
         """Samples of the REAL beats removed by artifact correction (the
         artifact report's ``break_samples`` -- premature beats; removed
         spurious detections such as duplicates are not breaks) that are
         still absent from *rpeaks* (default: the current accepted peaks),
-        or None when there are none. Main thread only."""
+        those of the noisy regions and (unless *missed* is False) those of the
+        beats the detection missed (missed_breaks), or None when there are
+        none. Main thread only."""
         arep = self.app.analysis.artifact_report or {}
         removed = arep.get("break_samples") if isinstance(arep, dict) else None
         noisy = list(getattr(self.app.analysis, "noise_regions", None) or [])
-        if not removed and not noisy:
+        across_missed = self.missed_breaks() if missed else np.array([], dtype=np.int64)
+        if not removed and not noisy and not len(across_missed):
             return None
         peaks = rpeaks if rpeaks is not None else self.app.detection.rpeaks_ok
         if peaks is None:
@@ -264,7 +270,35 @@ class AnalysisController:
             fs = self.app.signal.fs or MouseECG.FS_DEFAULT
             active = np.union1d(np.asarray(active, dtype=np.int64),
                                 noise_breaks(peaks, fs, noisy))
+        if len(across_missed):
+            active = np.union1d(np.asarray(active, dtype=np.int64), across_missed)
         return active if len(active) else None
+
+    def refused_missed_beats(self) -> "list[int]":
+        """The proposals of missed beats the user refused in Review artifacts:
+        their interval is a real one and stays in HR / HRV."""
+        return [int(c["sample"]) for c in
+                getattr(self.app.analysis, "artifact_candidates", None) or []
+                if c.get("type") == "missed" and c.get("decision") == "keep"]
+
+    def missed_breaks(self) -> np.ndarray:
+        """missed_beat_breaks of the accepted peaks -- the whole set, so that
+        an analysis window does not change what its first beats are compared
+        with. Kept until the peaks, the trace or the refusals change: every
+        redraw asks for it. Main thread only."""
+        peaks, sig = self.app.detection.rpeaks_ok, getattr(self.app.signal, "filtered", None)
+        if peaks is None or sig is None or len(peaks) < 4 or int(np.max(peaks)) >= len(sig):
+            return np.array([], dtype=np.int64)
+        refused = self.refused_missed_beats()
+        cached = getattr(self, "_missed_cache", None)
+        # The arrays are reassigned, never changed in place (save_snapshot).
+        if cached is None or cached[0] is not peaks or cached[1] is not sig \
+                or cached[2] != refused:
+            fs = float(self.app.signal.fs or MouseECG.FS_DEFAULT)
+            cached = (peaks, sig, refused,
+                      missed_beat_breaks(peaks, sig, fs, refused, self.break_tol_samples()))
+            self._missed_cache = cached
+        return cached[3]
 
     def current_artifact_report(self) -> "dict | None":
         """The artifact report restricted to the removals still in effect on
@@ -426,9 +460,22 @@ class AnalysisController:
                     color)
         return f"✓  Analyzed  ·  {n_total} peaks  ·  full signal{excl_lbl}", color
 
+    def breathing_rate(self) -> "float | None":
+        """Median breaths / min of the Breathing tab (noise left out), None
+        without breaths found on the current peaks. Main thread only."""
+        from ecg.experimental import respiration as resp
+        an = self.app.analysis
+        res = getattr(an, "breathing", None)
+        if res is None or getattr(an, "breathing_basis", None) != resp.peaks_basis(
+                self.app.detection.rpeaks_ok):
+            return None
+        v = resp.breath_metrics(res, review=resp.exclusions(an))["br_rate"]
+        return float(v) if np.isfinite(v) else None
+
     @staticmethod
     def _freq_status(fd: "pd.DataFrame | None", done_label: str = "Done",
-                     just_computed: bool = False) -> "tuple[str, str]":
+                     just_computed: bool = False,
+                     breaths_per_min: "float | None" = None) -> "tuple[str, str]":
         """(text, colour) of lbl_freq_status for a frequency-HRV result:
         computed, withheld (and why), or not computed yet (or, right after
         a run, *just_computed*: failed)."""
@@ -455,8 +502,18 @@ class AnalysisController:
         except Exception as _exc:
             log.debug("freq status: LF/HF% formatting failed: %s", _exc, exc_info=True)
         seg = spectrum_segments_text(getattr(fd, "attrs", None))
+        # Where the breathing is matters most; else how far HF can be measured.
+        _attrs = getattr(fd, "attrs", None) or {}
+        # Folded back beats which band it falls in: an aliased peak is not
+        # where it looks, so it is said first.
+        limit = (breathing_alias_text(breaths_per_min, _attrs.get("mean_hr_bpm"))
+                 or breathing_band_text(breaths_per_min, _attrs.get("bands"))
+                 or hf_limit_text({"hrv_freq": fd}))
+        short = short_window_text({"hrv_freq": fd})
         return (f"  {done_label}  LFn={n_lf}  HFn={n_hf}  LF/HF={n_lfhf}"
-                + (f"  ·  {seg}" if seg else ""), GREEN)
+                + (f"  ·  {seg}" if seg else "")
+                + (f"  ·  ⚠ {short.split(':')[0]}" if short else "")
+                + (f"  ·  ⚠ {limit.split(':')[0]}" if limit else ""), GREEN)
 
     @staticmethod
     def _nonlin_status(nl: "pd.DataFrame | None",
@@ -506,7 +563,8 @@ class AnalysisController:
             return
         for attr, (text, color) in (
             ("lbl_analysis_window", self._analysis_window_label()),
-            ("lbl_freq_status",     self._freq_status(r.get("hrv_freq"), freq_done_label)),
+            ("lbl_freq_status",     self._freq_status(r.get("hrv_freq"), freq_done_label,
+                                                      breaths_per_min=self.breathing_rate())),
             ("lbl_nonlin_status",   self._nonlin_status(r.get("hrv_nonlin"))),
             ("lbl_ivl_status",      self._intervals_status(r.get("intervals"))),
         ):
@@ -517,16 +575,47 @@ class AnalysisController:
     def get_freq_bands(self) -> "tuple[tuple, tuple, tuple]":
         """Return (vlf, lf, hf) tuples from the selected band preset.
 
-        Reads ``cb_freq_band`` if it exists; falls back to Mouse Thireau defaults.
+        Reads ``cb_freq_band`` if it exists, else the preset kept in app
+        state; falls back to the default mouse bands.
         """
         try:
-            sel = self.app.cb_freq_band.get() if self.app.cb_freq_band is not None else ""
+            cb = getattr(self.app, "cb_freq_band", None)
+            sel = (cb.get() if cb is not None
+                   else getattr(getattr(self.app, "analysis", None), "freq_band_preset", ""))
             for name, vlf, lf, hf in MouseECG.FREQ_BAND_PRESETS:
                 if name == sel:
                     return vlf, lf, hf
-        except Exception as e:
-            log.debug("frequency band preset not read: %s", e)
-        return (0.0, 0.4), (0.4, 1.5), (1.5, 5.0)
+        except (AttributeError, ValueError, TypeError) as exc:
+            log.warning("Frequency band preset not read (%s): default mouse bands used", exc)
+            self.app._set_status("Frequency bands: the preset could not be read, the default "
+                                 "mouse bands (VLF 0–0.15, LF 0.15–1.5, HF 1.5–5 Hz) are used.", ORANGE)
+        return MouseECG.VLF, MouseECG.LF, MouseECG.HF
+
+    def set_freq_band_preset(self, preset: str) -> None:
+        """The LF band preset from a restored session: kept in state, and the
+        selector shown on it when the interface has one (on_freq_band_preset)."""
+        if preset not in MouseECG.FREQ_BAND_CHOICES:
+            return
+        self.app.analysis.freq_band_preset = preset
+        show = getattr(self.app, "on_freq_band_preset", None)
+        if callable(show):
+            show(preset)
+
+    def on_freq_band_change(self, _choice: str = "") -> None:
+        """Another LF band was picked. Nothing is recomputed here: what is
+        shown keeps the bands it was computed with and reads out of date."""
+        a = self.app.analysis
+        choice = _choice or self.app.cb_freq_band.get()  # type: ignore[union-attr]
+        if choice == a.freq_band_preset:
+            return
+        a.freq_band_preset = choice
+        _vlf, lf, hf = self.get_freq_bands()
+        shown = (a.results or {}).get("hrv_freq") is not None
+        self.app._set_status(
+            f"Frequency bands: LF {lf[0]:g}–{lf[1]:g} Hz, HF {hf[0]:g}–{hf[1]:g} Hz"
+            + (". The values shown used the previous bands: click Recompute Frequency "
+               "(and run again Time course and Compare segments)." if shown else "."),
+            ORANGE if shown else GREEN)
 
     def run_arrhythmia_analysis(self) -> None:
         if self.app.detection.rpeaks_ok is None or self.app.signal.fs is None:
@@ -1086,7 +1175,7 @@ class AnalysisController:
         & Intervals selector sets). Kept in app state, not read off the combobox: a
         UI rebuild recreates the combobox, and the exports must name the
         formula the values were actually computed with."""
-        return normalize_qtc_formula(getattr(self.app.analysis, "qtc_formula", "mitchell"))
+        return normalize_qtc_formula(getattr(self.app.analysis, "qtc_formula", "none"))
 
     def ensemble_beats(self) -> int:
         """N of the next Measure intervals: the control's value when readable
@@ -1124,8 +1213,14 @@ class AnalysisController:
             self.app._plot_table_views(self.app.analysis.results)
         except Exception as exc:
             log.debug("on_qtc_formula_change: table views refresh failed: %s", exc)
-        self.app._set_status(
-            f"QTc recomputed — formula: {QTC_FORMULA_LABELS[formula]}  ✓", GREEN)
+        if formula == "none":
+            # Nothing was corrected: saying "recomputed" would suggest a QTc
+            # is still there, and the column is now empty on purpose.
+            self.app._set_status(
+                "QTc cleared — the raw QT is what is reported  ✓", GREEN)
+        else:
+            self.app._set_status(
+                f"QTc recomputed — formula: {QTC_FORMULA_LABELS[formula]}  ✓", GREEN)
 
     def update_interval_plots(self) -> None:
         """Redraw the interval violin plots after a QTc formula change."""
@@ -1141,6 +1236,27 @@ class AnalysisController:
 
     # One window's LF / HF n.u. and LF/HF: ecg.core.windowed_hrv.window_lf_hf.
     _window_lf_hf = staticmethod(window_lf_hf)
+
+    def _rmssd_limit_note(self, df: pd.DataFrame, what: str) -> str:
+        """The table's footnote on the RMSSD too low for the sampling rate."""
+        fs = self.app.signal.fs
+        if "RMSSD" not in df.columns or not fs:
+            return ""
+        n = sum(bool(rmssd_limit_text(None, v, fs)) for v in df["RMSSD"])
+        return (f"\n\n  * {n} {what}: RMSSD limited by the sampling rate ({float(fs):g} Hz), "
+                f"more than {100 * MouseECG.RMSSD_MAX_SAMPLING_EXCESS:.0f} % too high." if n else "")
+
+    @staticmethod
+    def _short_window_note(view: dict, df: pd.DataFrame, duration_s: Any, what: str) -> str:
+        """The table's footnote on LF / HF in *what* too short for them; '' when
+        they are long enough, or show no LF / HF. A view saved without its
+        bands was computed with LF from 0.4 Hz."""
+        if duration_s is None or not any(c in df.columns and df[c].notna().any()
+                                         for c in ("LF_nu", "HF_nu", "LF_HF")):
+            return ""
+        bands = view.get("bands")
+        text = short_window_text(None, bands[1] if bands else (0.4, 1.5), float(duration_s))
+        return f"\n\n  * {what}: {text}." if text else ""
 
     def _low_confidence(self, n_valid: Any, n_pairs: Any = None) -> np.ndarray:
         """The windows of Epochs and Sliding shown as hollow points: too few valid
@@ -1259,7 +1375,8 @@ class AnalysisController:
             self._stamp_basis("rolling", basis)
             self.app.analysis.windowed_view["rolling"] = {
                 "win_s": win_s, "step_s": step_s, "active": active,
-                "rr": [rr_lo, rr_hi], "n_skipped": n_skipped}
+                "rr": [rr_lo, rr_hi], "n_skipped": n_skipped,
+                "bands": [list(b) for b in bands] if need_freq else None}
             n_excl_win = self.show_rolling()
             n = len(df)
             skip_note = f" · {n_skipped} skipped" if n_skipped else ""
@@ -1340,7 +1457,7 @@ class AnalysisController:
             bounds = rr_bounds_label({"rr_min_ms": rr_lo, "rr_max_ms": rr_hi})
             table_text += (
                 f"\n\n  * {n_excl_win} window(s) contain RR intervals outside "
-                f"{bounds} or spanning removed beats"
+                f"{bounds} or spanning removed or missed beats"
                 f"{' or noisy regions' if self.app.analysis.noise_regions else ''} (n_excluded) — "
                 f"excluded from every metric, not bridged.")
             if need_freq:
@@ -1353,6 +1470,8 @@ class AnalysisController:
                 f"{self.MIN_VALID_INTERVALS} valid RR intervals (or "
                 f"{self.MIN_WINDOW_BEATS} beats); no row, not NaN, and a "
                 f"gap in the plotted lines.")
+        table_text += self._short_window_note(view, df, win_s, "Each window")
+        table_text += self._rmssd_limit_note(df, "window(s)")
         self.app._set_textbox(self.app.txt_rolling, table_text,
                               tsv=self.app._df_to_tsv(df))
         skip_note = f" · {n_skipped} skipped" if n_skipped else ""
@@ -1689,6 +1808,7 @@ class AnalysisController:
         # removed beats are still absent -- both main-thread reads.
         params["hrv_rr_bounds"] = self.hrv_rr_bounds()
         params["break_tol_samples"] = self.break_tol_samples()
+        params["refused_missed"] = self.refused_missed_beats()
         params["noise_regions"] = [dict(r) for r in
                                    getattr(self.app.analysis, "noise_regions", None) or []]
         prev_report = self.app.analysis.artifact_report
@@ -2361,7 +2481,8 @@ class AnalysisController:
             self._stamp_basis("epochs", basis)
             self.app.analysis.windowed_view["epochs"] = {
                 "epoch_s": epoch_s, "step_s": step, "active": active,
-                "rr": [rr_lo, rr_hi], "n_skipped": n_skipped}
+                "rr": [rr_lo, rr_hi], "n_skipped": n_skipped,
+                "bands": [list(b) for b in bands] if bands else None}
             n_excl_ep = self.show_epochs()
             n_ep = len(df)
             if show:
@@ -2430,7 +2551,7 @@ class AnalysisController:
             bounds = rr_bounds_label({"rr_min_ms": rr_lo, "rr_max_ms": rr_hi})
             table_text += (
                 f"\n\n  * {n_excl_ep} epoch(s) contain RR intervals outside "
-                f"{bounds} or spanning removed beats"
+                f"{bounds} or spanning removed or missed beats"
                 f"{' or noisy regions' if self.app.analysis.noise_regions else ''} (N_excluded) — "
                 f"excluded from every metric, not bridged.")
         if n_skipped:
@@ -2439,6 +2560,8 @@ class AnalysisController:
                 f"{self.MIN_VALID_INTERVALS} valid RR intervals (or "
                 f"{self.MIN_WINDOW_BEATS} beats); no row, and a gap in "
                 f"the plotted lines.")
+        table_text += self._short_window_note(view, df, epoch_s, "Each epoch")
+        table_text += self._rmssd_limit_note(df, "epoch(s)")
         self.app._set_textbox(self.app.txt_epochs, table_text,
                               tsv=self.app._df_to_tsv(df))
         n_ep = len(df)

@@ -154,8 +154,9 @@ class MLTrainingDialog(QtWidgets.QDialog):
         ) != QtWidgets.QMessageBox.StandardButton.Yes:
             return False
         delete_training_sample(fingerprint)
-        if filepath and _DB_AVAILABLE:
-            set_verified(filepath, False)
+        if filepath and _DB_AVAILABLE and set_verified(filepath, False) is False:
+            from ecg.app.session_controller import REGISTRY_FAILED
+            self.win.set_status(f"Removed from the training examples  |  {REGISTRY_FAILED}")
         open_path = self.win.recording.signal.filepath
         if open_path and (open_path == filepath or _file_fingerprint(open_path) == fingerprint):
             self.win.figures.session.verified_for_training = False
@@ -183,10 +184,12 @@ class MLTrainingDialog(QtWidgets.QDialog):
         def done(result: dict) -> None:
             if gen == self.win.generation:
                 self.win.figures.session.verified_for_training = True
+            from ecg.app.session_controller import REGISTRY_FAILED
             what = f"{result.get('n_peaks')} peaks"
             self.lbl_result.configure(
                 text=f"{'Training example updated' if updating else 'Added to the training examples'}"
-                     f" — {what}. Retrain the model (Train model) to use it.")
+                     f" — {what}. Retrain the model (Train model) to use it."
+                     + ("" if result.get("registry_ok", True) else f"  |  {REGISTRY_FAILED}"))
             self.refresh()
         self.win.run_job("Training example", ctrl.save_for_training_worker, s.filepath,
                          s.filtered, s.fs, d.rpeaks_ok.copy(), progress=False, on_done=done,

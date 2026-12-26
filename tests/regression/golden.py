@@ -443,7 +443,7 @@ def run_pipeline(path: "str | Path", channel: str = "ECG",
     app = _new_app(path)
     _land_preview(app, app.signal_ctrl.preview_worker(_params()))
 
-    def quality() -> "int | None":
+    def quality() -> "object":
         app.detection_ctrl.update_signal_quality(app.detection.rpeaks_ok)
         return app.detection.sig_quality
     step("quality/before_analysis", quality)

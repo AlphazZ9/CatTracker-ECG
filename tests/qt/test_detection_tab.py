@@ -103,8 +103,7 @@ def test_check_agreement_counts_and_circles_the_unconfirmed_beats(qtbot, window,
     assert len(det.plot.unconfirmed.getData()[0]) == 0
 
 
-def test_rr_hr_quality_strip(qtbot, window):
-    from ecg.core.analysis import compute_beat_correlation
+def test_rr_hr_strip(qtbot, window):
     _detect(qtbot, window)
     s, d = window.recording.signal, window.recording.detection
     det = window.detection
@@ -112,14 +111,10 @@ def test_rr_hr_quality_strip(qtbot, window):
     assert not det.btn_strip.isChecked() and not det.plot.strip[0].isVisible()
     det.btn_strip.setChecked(True)
     assert window.figures.ui.rrhr_strip_visible and det.plot.strip[0].isVisible() is not False
-    qtbot.waitUntil(lambda: d._beat_corr_for is d.rpeaks_ok, timeout=10000)
+    assert det.btn_strip.text() == "RR · HR" and len(det.plot.strip) == 2
     x, y = det.plot.rr_curve.getOriginalDataset()     # getData: clipped to the view
     assert np.allclose(y, np.diff(d.rpeaks_ok) / s.fs * 1000.0)
     assert np.allclose(x, d.rpeaks_ok[1:] / s.fs)
-    lo, hi = window.figures.analysis_ctrl.hrv_rr_bounds(quiet=True)
-    ref = compute_beat_correlation(s.filtered, d.rpeaks_ok, s.fs, lo, hi)
-    _qx, qy = det.plot.q_curve.getOriginalDataset()
-    assert np.allclose(qy, ref["beat_corr"], equal_nan=True)
     det.btn_strip.setChecked(False)
     assert not window.figures.ui.rrhr_strip_visible
     assert all(not p.isVisible() for p in det.plot.strip)
@@ -149,12 +144,33 @@ def test_analysis_window(qtbot, window):
     qtbot.waitUntil(lambda: a.t_start == 0.0, timeout=60000)
 
 
-def test_quality_score_takes_the_colour_of_its_grade(qtbot, window):
+def test_quality_panel_says_noise_artifacts_and_missed_beats(qtbot, window):
+    """The panel follows the peaks (ecg.core.quality.signal_quality): its
+    values, and a list of places that shows each one on the trace."""
+    from ecg.core.quality import ARTIFACT, signal_quality
     _detect(qtbot, window)
-    lbl = window.detection.lbl_quality_score
-    q = int(lbl.text())
-    want = "good" if q >= 85 else "fair" if q >= 60 else "poor"
-    assert lbl.property("grade") == want
+    det, rec = window.detection, window.recording
+    s, d = rec.signal, rec.detection
+    q = signal_quality(s.filtered, d.rpeaks_ok, s.fs, rec.analysis.noise_regions)
+    vals = window.figures._quality_vals
+    assert d.sig_quality == q
+    assert vals["sq_noise"].text() == f"{q.noise_pct:.1f} %"
+    assert vals["sq_n_artifacts"].text() == str(q.n_artifacts)
+    assert vals["sq_missed"].text() == str(q.n_missed)
+    assert vals["sq_agree"].text() == "—"
+    assert det.list_places.count() == len(q.places)
+    assert len(det.plot._places) == q.n_artifacts
+    assert det.lbl_places.text().startswith("Places to check")
+    # A place clicked: centred on the trace, the width kept.
+    from ecg.core.quality import Place
+    det._places_of = None
+    fake = type(q)(q.noise_pct, 0.5, q.coverage, (Place(50.0, 50.2, ARTIFACT),))
+    det._fill_places(fake)
+    w0, w1 = det.plot.window()
+    det.list_places.setCurrentRow(0)
+    t0, t1 = det.plot.window()
+    assert abs((t0 + t1) / 2 - 50.1) < 0.05 and abs((t1 - t0) - (w1 - w0)) < 1e-6
+    assert len(det.plot._places) == 1
 
 
 def test_heart_rate_says_median_in_view_and_recording_mean(qtbot, window):
@@ -167,7 +183,7 @@ def test_heart_rate_says_median_in_view_and_recording_mean(qtbot, window):
 
 def test_peaks_are_edited_from_the_keyboard_at_the_view_centre(qtbot, window):
     """Delete toggles the exclusion of the centred peak, Insert adds one,
-    Ctrl+Z undoes (WCAG 2.1.1); the score says what it is out of."""
+    Ctrl+Z undoes (WCAG 2.1.1); the quality follows the peaks."""
     _detect(qtbot, window)
     d, det = window.detection, window.recording.detection
     window.tabs.setCurrentWidget(d)
@@ -179,7 +195,7 @@ def test_peaks_are_edited_from_the_keyboard_at_the_view_centre(qtbot, window):
     assert len(det.manual_excluded) == n_excl
     d.undo()
     assert len(det.manual_excluded) == n_excl + 1
-    assert d.lbl_quality_grade.text().startswith("/ 100 · ")
+    assert d.lbl_quality.text().startswith("Noise ")
 
 
 def test_missing_samples_become_noisy_regions_in_the_window(qtbot, window, tmp_path):

@@ -23,7 +23,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from ecg.core.detection import (
-    fix_polarity,
+    apply_threshold, fix_polarity,
     detect_peaks_sg_derivative, detect_peaks_wavelet, detect_peaks_envelope_max,
 )
 from ecg.core.filtering import bandpass, filter_description, notch, normalize
@@ -34,11 +34,17 @@ from ecg.core.ml_detector import (
     training_rate_range,
 )
 from ecg.core.models import FilterParams, MouseECG
+from ecg.core.stim_artifacts import stim_artifact_mask, stim_artifacts_text, stim_pulses
 
 # neurokit2 is imported on first use (ecg.lazy_nk): see ecg.core.analysis.
 from ecg.lazy_nk import nk
 
 log = logging.getLogger("ecg")
+
+
+def _detector_failed(name: str, why: str = "see the log") -> str:
+    """The status line of a detector that raised: no peak is not a result."""
+    return f"{name} detection failed ({why}): no peaks. Choose another detection method"
 
 
 def prepare_signal(
@@ -47,6 +53,7 @@ def prepare_signal(
     params:      dict,
     progress_cb: "Optional[Callable[[int, str], None]]" = None,
     gaps:        "Optional[np.ndarray]" = None,
+    markers:     "Optional[dict]" = None,
 ) -> dict:
     """``detect_candidates`` plus ``filter_text``: the filters applied
     (filter_description at *fs*, i.e. the cut-offs bandpass really
@@ -54,10 +61,36 @@ def prepare_signal(
     filters the peaks were detected on -- and ``prepare_params``, the
     FilterParams snapshot they were prepared with (SignalState.
     prepare_params): a session restore re-prepares the signal from it
-    rather than from widget values edited after detection."""
-    bundle = detect_candidates(sig_raw, fs, params, progress_cb)
+    rather than from widget values edited after detection.
+
+    *markers* (the file's event channels) serve the option "Remove
+    stimulation artifacts": its peaks leave the candidates, so that no
+    threshold brings them back."""
+    failed: "list[str]" = []
+    bundle = detect_candidates(sig_raw, fs, params, progress_cb, failed)
+    if failed:
+        warnings = [f"Filter not applied: {', '.join(failed)} (see the log)",
+                    bundle.get("detector_warning")]
+        bundle["detector_warning"] = "  ·  ".join(w for w in warnings if w)
+    # A session restored like this has other peaks than its saved results.
+    bundle["prepare_failed"] = bool(failed) or bool(
+        bundle.get("detector_warning") and not len(bundle["all_cands"]))
     apply_gaps(bundle, gaps, fs)
-    bundle["filter_text"] = filter_description(params, fs)
+    bundle["filter_text"] = filter_description(params, fs, failed)
+    if params.get("stim_artifacts", False):
+        pulses, cands = stim_pulses(markers), np.asarray(bundle["all_cands"])
+        beats, _rej, _amp = apply_threshold(
+            bundle["signal_flt"], cands, bundle["all_proms"],
+            float(params.get("thresh", 0.5)), fs=fs)
+        filtered = not params.get("no_filter", False)
+        artifact = stim_artifact_mask(cands, beats, bundle["signal_flt"], fs,
+                                      pulses[:0] if filtered else pulses)
+        bundle["all_cands"] = cands[~artifact]
+        bundle["all_proms"] = np.asarray(bundle["all_proms"])[~artifact]
+        # Counted among the peaks accepted: the others were not beats anyway.
+        bundle["n_stim_artifacts"] = int(np.isin(cands[artifact], beats).sum())
+        bundle["filter_text"] += "; " + stim_artifacts_text(bundle["n_stim_artifacts"],
+                                                            len(pulses), filtered)
     try:
         bundle["prepare_params"] = FilterParams.from_dict(params).to_dict()
         # sg_window_ms is a Recording entry, not a FilterParams field: kept
@@ -87,8 +120,12 @@ def detect_candidates(
     fs:          int,
     params:      dict,
     progress_cb: "Optional[Callable[[int, str], None]]" = None,
+    failed:      "Optional[list[str]]" = None,
 ) -> dict:
     """Pure computation — no access to *self*, no widget calls.
+
+    *failed* collects the filter steps that raised and were left out.
+    A detector that raised gives no peak and a ``detector_warning``.
 
     Filters, normalises, fixes polarity, and finds all R-peak candidates.
     Returns a plain dict that ``SignalController.on_preview_done`` writes
@@ -102,6 +139,7 @@ def detect_candidates(
         if progress_cb:
             progress_cb(pct, msg)
 
+    failed = failed if failed is not None else []
     no_filter = params.get("no_filter", False)
     sig = sig_raw.copy()
 
@@ -116,6 +154,7 @@ def detect_candidates(
             sig = bandpass(sig, fs, params["lp"], params["hp"])
         except Exception as exc:
             log.warning("bandpass skipped: %s", exc)
+            failed.append("band-pass")
 
         if params["notch"]:
             _prog(25, "Notch filtering…")
@@ -123,31 +162,34 @@ def detect_candidates(
                 sig = notch(sig, fs)
             except Exception as exc:
                 log.warning("notch skipped: %s — check fs vs notch frequency", exc)
+                failed.append("notch")
 
-        _prog(35, "NeuroKit2 clean…")
-        try:
-            assert nk is not None  # NK_AVAILABLE guard checked by caller
-            sig = nk.ecg_clean(sig, sampling_rate=fs,
-                               method=params["clean_method"])
-        except Exception as exc:
-            log.warning("nk.ecg_clean skipped: %s", exc)
+        if params["clean_method"] != "none":
+            _prog(35, "NeuroKit2 clean…")
+            try:
+                assert nk is not None  # NK_AVAILABLE guard checked by caller
+                sig = nk.ecg_clean(sig, sampling_rate=fs,
+                                   method=params["clean_method"])
+            except Exception as exc:
+                log.warning("nk.ecg_clean skipped: %s", exc)
+                failed.append("ecg_clean")
 
     _prog(45, "Normalising filtered signal…")
     sig = normalize(np.asarray(sig, dtype=float))
 
     # ── Manual polarity override ─────────────────────────────────────
     # If the user has explicitly toggled "Inverser signal", flip the
-    # signal before auto-polarity detection.  fix_polarity will then
-    # find the (now correct) positive R peaks and not re-flip.
+    # signal, and the automatic polarity is not asked (force_pol below):
+    # the user's choice stands with every detector.
     if params.get("invert_signal", False):
         sig = -sig
         log.info("_compute_preview_bundle: user-requested signal inversion applied")
 
     # Raw/no-filter mode: if the user explicitly asked to detect on the
-    # unfiltered signal and hasn't manually inverted it, honor that
-    # choice by forcing fix_polarity to leave the signal as-is instead
-    # of silently re-flipping it via the automatic polarity vote.
-    force_pol = False if (no_filter and not params.get("invert_signal", False)) else None
+    # unfiltered signal, or inverted it by hand, honor that choice by
+    # forcing fix_polarity to leave the signal as-is instead of
+    # silently re-flipping it via the automatic polarity vote.
+    force_pol = False if (no_filter or params.get("invert_signal", False)) else None
 
     def _polarity_prog(pct: int, msg: str) -> None:
         _prog(45 + int(pct * 0.50), msg)
@@ -160,18 +202,10 @@ def detect_candidates(
         # fix_polarity AVANT la détection : le détecteur wavelet (comme SG)
         # travaille sur la dérivée positive → il faut que les R-peaks soient
         # positifs dans le signal, sinon seuls les artefacts positifs sont détectés.
-        #
-        # NOTE: unlike the SG-derivative/Envelope-Max/ML branches below,
-        # this call is NOT guarded by `if not params.get("invert_signal")`
-        # -- it always runs, even if the user already inverted manually.
-        # That asymmetry is intentional-or-unconfirmed (not verified
-        # against real double-inverted recordings) -- don't "fix" it by
-        # assuming it should match the other three methods without
-        # testing what Wavelet detection actually does on a
-        # user-already-inverted signal first.
         _prog(48, "Polarity correction…")
         sig, inverted, _, _ = fix_polarity(sig, fs, params["min_rr_ms"], force_polarity=force_pol)
         _prog(50, "CWT — separating noise / QRS / J-wave…")
+        warning: Optional[str] = None
         try:
             peaks_wt, proms_wt, t_amp_wt = detect_peaks_wavelet(
                 sig,
@@ -180,14 +214,13 @@ def detect_candidates(
                 peak_distance_ms=params.get("peak_distance_ms", MouseECG.PEAK_DISTANCE_MS),
             )
         except ImportError:
-            log.warning(
-                "PyWavelets non installé — "
-                "pip install PyWavelets  (fallback: auto)"
-            )
+            log.warning("PyWavelets non installé — pip install PyWavelets")
+            warning = _detector_failed("Wavelet", "PyWavelets is not installed")
             peaks_wt  = np.array([], dtype=int)
             proms_wt  = np.array([])
         except Exception as exc:
-            log.warning("Wavelet detection failed, falling back to auto: %s", exc)
+            log.warning("Wavelet detection failed: %s", exc)
+            warning = _detector_failed("Wavelet")
             peaks_wt  = np.array([], dtype=int)
             proms_wt  = np.array([])
 
@@ -199,6 +232,7 @@ def detect_candidates(
             "all_cands":       peaks_wt,
             "all_proms":       proms_wt if len(proms_wt) else np.ones(len(peaks_wt)),
             "inverted":        inverted,
+            "detector_warning": warning,
         }
 
     if "sg" in det_method.lower() or "deriv" in det_method.lower():
@@ -212,6 +246,7 @@ def detect_candidates(
         else:
             inverted = False  # utilisateur a géré la polarité manuellement
         _prog(50, "SG derivative detection…")
+        warning = None
         try:
             sg_window_ms = float(params.get("sg_window_ms", 20.0))
         except (TypeError, ValueError):
@@ -227,7 +262,8 @@ def detect_candidates(
                 target_fs=float(params.get("sg_target_fs", 10000)),
             )
         except Exception as exc:
-            log.warning("SG+derivative detection failed, falling back to auto: %s", exc)
+            log.warning("SG+derivative detection failed: %s", exc)
+            warning = _detector_failed("SG + Derivative")
             peaks_sg = np.array([], dtype=int)
             proms_sg = np.array([])
 
@@ -238,7 +274,8 @@ def detect_candidates(
             "no_filter_mode":  no_filter,
             "all_cands":       peaks_sg,
             "all_proms":       proms_sg if len(proms_sg) else np.ones(len(peaks_sg)),
-            "inverted":        False,
+            "inverted":        inverted,
+            "detector_warning": warning,
         }
 
     if "envelope" in det_method.lower() or "max" in det_method.lower():
@@ -254,6 +291,7 @@ def detect_candidates(
         else:
             inverted = False
         _prog(55, "Envelope Max detection…")
+        warning = None
         try:
             peaks_em, proms_em, t_amp_em = detect_peaks_envelope_max(
                 sig,
@@ -262,7 +300,8 @@ def detect_candidates(
                 peak_distance_ms=params.get("peak_distance_ms", MouseECG.PEAK_DISTANCE_MS),
             )
         except Exception as exc:
-            log.warning("Envelope Max detection failed, falling back to auto: %s", exc)
+            log.warning("Envelope Max detection failed: %s", exc)
+            warning = _detector_failed("Envelope Max")
             peaks_em = np.array([], dtype=int)
             proms_em = np.array([])
 
@@ -274,6 +313,7 @@ def detect_candidates(
             "all_cands":       peaks_em,
             "all_proms":       proms_em if len(proms_em) else np.ones(len(peaks_em)),
             "inverted":        inverted,
+            "detector_warning": warning,
         }
 
     if "ml" in det_method.lower() or "machine" in det_method.lower():
@@ -328,7 +368,8 @@ def detect_candidates(
             peaks_ml = np.array([], dtype=int)
             proms_ml = np.array([])
         except Exception as exc:
-            log.warning("ML detection failed, falling back to auto: %s", exc)
+            log.warning("ML detection failed: %s", exc)
+            detector_warning = _detector_failed("ML")
             peaks_ml = np.array([], dtype=int)
             proms_ml = np.array([])
 
@@ -404,7 +445,7 @@ def filter_preview(
         except Exception as exc:
             log.debug("filter preview: notch skipped — %s", exc)
     try:
-        if nk is not None:
+        if nk is not None and clean_method != "none":
             seg = nk.ecg_clean(seg, sampling_rate=fs, method=clean_method)
     except Exception as exc:
         log.debug("filter preview: ecg_clean skipped — %s", exc)

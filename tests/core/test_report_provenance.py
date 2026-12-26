@@ -124,7 +124,7 @@ def test_preview_bundle_records_the_filters_applied(monkeypatch):
     from ecg.core import pipeline
     from ecg.app.signal_controller import SignalController
     monkeypatch.setattr(pipeline, "detect_candidates",
-                        lambda sig, fs, params, cb=None: {"no_filter_mode": False})
+                        lambda sig, fs, params, cb=None, failed=None: {"no_filter_mode": False})
     params = {"no_filter": False, "lp": 1.0, "hp": 600.0, "notch": False,
               "clean_method": "neurokit"}
     bundle = SignalController.compute_preview_bundle(np.zeros(10), 1000, params)

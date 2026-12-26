@@ -31,11 +31,13 @@ from ecg.core.analysis import recorded_rr_max
 from ecg.core.analysis import (
     HR_RANGE_PCTL, _NL_ENTROPY_PREFIXES, analysed_duration_s, hrv_freq_is_legacy,
     hrv_freq_withheld_reason, intervals_use_legacy_definitions, mean_hr_bpm,
-    spectrum_segments_text,
+    spectrum_segments_text, hf_limit_text, rmssd_limit_text, short_window_text,
+    breathing_band_text,
     ensemble_short_text, noisy_time_pct, nonlinear_subset_text, qt_beat_variability,
     rr_asymmetry_indices, rr_exclusion_report, rr_valid_mask,
     successive_valid_pairs, LEGACY_SPECTRAL_TEXT,
 )
+from ecg.core.quality import Quality, plural
 from ecg.core.models import MouseECG, QT_REPORTED, reported_interval_columns
 
 log = logging.getLogger("ecg")
@@ -458,15 +460,24 @@ def interval_rows(ivl: "Optional[pd.DataFrame]") -> "list[MetricRow]":
     return rows
 
 
-def _quality_rows(r: dict, sig_quality: "Optional[int]",
-                  coverage: "Optional[float]" = None) -> "list[MetricRow]":
-    rows = [MetricRow("quality.score", "core", "Signal quality", "Signal quality score",
-                      sig_quality if sig_quality is not None else float("nan"), "%", decimals=0)]
-    if coverage is not None:
-        # Beside the score, not in it (ecg.core.quality): the part of the
-        # trace outside the noisy regions and the gaps of missing samples.
-        rows.append(MetricRow("quality.coverage", "core", "Signal quality", "Analyzable time",
-                              100.0 * coverage, "%", decimals=1))
+def _quality_rows(r: dict, q: "Optional[Quality]") -> "list[MetricRow]":
+    rows = []
+    if q is not None:
+        rows = [
+            MetricRow("quality.noise_pct", "core", "Signal quality", "Background noise",
+                      q.noise_pct, "% of R height"),
+            MetricRow("quality.n_artifacts", "core", "Signal quality", "Artifacts",
+                      q.n_artifacts, "", decimals=0),
+            MetricRow("quality.artifact_time_s", "core", "Signal quality", "Artifact time",
+                      q.artifact_s, "s", decimals=1),
+            MetricRow("quality.n_missed", "core", "Signal quality", "Possible missed beats",
+                      q.n_missed, "", decimals=0),
+            # The part of the trace outside the noisy regions and the gaps of
+            # missing samples: what the rows above are about.
+            MetricRow("quality.coverage", "core", "Signal quality", "Analysable time",
+                      100.0 * q.coverage, "%", decimals=1),
+        ]
+    # Each beat against the mean beat: in the full tables only.
     bc = r.get("beat_corr")
     n = len(bc) if bc is not None else 0
     if n:
@@ -475,14 +486,15 @@ def _quality_rows(r: dict, sig_quality: "Optional[int]",
         text = f"{n} scored beats"
         rows += [
             MetricRow("quality.mean_corr", "core", "Signal quality", "Mean beat correlation",
-                      float(np.nanmean(bc)), "", n, None, text, decimals=3),
+                      float(np.nanmean(bc)), "", n, None, text, tier=TIER_ALL, decimals=3),
             MetricRow("quality.n_bad", "core", "Signal quality", "Beats below 0.90",
                       n_bad, "beats", n, None, text, tier=TIER_ALL, decimals=0),
             MetricRow("quality.bad_pct", "core", "Signal quality", "Beats below 0.90",
-                      100.0 * n_bad / n, "%", n, None, text, decimals=1),
+                      100.0 * n_bad / n, "%", n, None, text, tier=TIER_ALL, decimals=1),
         ]
     rows.append(MetricRow("quality.noisy_time_pct", "core", "Signal quality",
-                          "Poor-shape-match time", noisy_time_pct(r), "%", decimals=1))
+                          "Poor-shape-match time", noisy_time_pct(r), "%", tier=TIER_ALL,
+                          decimals=1))
     return rows
 
 
@@ -569,7 +581,8 @@ _BREATH_COUNTS = ("br_n", "br_excluded")
 # decimals on screen and in the text report (exports keep full precision)
 _BREATH_DECIMALS = {"br_rate": 1, "br_rate_mean": 1, "br_iv_mean": 0, "br_iv_sd": 0,
                     "br_iv_cv": 1, "br_iv_rmssd": 0, "br_burst_ms": 0, "br_amp": 4,
-                    "rsa_bpm": 2, "rsa_pct": 2, "hr_lag_s": 1, "hr_lag_r": 2}
+                    "br_hf_ms2": 3, "br_hf_ratio": 1, "rsa_bpm": 2, "rsa_pct": 2, "hr_lag_s": 1, "hr_lag_r": 2,
+                    "rsa_plv": 2, "rsa_plv_amp": 2, "rsa_plv_phase": 0}
 
 
 def _breathing_rows(breathing: Any) -> "list[MetricRow]":
@@ -592,22 +605,35 @@ def _breathing_rows(breathing: Any) -> "list[MetricRow]":
     return out
 
 
+def _breathing_band(r: dict, breathing: Any) -> str:
+    """Where the breathing is among the bands of *r*'s spectrum ('': in HF,
+    or not known, or found on other peaks)."""
+    if breathing is None or breathing.state != "up to date":
+        return ""
+    attrs = getattr(r.get("hrv_freq"), "attrs", None) or {}
+    return breathing_band_text(breathing.summary.get("br_rate"), attrs.get("bands"))
+
+
 def _status_rows(r: dict, rep: dict, epoch_df: Any, rolling_df: Any, autonomic: Any,
                  event_params: "Optional[dict]", events: "Optional[list]",
-                 premature: "Optional[dict]") -> "list[MetricRow]":
+                 premature: "Optional[dict]", breathing: Any = None) -> "list[MetricRow]":
     """One row per module, whether computed or not: what it rests on and why
     its values may be missing. Time series stay frames; this holds their n."""
     basis: "dict[str, tuple]" = {}
     notes: "dict[str, str]" = {}
     if r.get("hr"):
         basis["core"] = (rep["n_valid"], rep["n_intervals"], _rr_basis(rep["n_valid"], rep["n_intervals"]))
+        notes["core"] = rmssd_limit_text(r)
     fd = r.get("hrv_freq")
     if _nonempty(fd):
         basis["frequency"] = (rep["n_valid"], rep["n_intervals"], _rr_basis(rep["n_valid"], rep["n_intervals"]))
         if hrv_freq_is_legacy(r):
             notes["frequency"] = LEGACY_SPECTRAL_TEXT
-        elif spectrum_segments_text(getattr(fd, "attrs", None)):
-            notes["frequency"] = "spectrum " + spectrum_segments_text(fd.attrs)
+        else:
+            seg = spectrum_segments_text(getattr(fd, "attrs", None))
+            notes["frequency"] = "; ".join(t for t in (f"spectrum {seg}" if seg else "",
+                                                       short_window_text(r),
+                                                       hf_limit_text(r), _breathing_band(r, breathing)) if t)
     elif hrv_freq_withheld_reason(r):
         notes["frequency"] = "withheld — " + str(hrv_freq_withheld_reason(r))
     nl = r.get("hrv_nonlin")
@@ -650,7 +676,7 @@ def _status_rows(r: dict, rep: dict, epoch_df: Any, rolling_df: Any, autonomic: 
 def build_metric_table(
     results:         "Optional[dict]" = None,
     states:          "Optional[Mapping[str, str]]" = None,
-    sig_quality:     "Optional[int]" = None,
+    sig_quality:     "Optional[Quality]" = None,
     artifact_report: "Optional[dict]" = None,
     window:          "Optional[tuple]" = None,
     signal_end_s:    "Optional[float]" = None,
@@ -661,7 +687,6 @@ def build_metric_table(
     event_params:    "Optional[dict]" = None,
     events:          "Optional[list]" = None,
     premature:       "Optional[dict]" = None,
-    quality_coverage: "Optional[float]" = None,
     breathing:       Any = None,
 ) -> MetricTable:
     """Every metric row of the current results. *states* maps a module (MODULES)
@@ -673,14 +698,15 @@ def build_metric_table(
     r = results or {}
     rep = rr_exclusion_report(r)
     rows: "list[MetricRow]" = []
-    rows += _status_rows(r, rep, epoch_df, rolling_df, autonomic, event_params, events, premature)
+    rows += _status_rows(r, rep, epoch_df, rolling_df, autonomic, event_params, events, premature,
+                         breathing)
     if r:
         rows += _hr_rows(r, rep)
         dur = analysed_duration_s(r, window, signal_end_s)
         if dur is not None:
             rows.append(MetricRow("core.duration_s", "core", "Heart rate", "Analysed duration",
                                   dur, "s", decimals=0))
-        rows += _quality_rows(r, sig_quality, quality_coverage)
+        rows += _quality_rows(r, sig_quality)
         n_pairs = _pairs_n(r)
         n_rr = rep["n_valid"]
         rr_text = _rr_basis(n_rr, rep["n_intervals"])
@@ -792,8 +818,10 @@ def report_key_results(t: MetricTable, autonomic_method: str = "",
     """The Key result of each Report line, in the text of the tab it comes from;
     *autonomic_method* and *events_baseline* are what those tabs state of how
     the values were obtained. A dash when the line has no value."""
-    quality = (f"score {t.text('quality.score', 0)} · corr {t.text('quality.mean_corr', 3)}"
-               if t.has("quality.score") else MISSING)
+    quality = (" · ".join((f"noise {t.text('quality.noise_pct', 1)} %",
+                           plural(t.value("quality.n_artifacts"), "artifact"),
+                           plural(t.value("quality.n_missed"), "possible missed beat")))
+               if t.has("quality.noise_pct") else MISSING)
     rhythm = (f"HR {metric_text(t, 'hr.mean')} bpm · SDNN {metric_text(t, 'hrv_time.HRV_SDNN')} ms · "
               f"LF/HF {metric_text(t, 'hrv_freq.HRV_LFHF')}" if t.has("hr.mean") else MISSING)
 
@@ -826,23 +854,6 @@ def report_key_results(t: MetricTable, autonomic_method: str = "",
 
 
 # ── texts shared by several views ────────────────────────────────────────
-
-def quality_tile_texts(t: MetricTable) -> "dict[str, str]":
-    """The Signal Quality values shown identically by the KPI tiles and the
-    Signal & Detection panel."""
-    n_row = t.row("quality.n_bad")
-    bad = MISSING
-    if n_row is not None and n_row.basis_n:
-        bad = (f"{t.value('quality.bad_pct'):.1f}%  "
-               f"({n_row.value}/{n_row.basis_n})")
-    noisy = t.finite("quality.noisy_time_pct")
-    return {
-        "sq_corr": t.text("quality.mean_corr", 3),
-        "sq_badbeats": bad,
-        "sq_noisy_time": f"{noisy:.1f}%" if noisy is not None else MISSING,
-        "sq_artifact": artifact_text(t),
-    }
-
 
 def artifact_text(t: MetricTable) -> str:
     if not t.has("artifact.removed"):
@@ -965,7 +976,7 @@ def rhythm_cards(t: MetricTable) -> "list[RhythmCard]":
 
     lo, hi = HR_RANGE_PCTL
     n_valid = t.value("hr.n_valid", None)
-    pairs = t.row("hrv_time.HRV_RMSSD")
+    pairs, core = t.row("hrv_time.HRV_RMSSD"), t.row("core.status")
     return [
         card("hr", "Heart rate", "hr.mean",
              f"{_ordinal(lo)}–{_ordinal(hi)} percentile: "
@@ -973,6 +984,7 @@ def rhythm_cards(t: MetricTable) -> "list[RhythmCard]":
         card("sdnn", "SDNN", "hrv_time.HRV_SDNN",
              f"{n_valid} valid RR" if n_valid is not None else MISSING),
         card("rmssd", "RMSSD", "hrv_time.HRV_RMSSD",
+             "⚠ limited by the sampling rate" if core is not None and core.note else
              f"{pairs.basis_n} successive valid pairs"
              if pairs is not None and pairs.basis_n is not None else MISSING),
         card("pnn6", "pNN6", "hrv_time.HRV_pNN6", "mouse threshold 6 ms"),

@@ -43,7 +43,10 @@ strain and experimental conditions.
 - **Signal loading** — MATLAB `.mat` files, both legacy (v5/v6) and HDF5
   (v7.3, Spike2 exports), with automatic channel and sampling-rate detection.
 - **Filtering** — bandpass, notch, baseline-wander removal, with a live
-  before/after filter preview.
+  before/after filter preview. Off by default. *Signal cleaning* (NeuroKit2
+  `ecg_clean`) is *none* by default: its methods are made for human ECG. The
+  *neurokit* one adds a 20 ms moving average, longer than a mouse QRS, which
+  moves the peaks between two waves.
 - **R-peak detection** — five interchangeable methods (auto via NeuroKit2,
   Savitzky-Golay + derivative, continuous wavelet transform, envelope-max,
   and a classical-ML detector trainable from your own reviewed recordings),
@@ -57,49 +60,42 @@ strain and experimental conditions.
   precision, F1 and a confusion matrix), then refit on all examples.
 - **RR artifact handling** — duplicate/non-physiological/ectopic-beat
   detection with a reviewable candidate list before anything is removed.
-- **Signal quality** — a 0–100 composite quality score and gauge (see
-  [Signal quality score](#signal-quality-score) below), plus both a
-  beat-count and a duration-weighted "% time below correlation threshold"
-  KPI (the latter catches noisy stretches with very few detected beats that
-  a pure beat-count percentage would understate).
+- **Signal quality** — the background noise, the artifacts that hinder reading
+  the R peaks and the beats possibly missed, each listed with its time and
+  shown on the trace with a click (see [below](#signal-quality)).
 
-#### Signal quality score
+#### Signal quality
 
-Since 7.5.0 the score is independent of the heart rate (`ecg/core/quality.py`,
-ported from the Tk application). On the trace of duration *D*, with noisy
-regions and gaps of missing samples of total length *N*:
+`ecg/core/quality.py`, on the filtered trace and its accepted R peaks, noisy
+regions and gaps of missing samples left out. The *R height* is the distance
+from the R to the median of the trace up to the next beat; "usual" is its
+running median over 51 beats.
 
-| Term | Definition |
+| Value | Definition |
 |---|---|
-| *M*, shape | mean Pearson r (clipped to 0–1) of ≤ 300 beats spread over the trace, outside the noisy regions, with the two-pass beat template |
-| *K*, completeness | 1 − T_missed / (D − N); T_missed = Σ (RR − m) over the RR > 1.6 m, m = running median of 15 RR; RR overlapping a noisy region left out |
-| *E*, extras | fraction of RR < 0.5 m |
+| Background noise | what changes from one beat to the next: the trace 50 to 30 % of an RR before the R, minus the same stretch before the next R, linear trend removed; SD / √2, in % of the usual R height. The P and T waves cancel out, so the value does not depend on the heart rate (checked on synthetic traces, 300–700 bpm). Median over ≤ 500 pairs of intervals spread over the trace |
+| Artifacts | between two R peaks (12 ms around each left out), a deflection above **50 %** of the usual R height; or an R less than half or more than twice that height. An artifact lasts until the trace is calm again (10 ms steps with a peak-to-peak under 10 % of the R height); those less than 1 s apart are one. The time shown is that of the RR intervals touched |
+| Possible missed beats | RR longer than 1.6 × the running median of 15 RR. About the detection, not the signal, and a true pause looks the same. An interval holding more deflections than beats missing, or one longer than a QRS, is an artifact instead |
+| Analysable time | part of the trace outside the noisy regions and gaps (`quality.coverage`) |
 
-**score = round(100 × M × K × (1 − 2E))** (an extra peak spoils two
-intervals), shown with the analyzable time *(D − N) / D* beside it, not in
-it ("100 / 100 · good · 99 % analyzable"; exported as `quality.coverage`).
-Words: good ≥ 80, fair ≥ 50, poor below. No score with fewer than 5 RR.
-It is an indicator only: no result depends on it. The score is the same
-before and after Analyze on the same peaks.
+The 50 % limit was chosen on two recordings of the lab and checked by eye.
+The small bursts of each breath (EMG, about 15 % of the R) are not artifacts
+unless they continue one. Displayed and exported only: no result depends on
+these values. Nothing is said with fewer than 5 RR.
 
-The score it replaces multiplied the mean correlation by the number of beats
-over the number expected at 500 bpm (clipped 0.5–1.5): a clean recording at
-324 bpm read 64, and before Analyze it used 1 − CV of RR, which reads sinus
-arrhythmia as noise. The mean (not the median) of r is used because when the
-detector takes a noise bump between every two beats, half the "beats" do not
-match the template, and a median then falls on either side by chance.
+They replace a 0–100 score made mostly of the correlation of each beat with
+the mean beat. That score stayed "good" when beats were missed:
 
-Calibration (from the Tk application; old → new score where two are given):
+| Recording | Detector | Old score | RMSSD (ms) | Noise | Artifacts | Possible missed beats |
+|---|---|---|---|---|---|---|
+| 15 – STIM OPTO DMX | Auto | 97 | 2.6 | 0.7 % | 9 | 0 |
+| | SG + Derivative | 96 | 17.1 | 0.7 % | 9 | 79 |
+| 15 – STIM OPTO NA | Auto | 96 | 9.7 | 0.7 % | 39 | 2 |
+| | SG + Derivative | 95 | 78.9 | 0.6 % | 45 | 292 |
 
-| Recording | As detected | 1 % missed | 5 % missed | 2 % extra |
-|---|---|---|---|---|
-| 450 bpm, clean / noisy / very noisy | 100 / 98 / 88 | 99 / 97 / 87 | 95 / 93 / 84 | 94 / 92 / 85 |
-| 600 bpm, clean / noisy / very noisy | 100 / 98 / 90 | 99 / 97 / 89 | 95 / 94 / 85 | 93 / 93 / 87 |
-| 700 bpm, clean / noisy / very noisy | 100 / 98 / 91 | 99 / 97 / 90 | 95 / 93 / 87 | 94 / 93 / 86 |
-| 300 bpm (detector doubled the peaks) | 53 / 65 / 56 | 50 / 52 / 44 | 50 / 54 / 48 | 45 / 49 / 46 |
-| Real recording, 600 bpm | 99 (old 97) | | | |
-| Real recording, 300 bpm, 14 % extra peaks | 60 (old 58) | | | |
-| Real recording, 327 bpm, 5 % extra peaks | 82 (old 65) | | | |
+The correlation of each beat with the mean beat is still in the full export
+tables and in the RR CSV. `python -m tools.quality_calibration` prints the
+values on synthetic traces of known noise.
 
 ### Tabs
 
@@ -124,8 +120,19 @@ and *Intervals* are Morphology & Intervals, *Abnormal Events* is Events.
   histogram annotated with the fitted HRV triangular-index / TINN triangle.
 - **Time Domain** — the full `nk.hrv_time()` metric set (SDNN, RMSSD, pNN6,
   SDANN, MedianNN, TINN, HTI...).
+  **Low RMSSD and sampling rate:** R is placed to the sample, which adds dt²/2
+  to RMSSD² (0.71 ms at 1000 Hz for a perfectly regular rhythm). When this
+  raises RMSSD by more than 5 % (under 2.3 ms at 1000 Hz, 1.2 ms at 2000 Hz,
+  0.23 ms at 10 kHz), the app says **RMSSD limited by the sampling rate**. The
+  value is not changed; SD1 follows it.
 - **Frequency** — Welch PSD with mouse-specific VLF/LF/HF bands (not the
-  human 0.04–0.15/0.15–0.4 Hz convention). One spectrum for everything: the
+  human 0.04–0.15/0.15–0.4 Hz convention). LF starts at 0.15 Hz by default
+  (0.4 Hz up to 6.5), or at 0.4 Hz (**Bands** selector: articles on mice use both); VLF ends where LF
+  starts and HF stays 1.5–5 Hz. A third preset, *Behar 2018 mouse
+  (measured)*, uses VLF 0–0.152, LF 0.152–1.240 and HF 1.240–3.471 Hz —
+  limits fitted to the RR spectra of 8 conscious C57BL/6 mice (Behar et al.
+  2018, Front Physiol 9:1001) rather than cited from articles. It moves HF
+  too, so its powers are not comparable with the other two presets. One spectrum for everything: the
   valid RR intervals are resampled at 20 Hz (cubic spline on their true
   times) and Welch's method is applied (Hann window, 75 % overlap,
   ≈0.02 Hz resolution); the PSD plot draws exactly that spectrum, and
@@ -133,6 +140,38 @@ and *Intervals* are Morphology & Intervals, *Abnormal Events* is Events.
   powers in ms²**. **LFn / HFn** are the Task Force normalised units,
   LF or HF / (LF + HF); LF/HF = LF / HF. The same estimator is used by
   Rolling HRV and Compare Segments.
+  **Short windows:** LF needs a window of at least 10 periods of its lower
+  bound (Task Force 1996): 67 s from 0.15 Hz, 25 s from 0.4 Hz. Below that the
+  values are kept and the app says **LF/HF uncertain** next to them, in the
+  report and exports, under the Epochs and Sliding tables and in Compare
+  segments. On simulated beats of constant LF/HF, the value scattered by
+  about 50 % on 10 s, 25 % on 30 s, 17 % on 67 s and 6 % on 5 min.
+  **Limit of HF:** there is one RR interval per beat, so an oscillation faster
+  than half the heart rate cannot be measured (300 bpm: 2.5 Hz). It is counted
+  at a lower frequency, in HF or even LF. When the HF band goes past that
+  limit, the app says so next to the values, on the PSD plot and in the
+  exports; the values themselves are not changed.
+  **Breathing outside HF:** once the breaths are found (Breathing tab), the
+  app says when the breathing rate is outside the HF band, and gives the RR
+  power within ± 20 % of the breathing rate (at least ± 0.1 Hz), per 60 s
+  window, median of the windows (`breath_hr.respiratory_hf`). The width is a
+  choice of this app: on 14 anaesthetised recordings the breathing rate
+  within a minute mostly stays within about ± 10 %. A window whose band would
+  go past half its own heart rate is left out, and their number is reported
+  (the tile and the export notes) rather than the value going missing in
+  silence.
+  **Breathing past half the heart rate** (`analysis.breathing_alias_text`):
+  the RR series is sampled once per beat, so its Nyquist frequency is half
+  the heart rate. A breathing rate above it is not absent from the spectrum,
+  it is folded back to |f − k·fs| and counted there, which is how a
+  respiratory peak turns up in LF. The app says so next to LF/HF and in the
+  Report, with the frequency it lands on. Mice make this real: 5 Hz at
+  600 bpm against 6–12 Hz while sniffing. No value is changed.
+  **Swing against the breathing rate** (Breathing tab, *Swing vs rate*): the
+  swing of each breath cycle against that cycle's own rate, with the
+  least-squares line and Pearson's r. The swing grows with slower breathing
+  on its own, the vagal drive unchanged, so conditions breathing at
+  different rates are not comparable on the swing alone.
 - **Missing samples** (NaN / infinite values in the file, `ecg.core.gaps`):
   each run is bridged linearly between its finite neighbours so the filters
   and detectors can run, and covered by an automatic noisy region (the gap
@@ -152,7 +191,28 @@ and *Intervals* are Morphology & Intervals, *Abnormal Events* is Events.
   whole analysis window. Recordings without such a run give exactly the
   same spectrum as before. The *spanning removed beats* count (Excel and
   Prism column names kept for compatibility) includes the intervals of
-  noisy regions.
+  noisy regions and those of missed beats.
+- **Stimulation artifacts** (option *Remove stimulation artifacts*, off by
+  default). A detected peak is dropped when it is within 1.5 ms of a pulse of a
+  STIM channel of the Spike2 file **and** its surroundings (± 12 ms, the ± 2 ms
+  of the spike left out) correlate under 0.7 with the median beat taken away
+  from the pulses. Both conditions are needed: a premature beat does not fall on
+  a pulse, and a beat under a pulse keeps its QRS. If the detector had taken the
+  spike in place of the R wave, the double interval that remains is treated as
+  that of a missed beat. Not applied with Filtering on: the filters spread the
+  spikes over the neighbouring beats, and real beats were then removed.
+- **Beats the detection missed**: an RR interval that holds one is excluded
+  from heart rate and every HRV metric, and is not bridged. It is recognised
+  with the two criteria *Review artifacts* already used to propose adding a
+  beat: the interval is at least 1.6× the median of its neighbours and close
+  to a whole multiple of it (1 to 4 beats missing), **and** the trace shows an
+  R wave of at least 40 % of the median R height within ± 15 ms of the
+  expected place. A long interval without that wave (pause, block,
+  bradycardia) stays in. So does one whose proposal was refused in *Review
+  artifacts* and applied. Adding the beat there gives its two intervals back.
+  **Values changed:** before, the double interval was counted, which raised
+  SDNN, RMSSD, LF and HF and lowered the heart rate. The event
+  classification is unchanged.
 - **Non-linear** — Poincaré scatter with an SD1/SD2 ellipse overlay, sample
   entropy, DFA α1/α2, and a **multiscale entropy (MSEn)** curve across
   coarse-graining scales — catches loss of complexity a single-scale SampEn
@@ -411,17 +471,27 @@ and *Intervals* are Morphology & Intervals, *Abnormal Events* is Events.
   earlier versions show "Wave template: not recorded".
 - PR/QRS/QT/QTc distributions (violin + box plots).
 - Selectable QTc correction formula (RR in ms):
-  - **Mitchell** (default, mouse-calibrated; Mitchell et al. 1998) —
+  - **None** (the default) — no correction: the raw QT is what is
+    reported and the QTc column stays empty;
+  - **Mitchell** (mouse-calibrated; Mitchell et al. 1998) —
     QTc = QT / √(RR / 100), i.e. Bazett normalised to a 100 ms mouse RR
     (QTc equals QT at ~600 bpm);
   - **Bazett** (human) — QTc = QT / √(RR / 1000);
   - **Fridericia** (human) — QTc = QT / ∛(RR / 1000).
 
+  **No correction is the default on purpose.** Roussel et al. 2016
+  (J Pharmacol Toxicol Methods 77:66) fitted 22 mouse QT–RR series and
+  found 12 positive, 6 negative and 4 non-significant slopes, so a formula
+  with one fixed exponent is as likely to add a rate dependence as to
+  remove one; mice also raise their heart rate by 30–40 %, against ~300 %
+  in man, so the range a correction would span is narrow to begin with.
+  Choose a formula to compare with studies that report a QTc — and then
+  read the QTc–RR panel below, which says whether it did what it claims.
   Bazett and Fridericia are normalised to a 1 s human RR and inflate QTc
   ~2–3.5× at mouse heart rates; use them only to compare with studies that
-  report them. The QT–RR relation is weak in mice, so read the
-  **uncorrected QT** alongside any QTc. The formula used is recorded in
-  the Excel (Cover sheet), Prism (project notes) and PDF exports.
+  report them. Read the **uncorrected QT** alongside any QTc. The formula
+  used is recorded in the Excel (Cover sheet), Prism (project notes) and
+  PDF exports.
 - A QTc-vs-RR regression diagnostic scatter to judge whether the selected
   correction actually removed rate-dependence (a well-corrected QTc is flat
   against RR), instead of trusting one formula's number blindly.
@@ -629,7 +699,7 @@ the code.
 
 The app's version is gap-aware: RR intervals outside the Min / Max RR
 bounds (Signal & Detection bar), or spanning a beat removed by artifact
-correction, are excluded; Poincaré pairs never straddle them; a window with fewer than
+correction or missed by the detection, are excluded; Poincaré pairs never straddle them; a window with fewer than
 **Min pairs** valid adjacent pairs (10 by default) is withheld (blank,
 shaded grey) and no series is bridged across a gap. That floor is the
 app's addition — the reference code computes every window; **Min pairs = 2**
@@ -680,7 +750,7 @@ ambiguity-domain kernel): the valid RR intervals are spline-resampled at
 20 Hz, linearly detrended and turned into an analytic signal; the
 Wigner–Ville distribution (4096 lag bins) is filtered in the ambiguity
 domain by the kernel exp(−π (μ²)^λ), μ = (τ/τ₀)² + (ν/ν₀)², and summed
-over the LF / HF bins of the HRV band preset (mouse default LF 0.4–1.5 Hz,
+over the LF / HF bins of the HRV band preset (mouse default LF 0.15–1.5 Hz,
 HF 1.5–5 Hz; the paper's rat bands were 0.1–1 and 1–3.5 Hz). The kernel
 constants ν₀ = 0.03, τ₀ = 0.06, λ = 0.3 are the ones hard-coded in
 `compute_PWVD.m` — the toolbox's only set, with no per-species variant (the
@@ -693,8 +763,8 @@ RR gaps longer than 2 s split the series: each stretch between them is
 computed as its own series (its own spline, detrend and analytic signal —
 nothing is smoothed across a gap, whereas the reference code bridges
 everything) and the gaps are blank, as are stretches too short to compute
-(under 10 s with the mouse bands: two periods of the LF floor and the
-~12 s lag kernel). Shorter gaps are bridged by the spline; when they cover
+(under ~13 s with LF from 0.15 Hz, two periods of the LF floor; 10 s from
+0.4 Hz, for the ~12 s lag kernel). Shorter gaps are bridged by the spline; when they cover
 more than 5 % of the time the LF / HF computation is refused. Long
 recordings are processed in overlapping chunks (120 s cores, 60 s
 margins) to bound memory; against a single pass, 30 s post / pre ratios

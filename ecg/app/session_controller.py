@@ -47,6 +47,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("ecg")
 
+# Status line when ecg.io.db could not write the recording's row.
+REGISTRY_FAILED = "recent recordings list not updated (locked or not writable, see the log)"
+
 # Migration map: pre-Phase-5 plain tab names -> Phase-5 emoji-prefixed
 # names. The Tk interface's tab widget used the display string itself as
 # the lookup key (no separate internal id), so a .ecgsession file saved before this phase
@@ -148,14 +151,22 @@ class SessionController:
             raise RuntimeError("No file loaded — cannot restore session.")
 
         # Looked up when called (after the reload), as it always was.
-        bundle = restore_bundle(state, path, prepare=lambda sig, fs, params:
-                                self.app._compute_preview_bundle(sig, fs, params))
+        # The markers only when the file has some (their stim pulses).
+        bundle = restore_bundle(state, path, prepare=lambda sig, fs, params, markers=None:
+                                self.app._compute_preview_bundle(
+                                    sig, fs, params, **({"markers": markers} if markers else {})))
         # Saved tab / mode names -> this interface's (former names mapped).
         bundle["current_tab"] = _TAB_KEY_MAP.get(bundle["current_tab"], bundle["current_tab"])
         bundle["time_course_mode"] = time_course_mode(state.get("time_course_mode"),
                                                       state.get("hrv_current_view"),
                                                       state.get("autonomic_subview"))
         return bundle
+
+    def _restore_freq_band(self, saved: object) -> None:
+        """The LF band preset after a restore: the session's. One saved before
+        the choice names none and used LF from 0.4 Hz: the preset in effect
+        stays, and values from other bands read out of date."""
+        self.app.analysis_ctrl.set_freq_band_preset(saved)  # type: ignore[arg-type]
 
     def _restore_ensemble_beats(self, saved: object) -> None:
         """The N control after a restore: the session's N. A session older
@@ -276,6 +287,7 @@ class SessionController:
         if self.app.cb_qtc_formula is not None:
             self.app.cb_qtc_formula.set(QTC_FORMULA_LABELS[formula])
         self._restore_ensemble_beats(bundle.get("ensemble_beats"))
+        self._restore_freq_band(bundle.get("freq_band_preset"))
         # Recompute the saved QTc from the saved QT/RR with the restored
         # formula: sessions saved before the QTc formulas were corrected hold
         # values from the old cube-root "Mitchell" (really Fridericia) or
@@ -535,6 +547,10 @@ class SessionController:
         state: dict = {
             "saved_at":        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "fs":              m["fs"],
+            # Where it comes from: a rate entered by hand reopens as entered,
+            # one an older session took from another file as unconfirmed.
+            "fs_source":       getattr(self.app.signal, "fs_source", None),
+            "freq_band_preset": getattr(self.app.analysis, "freq_band_preset", None),
             "threshold":       m["threshold"],
             # The actual slider fraction, saved separately from the derived
             # amplitude above (see restore_session_worker's thresh_frac
@@ -787,9 +803,8 @@ class SessionController:
         fp = _file_fingerprint(filepath)
         n_cand = save_training_sample(
             fp, filtered, fs, rpeaks_ok, progress_cb=_prog, source_path=filepath)
-        if _DB_AVAILABLE:
-            set_verified(filepath, True)
-        return {"n_cand": n_cand, "n_peaks": int(len(rpeaks_ok))}
+        registry_ok = not _DB_AVAILABLE or set_verified(filepath, True) is not False
+        return {"n_cand": n_cand, "n_peaks": int(len(rpeaks_ok)), "registry_ok": registry_ok}
 
     def on_save_for_training_done(self, result: dict, gen: "int | None" = None,
                                   updated: bool = False) -> None:
@@ -810,7 +825,9 @@ class SessionController:
         self.app.refresh_ml_status()
         self.app._set_status(
             f"{'Training example updated' if updated else 'Added to the training examples'}"
-            f" — {what}. Retrain the model (Train model…) to use it.", GREEN)
+            f" — {what}. Retrain the model (Train model…) to use it."
+            + ("" if result.get("registry_ok", True) else f"  |  {REGISTRY_FAILED}"),
+            GREEN if result.get("registry_ok", True) else ORANGE)
 
     def save_snapshot(self) -> dict:
         """Main thread: the app state save_session_worker needs besides the
@@ -847,6 +864,7 @@ class SessionController:
         fp = _file_fingerprint(filepath)
 
         # ── SQLite registry upsert ────────────────────────────────────
+        registry_ok: "bool | None" = True
         if _DB_AVAILABLE:
             _prog(20, "Updating registry…")
             _stats: dict = {}
@@ -884,7 +902,7 @@ class SessionController:
                     _stats["duration_s"] = float(snap["n_time"]) / fs
                 if rpeaks_ok is not None:
                     _stats["n_peaks"] = int(len(rpeaks_ok))
-            upsert_recording(
+            registry_ok = upsert_recording(
                 filepath=filepath,
                 fingerprint=fp,
                 session_path=str(out_path),
@@ -914,7 +932,8 @@ class SessionController:
             log.warning("ML training-data cache update failed: %s", exc)
 
         _prog(100, "Done")
-        return {"out_path": out_path, "saved_at": state["saved_at"]}
+        return {"out_path": out_path, "saved_at": state["saved_at"],
+                "registry_ok": registry_ok is not False}
 
     def sync_verified_switch(self) -> None:
         """Reflect the open recording's training-example state on the ML

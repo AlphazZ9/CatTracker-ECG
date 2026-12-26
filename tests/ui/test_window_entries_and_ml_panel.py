@@ -3,7 +3,7 @@
 must say the applied window after it is reset (new file, Detect peaks), and
 the strip says when typed entries are not applied. The quality panel's ML
 DETECTOR section is there whatever the Method, collapsed to one row by default
-so the correlation plot keeps a readable height on a 768-px screen."""
+so the list of places keeps a readable height on a 768-px screen."""
 from __future__ import annotations
 
 import ast

@@ -21,7 +21,7 @@ from ecg.app.freshness import (
 )
 from ecg.app.state import AnalysisState, DetectionState, SignalState
 
-from tests.helpers import make_synth_ecg
+from tests.helpers import make_quality, make_synth_ecg
 
 pytestmark = pytest.mark.skipif(not analysis.NK_AVAILABLE, reason="neurokit2 not installed")
 
@@ -86,7 +86,7 @@ class _App:
 
     def __init__(self, sig, fs, peaks) -> None:
         self.analysis = AnalysisState()
-        self.detection = DetectionState(rpeaks_ok=peaks, sig_quality=80, all_candidates=peaks)
+        self.detection = DetectionState(rpeaks_ok=peaks, sig_quality=make_quality(), all_candidates=peaks)
         self.signal = SignalState(fs=fs, filtered=sig, time=np.arange(len(sig)) / fs,
                                   filepath="C:/data/m1.mat")
         self._slots = _Slots()
@@ -271,6 +271,57 @@ def test_removed_beats_change(app):
                                     "n_duplicate": 0, "n_nonphysio": 0, "n_ectopic": 0}
     assert "removed beats or noisy regions changed" in app.freshness.status("core").reasons
     assert "removed beats or noisy regions changed" in app.freshness.status("rolling").reasons
+
+
+MISSED = "beats the detection missed: their intervals are now left out of HR and HRV"
+
+
+def _miss_a_beat(a) -> int:
+    """The detection missed one: its R wave is on the trace, not in the peaks."""
+    gone = int(a.detection.rpeaks_ok[50])
+    _edit_peaks(a)
+    return gone
+
+
+def test_a_missed_beat_is_left_out_everywhere_until_the_user_says_it_is_none(app):
+    _analyze(app)
+    before = app.analysis.results["hrv_time"]["HRV_RMSSD"].iloc[0]
+    gone = _miss_a_beat(app)
+    _compute_all(app)
+    hr = app.analysis.results["hr"]
+    assert (hr["n_missed_beats"], hr["n_spanning_removed"], hr["n_excluded"]) == (1, 1, 1)
+    assert app.analysis.results["hrv_time"]["HRV_RMSSD"].iloc[0] == pytest.approx(before, rel=0.05)
+    # The worker and the main thread (every other HRV) leave out the same one.
+    breaks = app.analysis_ctrl.hrv_breaks()
+    assert len(breaks) == 1 and abs(int(breaks[0]) - gone) <= 0.015 * app.signal.fs
+    assert app.freshness.status("core").state == UP_TO_DATE
+
+    # Refused in Review artifacts: a real interval, back in once re-analysed.
+    app.analysis.artifact_candidates = [
+        {"type": "missed", "sample": int(breaks[0]), "decision": "keep"}]
+    assert app.analysis_ctrl.hrv_breaks() is None
+    for m in ("core", "frequency", "nonlinear", "epochs", "rolling", "autonomic"):
+        assert app.freshness.status(m).reasons == (MISSED,), m
+    assert app.freshness.status("intervals").state == UP_TO_DATE
+    app._snapshot_params = lambda snap=app._snapshot_params: {
+        **snap(), "refused_missed": app.analysis_ctrl.refused_missed_beats()}
+    _analyze(app)
+    assert app.analysis.results["hr"]["n_excluded"] == 0
+    assert app.freshness.status("core").state == UP_TO_DATE
+
+
+def test_a_session_saved_before_missed_beats_were_left_out_is_out_of_date(app):
+    _miss_a_beat(app)
+    _analyze(app)
+    _save_and_restore(app)
+    assert app.freshness.status("core").state == UP_TO_DATE
+    saved = json.loads(json.dumps(app.freshness.saved_basis()))
+    for rec in saved.values():
+        rec.pop("missed_changed", None)             # what an older version wrote
+    for old in (saved, None):
+        app.analysis.basis.clear()
+        app.freshness.stamp_restored(old)
+        assert app.freshness.status("core").reasons == (MISSED,)
 
 
 def test_peak_edit_during_a_job_is_caught(app):
@@ -521,3 +572,87 @@ def test_combine_states():
     assert combine_states([UP_TO_DATE, NOT_COMPUTED]) == UP_TO_DATE
     assert combine_states([UP_TO_DATE, OUT_OF_DATE, NOT_COMPUTED]) == OUT_OF_DATE
     assert combine_states([NOT_COMPUTED, NOT_COMPUTED]) == NOT_COMPUTED
+
+
+def test_results_of_a_trace_turned_over_since_are_out_of_date(app):
+    """Also after saving again without a new analysis, and without a saved basis."""
+    _compute_all(app)
+    saved = app.freshness.saved_basis()
+    for basis in (saved, None):
+        app.freshness.stamp_restored(basis, peaks_moved=True)
+        states = _states(app)
+        assert {states[m] for m in ("core", "frequency", "nonlinear", "intervals",
+                                    "epochs", "rolling")} == {OUT_OF_DATE}
+    app.freshness.stamp_restored(app.freshness.saved_basis())
+    assert _states(app)["core"] == OUT_OF_DATE
+
+
+def test_the_behar_preset_moves_both_lf_and_hf(app):
+    """The measured mouse bands: HF moves too, unlike the two LF presets."""
+    app.cb_freq_band = None
+    _compute_all(app)
+    before = app.analysis.results["hrv_freq"]
+    assert before.attrs["bands"] == [[0.0, 0.15], [0.15, 1.5], [1.5, 5.0]]
+
+    app.analysis_ctrl.on_freq_band_change("Behar 2018 mouse (measured)")
+    vlf, lf, hf = app.analysis_ctrl.get_freq_bands()
+    assert (vlf, lf, hf) == ((0.0, 0.152), (0.152, 1.24), (1.24, 3.471))
+    assert app.freshness.status("frequency").state == OUT_OF_DATE
+
+    app.analysis_ctrl.run_freq()
+    now = app.analysis.results["hrv_freq"]
+    assert now.attrs["bands"] == [[0.0, 0.152], [0.152, 1.24], [1.24, 3.471]]
+    # HF stops at 3.471 Hz instead of 5 Hz, so it can only lose power.
+    assert now["HRV_HF"].iloc[0] <= before["HRV_HF"].iloc[0]
+
+
+def test_the_behar_preset_is_offered(app):
+    from ecg.core.models import MouseECG
+
+    assert "Behar 2018 mouse (measured)" in MouseECG.FREQ_BAND_CHOICES
+    offered = {name for name, *_ in MouseECG.FREQ_BAND_PRESETS}
+    assert set(MouseECG.FREQ_BAND_CHOICES) <= offered
+
+
+def test_another_lf_band_makes_the_frequency_results_out_of_date(app):
+    app.cb_freq_band = None
+    _compute_all(app)
+    before = app.analysis.results["hrv_freq"]
+    lf, hf = before["HRV_LF"].iloc[0], before["HRV_HF"].iloc[0]
+    app.analysis_ctrl.on_freq_band_change("LF 0.4–1.5 Hz")
+    assert app.analysis_ctrl.get_freq_bands()[1] == (0.4, 1.5)
+    assert app.analysis.results["hrv_freq"] is before            # nothing recomputed by itself
+    st = app.freshness.status("frequency")
+    assert st.state == OUT_OF_DATE and "0.15–1.5" in st.reasons[0]
+    assert _states(app)["core"] == _states(app)["nonlinear"] == UP_TO_DATE
+
+    app.analysis_ctrl.run_freq()
+    now = app.analysis.results["hrv_freq"]
+    assert app.freshness.status("frequency").state == UP_TO_DATE
+    assert now.attrs["bands"] == [[0.0, 0.4], [0.4, 1.5], [1.5, 5.0]]
+    assert now["HRV_LF"].iloc[0] <= lf and now["HRV_HF"].iloc[0] == hf
+
+
+def test_a_window_view_keeps_the_bands_it_used(app):
+    app.cb_freq_band = None
+    _compute_all(app)
+    app.analysis.windowed_view["epochs"]["bands"] = [[0.0, 0.15], [0.15, 1.5], [1.5, 5.0]]
+    app.analysis.windowed_view["rolling"]["bands"] = None        # no LF / HF column
+    app.analysis_ctrl.on_freq_band_change("LF 0.4–1.5 Hz")
+    assert _states(app)["epochs"] == OUT_OF_DATE
+    assert _states(app)["rolling"] == UP_TO_DATE
+
+
+def test_a_window_view_saved_before_the_bands_were_kept_used_lf_from_04(app):
+    app.cb_freq_band = None
+    _compute_all(app)
+    epochs, rolling = app.analysis.epoch_df, app.analysis.rolling_hrv_df
+    for col in ("LF_nu", "HF_nu", "LF_HF"):
+        epochs[col], rolling[col] = 1.0, np.nan                  # LF / HF in epochs only
+    for view in ("epochs", "rolling"):
+        app.analysis.windowed_view.setdefault(view, {}).pop("bands", None)
+    assert _states(app)["epochs"] == OUT_OF_DATE
+    assert "0.4–1.5" in app.freshness.status("epochs").reasons[0]
+    assert _states(app)["rolling"] == UP_TO_DATE
+    app.analysis_ctrl.on_freq_band_change("LF 0.4–1.5 Hz")
+    assert _states(app)["epochs"] == UP_TO_DATE

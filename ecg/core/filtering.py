@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 from scipy.signal import butter, filtfilt, iirnotch, sosfiltfilt
@@ -64,7 +64,8 @@ def bandpass(
     return sosfiltfilt(sos, signal)
 
 
-def filter_description(params: "Optional[dict]", fs: "Optional[float]" = None) -> str:
+def filter_description(params: "Optional[dict]", fs: "Optional[float]" = None,
+                       failed: "Sequence[str]" = ()) -> str:
     """What the preview pipeline (SignalController.compute_preview_bundle)
     applies for *params* (FilterParams.to_dict() keys: no_filter, lp / hp
     = band-pass low / high cut-off in Hz, notch, clean_method) -- recorded
@@ -73,7 +74,10 @@ def filter_description(params: "Optional[dict]", fs: "Optional[float]" = None) -
 
     With *fs* the band-pass is the one ``bandpass`` really applies: cut-offs
     clipped to [NORM_FLOOR, NORM_CEIL] × Nyquist are stated as clipped, and a
-    degenerate band as skipped."""
+    degenerate band as skipped.
+
+    *failed*: the steps that raised and were left out ("band-pass", "notch",
+    "ecg_clean"), stated as not applied."""
     p = params or {}
     if p.get("no_filter", False):
         return "none (raw signal, z-score normalised)"
@@ -94,9 +98,14 @@ def filter_description(params: "Optional[dict]", fs: "Optional[float]" = None) -
             parts = [text]
     except (TypeError, ValueError, ZeroDivisionError):
         parts = ["Butterworth band-pass (order 3, zero-phase)"]
+    if "band-pass" in failed:
+        parts = ["band-pass not applied (failed)"]
     if p.get("notch", p.get("notch_filter", False)):
-        parts.append("50 Hz notch (Q = 30)")
-    parts.append(f"NeuroKit2 ecg_clean ({p.get('clean_method', 'neurokit')})")
+        parts.append("50 Hz notch " + ("not applied (failed)" if "notch" in failed else "(Q = 30)"))
+    method = p.get("clean_method", "neurokit")
+    if method != "none":
+        parts.append(f"NeuroKit2 ecg_clean ({method})"
+                     + (" not applied (failed)" if "ecg_clean" in failed else ""))
     return " + ".join(parts)
 
 

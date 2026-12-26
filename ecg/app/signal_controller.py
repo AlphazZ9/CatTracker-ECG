@@ -721,7 +721,7 @@ class SignalController:
         lp_v         = self.app._safe_float(self.app.ent_lp, MouseECG.BP_LO_HZ)
         hp_v         = self.app._safe_float(self.app.ent_hp, MouseECG.BP_HI_HZ)
         notch_on     = bool(self.app.sw_notch.get()) if self.app.sw_notch is not None else False
-        clean_method = self.app.cb_clean.get() if self.app.cb_clean is not None else "neurokit"
+        clean_method = self.app.cb_clean.get() if self.app.cb_clean is not None else "none"
 
         out = pipeline.filter_preview(self.app.signal.raw, fs, t_start, t_end,
                                       float(self.app.signal.time[-1]),

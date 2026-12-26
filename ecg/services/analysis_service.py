@@ -26,7 +26,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from ecg.core.analysis import analyse_core, noise_breaks
-from ecg.core.detection import correct_rr_artifacts, merge_artifact_reports
+from ecg.core.detection import correct_rr_artifacts, merge_artifact_reports, missed_beat_breaks
 from ecg.core.models import MouseECG
 
 log = logging.getLogger("ecg")
@@ -50,7 +50,8 @@ def run_core_analysis(
     params      : the Analyze snapshot -- ``artifact_correction``,
                   ``min_rr_ms``, ``hrv_rr_bounds`` (ms), ``break_tol_samples``,
                   ``noise_regions``, ``analysis_t_start`` / ``analysis_t_end``
-                  (s, 0 = no bound), ``auto_epochs``.
+                  (s, 0 = no bound), ``auto_epochs``, ``refused_missed``
+                  (samples of missed-beat proposals the user refused).
     prev_report : the artifact report in effect before this run (an earlier
                   auto-correction or a reviewed one). Its removals whose peak
                   is still absent stay in the report -- counts and HRV breaks
@@ -108,6 +109,14 @@ def run_core_analysis(
     if len(noisy):
         breaks = noisy if breaks is None else np.union1d(breaks, noisy)
 
+    # Beats the detection missed: found on the whole corrected set, as
+    # AnalysisController.missed_breaks finds them for the other HRV paths;
+    # their interval reads as a pause and is left out of HRV.
+    missed = (missed_beat_breaks(rp, signal, fs or MouseECG.FS_DEFAULT,
+                                 params.get("refused_missed"),
+                                 params.get("break_tol_samples", 1))
+              if signal is not None and len(rp) >= 4 and int(rp.max()) < len(signal) else None)
+
     # ── Save full (artifact-corrected) peak set BEFORE windowing ─────────
     # This is what _on_analysis_done will write back to _rpeaks_ok so that
     # changing the analysis window on the next run always starts from the
@@ -140,7 +149,8 @@ def run_core_analysis(
         raise RuntimeError("Signal not loaded — click Detect peaks first.")
     results = analyse_core(signal, rp, fs,
                            progress_cb=lambda p, m: _prog(10 + int(p * 0.9), m),
-                           rr_min_ms=rr_lo, rr_max_ms=rr_hi, breaks=breaks)
+                           rr_min_ms=rr_lo, rr_max_ms=rr_hi, breaks=breaks,
+                           missed=missed)
 
     return {
         "results":         results,

@@ -18,7 +18,7 @@ import numpy as np
 
 
 from ecg.core.models import MouseECG
-from ecg.core.quality import quality_of
+from ecg.core.quality import signal_quality
 from ecg.core.peak_editing import (apply_click_edit, apply_peak_edits, edit_at_click,
                                    push_undo, undo_redo)
 from ecg.core.ml_detector import MLPeakModel
@@ -129,7 +129,7 @@ class DetectionController:
         if self.app.btn_check_agreement is not None:
             self.app.after(0, lambda: self.app._set_check_agreement_enabled(n > 4))  # type: ignore[union-attr]
         # Keep the HRV tab's RR/HR tachogram live -- same "no Core Analysis
-        # dependency" idea as the Detection tab's own RR/HR/Quality mini-
+        # dependency" idea as the Detection tab's own RR/HR mini-
         # strip, so adding/removing a peak (or a threshold change) doesn't
         # blank it until the next Analyze click.
         self.app.after(0, self.app.plot_ctrl.refresh_live_rr)
@@ -137,14 +137,12 @@ class DetectionController:
         return n
 
     def update_signal_quality(self, accepted: "Optional[np.ndarray]") -> None:
-        """The 0-100 signal quality score of *accepted* (ecg.core.quality:
-        beat shape x completeness x (1 - 2 x extras), whatever the heart
-        rate) and its parts; None with 5 peaks or fewer or no filtered trace."""
-        sig, det = self.app.signal, self.app.detection
-        q = quality_of(accepted, sig.filtered, sig.fs, self.app.analysis.noise_regions,
-                       self.app.analysis_ctrl.hrv_rr_bounds(quiet=True))
-        det.sig_quality = q.score if q is not None else None
-        det.sig_quality_parts = q
+        """Background noise, artifacts and possible missed beats of the trace
+        with its current peaks (ecg.core.quality), noisy regions left out;
+        None with too few beats. Well under 0.1 s for an hour of recording."""
+        sig = self.app.signal
+        self.app.detection.sig_quality = signal_quality(
+            sig.filtered, accepted, sig.fs, self.app.analysis.noise_regions)
 
     def on_det_method_change(self, choice: str) -> None:
         """Show/hide SG options frame based on selected detection method."""

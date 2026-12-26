@@ -27,7 +27,8 @@ def load_raw(path: str, params: dict,
              progress_cb: "Optional[Callable[[int, str], None]]" = None) -> dict:
     """The recording at *path* as read from the file, for display when it is
     opened (SignalController.load_raw_worker without the app): the sampling
-    rate from the file when it has one (else params["fs"]), the time crop
+    rate from the file when it has one (else params["fs_entered"], the rate
+    entered for this file; {"needs_fs": n samples} when there is none), the time crop
     params["t_start"] / ["t_end"], the Spike2 markers, and the samples
     z-scored for the display scale only. No filtering, no polarity change,
     no detection. Raises ValueError for a flat signal (wrong channel)."""
@@ -35,7 +36,11 @@ def load_raw(path: str, params: dict,
     if progress_cb is not None:
         progress_cb(10, "Loading signal from file…")
     sig, detected_ch, _, detected_fs = load_mat_signal(path, params["channel"])
-    fs = int(detected_fs) if detected_fs is not None else params["fs"]
+    # The file's rate, else the one entered for this file; never a default
+    # (a caller without the key, a script, passes its "fs").
+    fs = int(detected_fs) if detected_fs is not None else params.get("fs_entered", params.get("fs"))
+    if fs is None:
+        return {"needs_fs": len(sig), "detected_ch": detected_ch}
     t0, t1 = params["t_start"], params["t_end"]
     i0 = int(t0 * fs) if t0 > 0 else 0
     i1 = int(t1 * fs) if t1 > 0 else len(sig)
@@ -59,7 +64,8 @@ def load_and_detect(path: str, params: dict,
                     progress_cb: "Optional[Callable[[int, str], None]]" = None) -> dict:
     """Detect peaks on the recording at *path* with the parameter snapshot
     *params* (FilterParams.to_dict() keys, plus sg_window_ms): the sampling
-    rate read from the file when it has one (else params["fs"]), the time
+    rate read from the file when it has one (else params["fs_entered"];
+    {"needs_fs": n samples} when there is none), the time
     crop params["t_start"] / ["t_end"] (s, 0 = none), the prepared signal and
     its candidates, and the peaks over params["thresh"].
 
@@ -76,11 +82,12 @@ def load_and_detect(path: str, params: dict,
     sig, detected_ch, _, detected_fs = load_mat_signal(
         path, params["channel"])
 
-    # Determine effective fs
-    if detected_fs is not None:
-        fs = int(detected_fs)
-    else:
-        fs = params["fs"]
+    # The file's rate, else the one entered for this file; never a default
+    # (a file without its rate was read at the previous file's).
+    fs = int(detected_fs) if detected_fs is not None else params.get("fs_entered", params.get("fs"))
+    if fs is None:
+        return {"needs_fs": len(sig), "detected_ch": detected_ch}
+    params = dict(params, fs=fs)     # what prepare_params records
 
     # Estimation automatique min_rr supprimée.
 
@@ -109,7 +116,7 @@ def load_and_detect(path: str, params: dict,
     def _prep_prog(pct: int, msg: str) -> None:
         _prog(5 + int(pct * 0.85), msg)
 
-    signal_bundle = prepare_signal(sig, fs, params, _prep_prog, gaps=gaps)
+    signal_bundle = prepare_signal(sig, fs, params, _prep_prog, gaps=gaps, markers=markers)
 
     # Run threshold detection on the computed candidates (pure computation)
     thresh = params["thresh"]

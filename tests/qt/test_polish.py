@@ -7,7 +7,6 @@ from PySide6 import QtWidgets
 
 from ecg.qt.widgets.beat_chart import label_rows
 from ecg.qt.widgets.mpl_canvas import MplCanvas
-from ecg.qt.widgets.quality_charts import QualityCharts, scale_start
 from ecg.qt.widgets.shell import ElidedLabel, help_badge
 
 
@@ -64,21 +63,6 @@ def test_empty_figure_offers_its_command_while_it_can_run(qtbot):
     assert ran == [1]
     canvas.update_figure(lambda fig: fig.add_subplot().plot([0, 1]))
     assert canvas._stack.currentWidget() is not canvas._empty
-
-
-def test_quality_scales_start_under_the_bulk_of_the_beats(qtbot):
-    rng = np.random.default_rng(0)
-    v = np.r_[0.97 + 0.01 * rng.standard_normal(1000), [0.2, 0.3, 0.5]]
-    lo = scale_start(v)
-    assert 0.5 <= lo <= 0.85 and lo < np.percentile(v, 1)
-    assert scale_start(np.full(10, 0.2)) == 0.5          # never under the floor
-    charts = QualityCharts()
-    t = np.arange(len(v), dtype=float)
-    charts.set_series({"t": t, "v": v, "roll_t": t, "roll": v, "all": v})
-    shown = len(charts.t_points.data) + len(charts.t_below.data)
-    assert shown == len(v) and len(charts.t_below.data) == int((v < lo).sum())
-    heights = list(charts.h_bars.opts["height"]) + list(charts.h_below.opts["height"])
-    assert sum(heights) == len(v)                        # every beat counted once
 
 
 def test_landmark_names_never_overlap():

@@ -208,6 +208,10 @@ class MorphologyTab(QtWidgets.QScrollArea):
         if ivl is not None and not ivl.empty:
             a.results["intervals"] = recompute_qtc_column(ivl, a.qtc_formula)
             self.win.figures.plot_ctrl.plot_intervals(a.results)
+            # "none": nothing corrected, the column is empty on purpose.
+            self.win.set_status("QTc cleared — the raw QT is what is reported"
+                                if a.qtc_formula == "none" else
+                                f"QTc recomputed — formula: {QTC_FORMULA_LABELS[a.qtc_formula]}")
 
     def wave_template(self) -> WaveTemplate:
         """AnalysisController.recording_wave_template, with a Qt notice."""

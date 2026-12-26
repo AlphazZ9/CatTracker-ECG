@@ -16,14 +16,14 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 import numpy as np
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from ecg.core.gaps import gap_noise_regions, gaps_status, merge_gap_regions
 from ecg.core.models import FilterParams, MouseECG
-from ecg.core.quality import quality_of, quality_word
+from ecg.core.quality import ARTIFACT, plural, signal_quality
 from ecg.core.peak_editing import (apply_click_edit, apply_peak_edits, edit_at_click,
                                    push_undo, undo_redo)
 from ecg.qt import theme
@@ -43,6 +43,8 @@ METHODS = (("Auto (NeuroKit2)", "auto"), ("SG + Derivative (10 kHz)", "sg_deriva
 DEFAULT_METHOD = "sg_derivative"
 THRESH_MIN, THRESH_MAX, THRESH_DEFAULT = 0.01, 2.0, 0.50   # Tk slider range and start
 THRESH_DEBOUNCE_MS = 150
+# The quality panel's list of what to look at on the trace.
+PLACES_TITLE = "Places to check"
 BREAK_REDETECT_TOL_MS = 5.0     # AnalysisController.BREAK_REDETECT_TOL_MS
 WINDOW_PRESETS_S = (1.0, 2.0, 5.0, 10.0)   # the view's lengths offered as one click
 NARROW_PX = 1300                            # below this page width, a more compact bar
@@ -261,10 +263,9 @@ class DetectionTab(QtWidgets.QWidget):
         # two only keep the state (enabled or not) the header follows.
         self.btn_undo.hide()
         self.btn_redo.hide()
-        self.btn_strip = QtWidgets.QPushButton("RR · HR · Quality")
+        self.btn_strip = QtWidgets.QPushButton("RR · HR")
         self.btn_strip.setCheckable(True)
-        self.btn_strip.setToolTip("The RR, heart rate and beat quality (template correlation, "
-                                  "0.90 dashed) under the trace")
+        self.btn_strip.setToolTip("The RR and the heart rate of each beat under the trace")
         tools.addWidget(self.btn_strip)
         # Less frequent: in a menu.
         self.btn_more = QtWidgets.QToolButton()
@@ -432,11 +433,6 @@ class DetectionTab(QtWidgets.QWidget):
         # ── status: flagged beats, the analysis window ──
         status = QtWidgets.QHBoxLayout()
         status.setSpacing(8)
-        # The quality as a button: its sheet holds the panel of the Tk
-        # interface (template correlation, beats and time below 0.90,
-        # artifact correction, the correlation over time and its histogram).
-        self.btn_quality = QtWidgets.QToolButton(self)   # the score, read by tests
-        self.btn_quality.hide()
         status.addSpacing(14)
         self.lbl_agreement.setProperty("muted", True)
         status.addWidget(self.lbl_agreement)
@@ -525,10 +521,6 @@ class DetectionTab(QtWidgets.QWidget):
         self.btn_strip.toggled.connect(self._strip_toggled)
         from ecg.qt import theme as _theme
         self._paint_legend(_theme.current())
-        # The beat quality is real per-beat work: recomputed 250 ms after the
-        # last peak change (as the Tk detail view's strip did).
-        self._corr_timer = QtCore.QTimer(self, singleShot=True, interval=250)
-        self._corr_timer.timeout.connect(self._update_beat_quality)
 
         self._thr_timer = QtCore.QTimer(self, singleShot=True, interval=THRESH_DEBOUNCE_MS)
         self._thr_timer.timeout.connect(self.apply_threshold)
@@ -566,7 +558,46 @@ class DetectionTab(QtWidgets.QWidget):
         params["analysis_t_start"] = self.win.recording.analysis.t_start
         params["analysis_t_end"] = self.win.recording.analysis.t_end
         params["sg_window_ms"] = host._safe_float(getattr(host, "ent_sg_window_ms", None), 20.0)
+        params["fs_entered"] = self.entered_fs()
+        # The field's 0 is "from the file": the rate in the parameters is then
+        # the default, as Tk's empty field gave (fs_entered says it is not one).
+        params["fs"] = params["fs_entered"] or MouseECG.FS_DEFAULT
         return params
+
+    # ── the rate of a file that does not give it ────────────
+    def entered_fs(self) -> "Optional[int]":
+        """The rate entered for the open file (Settings), None when there is
+        none: then the file's own rate, or the question (ask_fs)."""
+        ent = getattr(self.win.figures, "ent_fs", None)
+        try:
+            v = int(round(float(ent.get()))) if ent is not None else 0
+        except (TypeError, ValueError):
+            v = 0
+        return v if v > 0 else None
+
+    def ask_fs(self, bundle: dict, retry: "Callable[[], None]") -> None:
+        """The file gives no sampling rate and none was entered: nothing is
+        loaded until the user gives it; *retry* then runs. A rate assumed
+        (the previous file's, a default) put every interval, heart rate and
+        HRV value off by the same factor."""
+        path = self.win.recording.signal.filepath
+        name = Path(path or "").name
+        n = int(bundle.get("needs_fs") or 0)
+        rate, ok = QtWidgets.QInputDialog.getInt(
+            self, "Sampling rate",
+            f"{name} (channel {bundle.get('detected_ch') or '?'}) does not give its sampling "
+            f"rate.\n{n:,} samples: at 1000 Hz {n / 1000:,.1f} s, at 2000 Hz "
+            f"{n / 2000:,.1f} s.\n\nSampling rate (Hz):", 1000, 1, 1_000_000, 100)
+        if self.win.recording.signal.filepath != path:
+            return
+        if not ok:
+            self.win.set_status(f"No sampling rate for {name}: nothing computed — click "
+                                "Detect peaks to enter it", warn=True)
+            return
+        ent = getattr(self.win.figures, "ent_fs", None)
+        if ent is not None:
+            ent.set(rate)
+        retry()
 
     def _set_threshold(self, value: float, from_slider: bool) -> None:
         if from_slider:
@@ -581,6 +612,15 @@ class DetectionTab(QtWidgets.QWidget):
 
     # ── Detect peaks ────────────────────────────────────────
     def file_opened(self) -> None:
+        # The sampling rate is a property of the file, not a setting: one
+        # entered for another file is cleared (another channel of the same
+        # file keeps it).
+        path = self.win.recording.signal.filepath
+        if path != getattr(self, "_fs_for", None):
+            self._fs_for = path
+            ent = getattr(self.win.figures, "ent_fs", None)
+            if ent is not None:
+                ent.set(0)
         self.btn_detect.setEnabled(True)
         self.btn_edit.setChecked(False)
         self.btn_edit.setEnabled(False)
@@ -598,11 +638,11 @@ class DetectionTab(QtWidgets.QWidget):
         self.plot.clear()
         self.lbl_peaks.setText("Peaks: —")
         self.lbl_quality.setText("Quality —")
-        self.btn_quality.setText("Quality —")
         for v in self.win.figures._quality_vals.values():
             v.setText("—")
-        for name in ("quality_time", "quality_hist"):
-            self.win.figures.slot(name).clear()
+        for sub in self._quality_subs.values():
+            sub.setText("")
+        self._fill_places(None)
         self.btn_review_link.setEnabled(False)
         self.seg_trace.buttons[0].setChecked(True)
         self.seg_trace.buttons[1].setChecked(False)
@@ -646,8 +686,12 @@ class DetectionTab(QtWidgets.QWidget):
         s = rec.signal
         if s.filtered is not None or rec.detection.rpeaks_ok is not None:
             return
+        if bundle.get("needs_fs"):
+            self.ask_fs(bundle, self.load_raw)
+            return
         fs = bundle["fs"]
         s.fs = fs
+        s.fs_source = "file" if bundle["fs_from_file"] else "entered"
         s.raw = bundle["signal_raw"]
         s.raw_norm = bundle["signal_raw_norm"]
         s.gaps = bundle.get("gaps")
@@ -703,8 +747,12 @@ class DetectionTab(QtWidgets.QWidget):
         """SignalController.on_preview_done's state writes, on the main thread."""
         rec = self.win.recording
         s, d = rec.signal, rec.detection
+        if bundle.get("needs_fs"):
+            self.ask_fs(bundle, self.detect)
+            return
         fs = bundle["fs"]
         s.fs = fs
+        s.fs_source = "file" if bundle["fs_from_file"] else "entered"
         s.raw = bundle["signal_raw"]
         s.raw_norm = bundle["signal_raw_norm"]
         s.filtered = bundle["signal_flt"]
@@ -750,11 +798,23 @@ class DetectionTab(QtWidgets.QWidget):
         self.win.update_file_label()
         self.update_polarity_hint()
         warning = bundle.get("detector_warning")
+        n_stim = bundle.get("n_stim_artifacts")
+        stim_note = ""
+        if n_stim is not None:
+            from ecg.core.stim_artifacts import stim_pulses
+            if not bundle.get("no_filter_mode"):
+                stim_note = "stimulation artifacts not removed (Filtering is on)"
+            elif not len(stim_pulses(bundle.get("markers"))):
+                stim_note = "no stimulation pulse in this file: no artifact removed"
+            else:
+                stim_note = f"{n_stim} stimulation artifact{'s' if n_stim != 1 else ''} removed"
         gap_note = gaps_status(s.gaps, fs)
         if gap_note:
             log.warning("%s: %s", s.filepath, gap_note)
             self.update_period_counts()
         text = warning or f"{len(d.rpeaks_ok):,} peaks detected · {s.filter_text or ''}"
+        if stim_note and warning:
+            text = f"{text} · {stim_note}"
         if gap_note:
             text = f"{gap_note} · {text}"
         self.win.set_status(text, warn=bool(warning or gap_note))
@@ -860,9 +920,11 @@ class DetectionTab(QtWidgets.QWidget):
             self.plot.show_edit_preview(edit.peak, edit.action)
 
     def _build_quality_panel(self) -> QtWidgets.QFrame:
-        """The Signal quality sheet: four values (filled by the shared figure
-        code through host._quality_vals) and two figures (slots
-        quality_time, quality_hist), drawn when the sheet opens."""
+        """The Signal quality card (ecg.core.quality): how much background
+        noise, how many artifacts and possible missed beats, and where they
+        are. It follows the peaks (_show_quality); only the auto-correction
+        line follows the results (the shared figure code, through
+        host._quality_vals["sq_artifact"])."""
         from ecg.qt.figure_host import StatusLabel
         host = self.win.figures
         sheet = QtWidgets.QFrame(objectName="Card")
@@ -874,54 +936,63 @@ class DetectionTab(QtWidgets.QWidget):
         from ecg.qt.widgets.shell import style_heading
         style_heading(title)
         lay.addWidget(title)
-        self.lbl_quality_score = QtWidgets.QLabel("—")
-        self.lbl_quality_score.setProperty("role", "big")
-        # The score's scale and its word beside it ("/ 100 · good"): a bare
-        # "100" said nothing of what it is out of.
-        score_row = QtWidgets.QHBoxLayout()
-        score_row.setSpacing(8)
-        score_row.addWidget(self.lbl_quality_score, 0, QtCore.Qt.AlignmentFlag.AlignBaseline)
-        self.lbl_quality_grade = QtWidgets.QLabel("")
-        self.lbl_quality_grade.setProperty("muted", True)
-        score_row.addWidget(self.lbl_quality_grade, 0, QtCore.Qt.AlignmentFlag.AlignBaseline)
-        score_row.addStretch(1)
-        lay.addLayout(score_row)
         grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(12)
         host._quality_vals = {}
-        for i, (key, name) in enumerate((("sq_corr", "Template correlation"),
-                                         ("sq_badbeats", "Beats below 0.90"),
-                                         ("sq_noisy_time", "Time below 0.90"),
-                                         ("sq_artifact", "Artifact correction"))):
+        self._quality_subs: "dict[str, QtWidgets.QLabel]" = {}
+        for i, (key, name, tip) in enumerate((
+                ("sq_noise", "Background noise",
+                 "What changes from one beat to the next between the waves, in % of the "
+                 "R height (lower is better)"),
+                ("sq_n_artifacts", "Artifacts",
+                 "Deflections above half the R height between two beats, or R peaks of an "
+                 "unusual height; less than 1 s apart = one"),
+                ("sq_missed", "Missed beats?",
+                 "RR longer than 1.6 times those around it: a beat not detected, or a true "
+                 "pause. Their interval is left out of HRV."),
+                ("sq_agree", "Detectors agree",
+                 "Beats confirmed by at least one other detector, after Check agreement"))):
             lbl = QtWidgets.QLabel(name)
             lbl.setProperty("muted", True)
             val = StatusLabel("—")
             val.setStyleSheet("font-weight: 600;")
-            val.setWordWrap(True)
-            grid.addWidget(lbl, (i // 2) * 2, i % 2)
-            grid.addWidget(val, (i // 2) * 2 + 1, i % 2)
+            val.setToolTip(tip)
+            sub = QtWidgets.QLabel("")
+            sub.setProperty("muted", True)
+            sub.setWordWrap(True)
+            cell = QtWidgets.QVBoxLayout()
+            cell.setSpacing(0)
+            cell.addWidget(lbl)
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(6)
+            row.addWidget(val)
+            row.addWidget(sub, 1)
+            cell.addLayout(row)
+            grid.addLayout(cell, i // 2, i % 2)
             host._quality_vals[key] = val
+            self._quality_subs[key] = sub
         lay.addLayout(grid)
-        # The charts on screen (PyQtGraph); the Matplotlib figures of the same
-        # data are kept, hidden, for the exports (drawn when one reads them).
-        from ecg.qt.widgets.quality_charts import QualityCharts
-        self.quality_charts = QualityCharts(self)
-        host._screen_charts["quality"] = self.quality_charts.set_series
-        for name, label, chart in (
-                ("quality_time", "Template correlation over time", self.quality_charts.time),
-                ("quality_hist", "Template correlation histogram", self.quality_charts.hist)):
-            cap = QtWidgets.QLabel(label)
-            cap.setProperty("muted", True)
-            lay.addWidget(cap)
-            slot = host.slot(name, sheet, 3.2, 1.6)
-            slot.hide()
-            slot.on_clear = self.quality_charts.clear
-            lay.addWidget(chart, 1)
-            lay.addSpacing(6)
-        note = QtWidgets.QLabel("After Analyze: correlation of each beat with the recording's "
-                                "beat template (0.90 dotted).")
-        note.setProperty("muted", True)
-        note.setWordWrap(True)
-        note.hide()
+        auto = QtWidgets.QHBoxLayout()
+        cap = QtWidgets.QLabel("Auto-corrected")
+        cap.setProperty("muted", True)
+        auto.addWidget(cap)
+        val = StatusLabel("—")
+        val.setWordWrap(True)
+        auto.addWidget(val, 1)
+        host._quality_vals["sq_artifact"] = val
+        lay.addLayout(auto)
+        # Where to look: a click shows the place on the trace (artifacts are
+        # shaded there).
+        self.lbl_places = QtWidgets.QLabel(PLACES_TITLE)
+        self.lbl_places.setProperty("muted", True)
+        lay.addWidget(self.lbl_places)
+        self.list_places = QtWidgets.QListWidget()
+        self.list_places.setToolTip("Click a place to see it on the trace")
+        self.list_places.itemClicked.connect(self._show_place)
+        self.list_places.currentRowChanged.connect(lambda _r: self._show_place())
+        lay.addWidget(self.list_places, 1)
+        self._places: tuple = ()
+        self._places_of: Any = None
         btns = QtWidgets.QHBoxLayout()
         self.btn_review.setText("Review artifacts…")
         btns.addWidget(self.btn_review)
@@ -931,6 +1002,78 @@ class DetectionTab(QtWidgets.QWidget):
         self.chk_autocorrect.setToolTip("The same switch as in Settings…")
         lay.addWidget(self.chk_autocorrect)
         return sheet
+
+    def _show_place(self, _item: Any = None) -> None:
+        """The place picked in the list, centred on the trace."""
+        row = self.list_places.currentRow()
+        if 0 <= row < len(self._places):
+            p = self._places[row]
+            self.plot.show_time((p.t_start + p.t_end) / 2)
+
+    def _fill_places(self, q: Any) -> None:
+        """List the places of *q* (ecg.core.quality.Quality), in time order,
+        and shade its artifacts on the trace."""
+        if q is self._places_of:
+            return
+        self._places_of = q
+        self._places = tuple(q.places) if q is not None else ()
+        box = self.list_places
+        box.blockSignals(True)
+        box.clear()
+        warn = QtGui.QColor(theme.current().ORANGE)
+        for p in self._places:
+            long_ = p.kind == ARTIFACT and p.t_end - p.t_start >= 1.0
+            when = f"{p.t_start:.1f}–{p.t_end:.1f} s" if long_ else f"{p.t_start:.1f} s"
+            item = QtWidgets.QListWidgetItem(
+                f"{when}   {'artifact' if p.kind == ARTIFACT else 'missed beat?'}")
+            if p.kind != ARTIFACT:
+                item.setForeground(warn)
+            box.addItem(item)
+        box.blockSignals(False)
+        self.lbl_places.setText(f"{PLACES_TITLE} ({len(self._places)})" if self._places
+                                else (f"{PLACES_TITLE}: none" if q is not None else PLACES_TITLE))
+        self.plot.set_quality_places([(p.t_start, p.t_end) for p in self._places
+                                      if p.kind == ARTIFACT])
+
+    def _show_quality(self) -> None:
+        """What follows the peaks rather than the results: noise, artifacts
+        and possible missed beats (noisy regions left out), the last Check
+        agreement while still on these peaks."""
+        rec = self.win.recording
+        s, d = rec.signal, rec.detection
+        q = (signal_quality(s.filtered, d.rpeaks_ok, s.fs, rec.analysis.noise_regions)
+             if s.filtered is not None and d.rpeaks_ok is not None else None)
+        d.sig_quality = q
+        vals, subs = self.win.figures._quality_vals, self._quality_subs
+        if q is None:
+            rows = [(k, "—", "", False) for k in ("sq_noise", "sq_n_artifacts", "sq_missed")]
+        else:
+            left_out = 100.0 * (1.0 - q.coverage)
+            note = f"{left_out:.1f} % left out" if left_out >= 0.05 else ""
+            rows = [("sq_noise", f"{q.noise_pct:.1f} %", "of R height", False),
+                    ("sq_n_artifacts", f"{q.n_artifacts}",
+                     " · ".join(x for x in (f"{q.artifact_s:.1f} s" if q.n_artifacts else "",
+                                            note) if x), False),
+                    ("sq_missed", f"{q.n_missed}", "", bool(q.n_missed))]
+        for key, text, sub, warn in rows:
+            vals[key].setText(text)
+            vals[key].setProperty("warn", warn)
+            vals[key].style().unpolish(vals[key])
+            vals[key].style().polish(vals[key])
+            subs[key].setText(sub)
+        rp = d.rpeaks_ok
+        agree = "—"
+        same = self.win.figures.analysis_ctrl._same_peaks
+        if d.agreement_pct is not None and rp is not None and same(d.agreement_peaks, rp):
+            agree = f"{d.agreement_pct:.1f} %"
+        vals["sq_agree"].setText(agree)
+        subs["sq_agree"].setText("run Check agreement" if agree == "—" and rp is not None
+                                 and len(rp) else "beats confirmed" if agree != "—" else "")
+        self._fill_places(q)
+        self.lbl_quality.setText(
+            "Quality —" if q is None else
+            f"Noise {q.noise_pct:.1f} % · {plural(q.n_artifacts, 'artifact')} · "
+            f"{plural(q.n_missed, 'possible missed beat')}")
 
     def link_settings(self, st) -> None:
         """Min / Max RR on the bar and the auto-correct switch of the quality
@@ -1479,26 +1622,9 @@ class DetectionTab(QtWidgets.QWidget):
         self.win.figures.ui.rrhr_strip_visible = bool(on)
         self.plot.set_strip_visible(on)
 
-    def _update_beat_quality(self) -> None:
-        """Each beat's template correlation, cached on the detection state
-        for the peaks it is of."""
-        from ecg.core.analysis import compute_beat_correlation
-        rec = self.win.recording
-        s, d = rec.signal, rec.detection
-        if d.rpeaks_ok is not d._beat_corr_for:
-            if s.filtered is None or d.rpeaks_ok is None or len(d.rpeaks_ok) < 3:
-                d.beat_corr = d.beat_corr_peaks = None
-            else:
-                lo, hi = self.win.figures.analysis_ctrl.hrv_rr_bounds(quiet=True)
-                r = compute_beat_correlation(s.filtered, d.rpeaks_ok, s.fs, lo, hi)
-                d.beat_corr, d.beat_corr_peaks = r["beat_corr"], r["valid_rp"]
-            d._beat_corr_for = d.rpeaks_ok
-        q_t = d.beat_corr_peaks / s.fs if d.beat_corr_peaks is not None else None
-        self.plot.set_beats(d.rpeaks_ok, q_t, d.beat_corr)
-
     def _show_peaks(self) -> None:
         rec = self.win.recording
-        s, d = rec.signal, rec.detection
+        d = rec.detection
         # As the Tk detail view: the accepted peaks paler when the detection
         # was less sure of them, the beats the artifact review removed, the
         # threshold line.
@@ -1513,39 +1639,13 @@ class DetectionTab(QtWidgets.QWidget):
                 removed.setdefault(c["type"], []).append(int(c["sample"]))
         self.plot.set_artifacts({k: np.asarray(v, dtype=np.int64) for k, v in removed.items()})
         self.plot.set_threshold(d.thresh_amp if d.rpeaks_ok is not None else None)
-        self.plot.set_beats(d.rpeaks_ok,
-                            d.beat_corr_peaks / s.fs if (d.beat_corr_peaks is not None
-                                                         and d._beat_corr_for is d.rpeaks_ok)
-                            else None,
-                            d.beat_corr if d._beat_corr_for is d.rpeaks_ok else None)
-        self._corr_timer.start()
+        self.plot.set_beats(d.rpeaks_ok)
         n = 0 if d.rpeaks_ok is None else len(d.rpeaks_ok)
         self.lbl_peaks.setText(f"Peaks: {n:,}")
-        # ecg.core.quality: beat shape x completeness x (1 - 2 x extras),
-        # whatever the heart rate, on <= 300 beats (cheap on every change).
-        parts = quality_of(d.rpeaks_ok, s.filtered, s.fs, rec.analysis.noise_regions,
-                           self.win.figures.analysis_ctrl.hrv_rr_bounds(quiet=True))
-        q = parts.score if parts is not None else None
-        d.sig_quality, d.sig_quality_parts = q, parts
-        grade = quality_word(q)
-        word = f" · {grade}" if grade else ""
-        cov = d.quality_coverage()
-        if cov is not None and cov < 0.9995:
-            # Noisy regions / gaps are outside the score: said beside it.
-            word += f" · {100 * cov:.0f} % analyzable"
-        self.lbl_quality.setText(f"Quality {q}/100{word}" if q is not None else "Quality —")
-        self.btn_quality.setText(self.lbl_quality.text() + "  ▾")
-        self.lbl_quality_score.setText(f"{q}" if q is not None else "—")
-        self.lbl_quality_grade.setText(f"/ 100{word}" if q is not None else "")
-        self.lbl_quality_score.setToolTip(f"{q} / 100{word}" if q is not None else "")
-        # Its colour says the grade (red was the alarm colour for 100 / 100).
-        if self.lbl_quality_score.property("grade") != grade:
-            self.lbl_quality_score.setProperty("grade", grade)
-            self.lbl_quality_score.style().unpolish(self.lbl_quality_score)
-            self.lbl_quality_score.style().polish(self.lbl_quality_score)
+        self._show_quality()
         self.btn_review_link.setEnabled(self.btn_review.isEnabled())
         self.refresh_to_check()
-        self._show_summary(n, q)
+        self._show_summary(n)
         self._show_hr()
         # The amplitude itself is a detail: in the tooltip, not on the bar.
         self.lbl_thr.setText("× median R")
@@ -1554,7 +1654,7 @@ class DetectionTab(QtWidgets.QWidget):
         for w in (self.lbl_thr, self.sp_thr, self.sl_thr):
             w.setToolTip(tip)
 
-    def _show_summary(self, n: int, quality) -> None:
+    def _show_summary(self, n: int) -> None:
         """Under the title: the peaks, how they were found, the hand edits."""
         d = self.win.recording.detection
         if d.rpeaks_ok is None:
@@ -1563,8 +1663,6 @@ class DetectionTab(QtWidgets.QWidget):
             return
         parts = [f"{n:,} peaks", self.cb_method.currentText().split(" (")[0],
                  f"threshold {self.threshold():.2f}"]
-        if quality is not None:
-            parts.append(f"quality {quality}/100")
         edits = [f"{k} {what}" for k, what in ((len(d.manual_excluded), "excluded"),
                                                 (len(d.manual_added), "added")) if k]
         if edits:
@@ -1574,7 +1672,6 @@ class DetectionTab(QtWidgets.QWidget):
     def apply_palette(self, p) -> None:
         self._paint_legend(p)
         self.plot.apply_palette(p)
-        self.quality_charts.apply_palette(p)
         self._show_peaks() if self.win.recording.detection.rpeaks_ok is not None else None
 
 

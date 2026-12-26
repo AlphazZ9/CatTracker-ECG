@@ -525,6 +525,146 @@ def spectrum_segments_text(attrs: "Optional[dict]") -> str:
     return text
 
 
+def hf_limit_text(results: "Optional[dict]", hf_band: "Optional[tuple]" = None,
+                  hr_bpm: "Optional[float]" = None) -> str:
+    """'HF measurable up to 2.50 Hz only (half the mean heart rate, 300 bpm) …'
+    when the HF band goes past half the mean heart rate; '' otherwise.
+
+    One RR interval per beat: an oscillation faster than half the heart rate
+    cannot be told from a slower one, and its power is counted at that lower
+    frequency. The values are not changed, only commented on. The heart rate
+    is *hr_bpm*, or the one *results* hold; the band is the one the spectrum
+    was integrated over, unless given."""
+    r = results or {}
+    fd = r.get("hrv_freq")
+    attrs = (getattr(fd, "attrs", None) or {}) if fd is not None else {}
+    if hr_bpm is None:
+        if fd is None or fd.empty:
+            return ""
+        hr_bpm = attrs.get("mean_hr_bpm") or (r.get("hr") or {}).get("mean")
+    if hf_band is None and hrv_freq_is_legacy(r):
+        return ""               # an older table does not say its bands
+    if hf_band is None:
+        hf_band = (attrs.get("bands") or [MouseECG.VLF, MouseECG.LF, MouseECG.HF])[2]
+    lo, hi = float(hf_band[0]), float(hf_band[1])
+    limit = float(hr_bpm) / 120.0 if hr_bpm is not None else float("nan")
+    if not np.isfinite(limit) or limit <= 0 or limit >= hi:
+        return ""
+    half = f"half the mean heart rate, {float(hr_bpm or 0.0):.0f} bpm"
+    if limit <= lo:
+        return (f"HF ({lo:g}–{hi:g} Hz) not measurable: above {limit:.2f} Hz ({half}) "
+                "an oscillation is counted at a lower frequency")
+    return (f"HF measurable up to {limit:.2f} Hz only ({half}): a faster oscillation, "
+            f"such as breathing, is counted at a lower frequency, in HF or LF")
+
+
+def lf_min_duration_s(lf_band: "Optional[Sequence]" = None) -> float:
+    """Shortest window (s) for LF: 10 periods of the band's lower bound, the
+    Task Force (1996) rule. 67 s from 0.15 Hz, 25 s from 0.4 Hz."""
+    return MouseECG.LF_MIN_PERIODS / float((lf_band or MouseECG.LF)[0])
+
+
+def short_window_text(results: "Optional[dict]", lf_band: "Optional[Sequence]" = None,
+                      duration_s: "Optional[float]" = None) -> str:
+    """'LF/HF uncertain (30 s, needs ≥ 67 s): …' when the time behind the
+    spectrum is under ``lf_min_duration_s``; '' otherwise. The values are not
+    changed, only commented on. Without *duration_s*, the time and the band
+    are those stored with *results*' spectrum (a table without them: '')."""
+    if duration_s is None:
+        fd = (results or {}).get("hrv_freq")
+        attrs = (getattr(fd, "attrs", None) or {}) if fd is not None and not fd.empty else {}
+        duration_s = attrs.get("psd_segments_s")
+        if lf_band is None:
+            lf_band = (attrs.get("bands") or [None, None])[1]
+        if lf_band is None:
+            return ""
+    band = lf_band or MouseECG.LF
+    need = lf_min_duration_s(band)
+    if duration_s is None or not np.isfinite(duration_s) or not 0 < duration_s < need:
+        return ""
+    return (f"LF/HF uncertain ({float(duration_s):.0f} s, needs ≥ {need:.0f} s): LF starts at "
+            f"{float(band[0]):g} Hz and takes at least {MouseECG.LF_MIN_PERIODS:g} periods to measure")
+
+
+def rmssd_sampling_excess(rmssd_ms: float, fs: float) -> float:
+    """How much of *rmssd_ms* comes from placing R to the sample, as a fraction
+    of the RMSSD without it (0.41: read 41 % too high); inf when all of it may.
+
+    Each R is off by up to half a sample, uniformly: variance dt²/12. An RR
+    difference t3 - 2·t2 + t1 gathers (1 + 4 + 1)·dt²/12, so RMSSD² rises by
+    dt²/2 (0.71 ms at 1000 Hz for a perfectly regular rhythm)."""
+    floor_sq = (1000.0 / float(fs)) ** 2 / 2.0
+    true_sq = float(rmssd_ms) ** 2 - floor_sq
+    return float(rmssd_ms) / float(np.sqrt(true_sq)) - 1.0 if true_sq > 0 else float("inf")
+
+
+def rmssd_limit_text(results: "Optional[dict]" = None, rmssd_ms: "Optional[float]" = None,
+                     fs: "Optional[float]" = None) -> str:
+    """'RMSSD limited by the sampling rate (1000 Hz): …' when placing R to the
+    sample raises it by more than MouseECG.RMSSD_MAX_SAMPLING_EXCESS; ''
+    otherwise. The value is not changed, only commented on. Without *rmssd_ms*
+    and *fs*, those of *results* ('' for one saved before the rate was)."""
+    if rmssd_ms is None or fs is None:
+        df = (results or {}).get("hrv_time")
+        if df is None or df.empty or "HRV_RMSSD" not in df.columns:
+            return ""
+        rmssd_ms, fs = df["HRV_RMSSD"].iloc[0], (df.attrs or {}).get("fs_hz")
+    if rmssd_ms is None or not fs or not np.isfinite(rmssd_ms):
+        return ""
+    excess = rmssd_sampling_excess(rmssd_ms, fs)
+    if excess <= MouseECG.RMSSD_MAX_SAMPLING_EXCESS:
+        return ""
+    how = f"about {100 * excess:.0f} % too high" if excess < 1.0 else "mostly due to it"
+    return (f"RMSSD limited by the sampling rate ({float(fs):g} Hz): {float(rmssd_ms):.2f} ms is "
+            f"{how}, and SD1 with it, as R is placed to {1000.0 / float(fs):g} ms")
+
+
+def breathing_band_text(rate_per_min: "Optional[float]", bands: "Optional[Sequence]" = None) -> str:
+    """'Breathing at 0.72 Hz (43/min) is in the LF band, not HF …' when the
+    median breathing rate is outside the HF band of *bands* (vlf, lf, hf;
+    default the mouse bands); '' when it is inside, or not known."""
+    if rate_per_min is None or not np.isfinite(rate_per_min) or rate_per_min <= 0:
+        return ""
+    _vlf, lf, hf = bands or (MouseECG.VLF, MouseECG.LF, MouseECG.HF)
+    f0 = float(rate_per_min) / 60.0
+    if hf[0] <= f0 < hf[1]:
+        return ""
+    where = ("in the LF band" if lf[0] <= f0 < lf[1] else
+             "above the HF band" if f0 >= hf[1] else "below the LF band")
+    return (f"Breathing at {f0:.2f} Hz ({rate_per_min:.0f}/min) is {where}, not in HF "
+            f"({hf[0]:g}–{hf[1]:g} Hz): LF, HF and LF/HF do not separate the respiratory "
+            "part here; see HF power at the breathing rate (Breathing)")
+
+
+def breathing_alias_text(rate_per_min: "Optional[float]",
+                         hr_bpm: "Optional[float]" = None) -> str:
+    """'Breathing at 3.50 Hz (210/min) is above half the mean heart rate …'
+    when the breathing is too fast for one RR interval per beat to carry it;
+    '' otherwise, or when either rate is not known.
+
+    The RR series is sampled once per beat, so its Nyquist frequency is half
+    the heart rate. A breathing rate above it is not missing from the
+    spectrum: it is folded back and counted at a lower frequency, which is
+    where a respiratory peak can turn up in LF and be read as sympathetic.
+    Mice make this real -- at 600 bpm the limit is 5 Hz, and exploratory
+    sniffing runs at 6-12 Hz. Nothing is changed, only commented on."""
+    if (rate_per_min is None or hr_bpm is None
+            or not np.isfinite(rate_per_min) or not np.isfinite(hr_bpm)
+            or rate_per_min <= 0 or hr_bpm <= 0):
+        return ""
+    f0 = float(rate_per_min) / 60.0
+    fs = float(hr_bpm) / 60.0                 # one RR interval per beat
+    if f0 <= fs / 2.0:
+        return ""
+    # Where it lands instead: the distance to the nearest multiple of fs.
+    folded = abs(f0 - round(f0 / fs) * fs)
+    return (f"Breathing at {f0:.2f} Hz ({rate_per_min:.0f}/min) is above half the mean heart "
+            f"rate ({fs / 2.0:.2f} Hz, {hr_bpm:.0f} bpm): one RR interval per beat cannot "
+            f"carry it, so the respiratory oscillation is folded back and counted near "
+            f"{folded:.2f} Hz -- a peak there, in LF or HF, may be the breathing, not an "
+            "oscillation of its own")
+
+
 def band_mask(freqs: np.ndarray, band: "tuple[float, float]") -> np.ndarray:
     """Bins of *freqs* inside the half-open band [lo, hi) -- the bins whose
     power is integrated into that band (and shaded on the PSD plot)."""
@@ -782,6 +922,19 @@ def rr_bounds_label(src: "Optional[dict]" = None) -> str:
     return rr_bounds_text(lo, recorded_rr_max(src))
 
 
+def _spanning_text(n_span: int, src: "Mapping") -> str:
+    """'2 across missed beats, 1 spanning removed beats' of the *n_span*
+    intervals left out through breaks. Without the count of missed beats
+    (n_missed_beats is only in ``hr``), both are named."""
+    if "n_missed_beats" not in src:
+        return f"{n_span} spanning removed or missed beats"
+    n_missed = min(int(src["n_missed_beats"] or 0), n_span)
+    parts = [f"{n_missed} across missed beats"] if n_missed else []
+    if n_span > n_missed or not n_missed:
+        parts.append(f"{n_span - n_missed} spanning removed beats")
+    return ", ".join(parts)
+
+
 def rr_exclusion_text(src: "Optional[dict]") -> str:
     """Short disclosure of the excluded RR intervals recorded in *src* (same
     sources as ``rr_bounds_label``), '' when none were excluded -- e.g.
@@ -793,14 +946,16 @@ def rr_exclusion_text(src: "Optional[dict]") -> str:
         return ""
     n_span   = int(src.get("n_spanning_removed", 0) or 0)
     n_bounds = n - n_span
+    span_txt = _spanning_text(n_span, src)
     if np.isfinite(recorded_rr_max(src)):
         out = f"outside {rr_bounds_label(src)}"
     else:   # no upper bound: only too-short intervals are out of bounds
         out = f"below {float(src.get('rr_min_ms', MouseECG.RR_MIN_MS)):.0f} ms"
     if n_span and n_bounds:
-        why = f"{n_bounds} {out}, {n_span} spanning removed beats"
+        why = f"{n_bounds} {out}, {span_txt}"
     elif n_span:
-        why = "spanning removed beats"
+        # One reason: its count is the total.
+        why = span_txt if "," in span_txt else span_txt.split(" ", 1)[1]
     else:
         why = out
     return f"{n} RR excluded ({why})"
@@ -963,6 +1118,8 @@ def rr_exclusion_report(results: "Optional[dict]") -> dict:
             "excluded_pct":       float(hr.get("excluded_pct", 0.0) or 0.0),
             "excluded_time_s":    float(hr.get("excluded_time_s", 0.0) or 0.0),
         })
+        if "n_missed_beats" in hr:
+            out["n_missed_beats"] = int(hr["n_missed_beats"] or 0)
         return out
     if len(ts) == 0:
         return out
@@ -999,7 +1156,7 @@ def rr_disclosure_rows(report: dict) -> "list[tuple[str, str]]":
         if n_ex:
             value += (f" — {report['n_too_short']} too short, "
                       f"{report['n_too_long']} too long, "
-                      f"{report['n_spanning_removed']} spanning removed beats")
+                      + _spanning_text(int(report["n_spanning_removed"]), report))
         rows.append(("RR excluded", value))
         if n_ex:
             rows.append(("RR excluded time",
@@ -1149,6 +1306,14 @@ def signal_crop_info(
     return {"t_start": t0, "t_end": end, "file_duration_s": dur}
 
 
+def fs_source_text(source: "Optional[str]") -> "Optional[str]":
+    """The 'Sampling rate source' provenance value (SignalState.fs_source);
+    None when the rate was read from the file (or its source is unknown)."""
+    return {"entered": "entered by hand (not in the file)",
+            "session": "from an older session, not in the file: to be checked",
+            }.get(source or "")
+
+
 def signal_crop_text(crop: "Optional[dict]") -> "Optional[str]":
     """The 'Signal crop' provenance value for *crop* (signal_crop_info), or
     None when it was not recorded. Every time in the reports (analysis
@@ -1172,8 +1337,13 @@ def qtc_formula_text(formula: "Optional[str]",
     alongside)' -- the QTc label of every report and export, from the
     formula actually used (a QTC_FORMULA_LABELS key or label). With a
     rolling-median *intervals* frame the RR is that of its ensembles
-    (``qtc_rr_text``)."""
-    label = QTC_FORMULA_LABELS[normalize_qtc_formula(formula or "mitchell")]
+    (``qtc_rr_text``). With the default "none" it says instead that the QT
+    is reported uncorrected, and why -- there is no RR to name."""
+    key = normalize_qtc_formula(formula or "none")
+    if key == "none":
+        return ("none: the uncorrected QT is what is reported (the mouse QT–RR "
+                "relation is weak and of inconsistent sign, Roussel et al. 2016)")
+    label = QTC_FORMULA_LABELS[key]
     return f"{label} with {qtc_rr_text(intervals)}  (report uncorrected QT alongside)"
 
 
@@ -1194,8 +1364,10 @@ def analysis_provenance_rows(
     filter_text:     "Optional[str]" = None,
     qtc_formula:     "Optional[str]" = None,
     signal_crop:     "Optional[dict]" = None,
+    fs_source:       "Optional[str]" = None,
 ) -> "list[tuple[str, str]]":
     """(label, value) rows of everything needed to reproduce *results*:
+    where the sampling rate comes from when not from the file (*fs_source*),
     the load-time signal crop (when *signal_crop*, a signal_crop_info dict,
     is given -- every time is relative to its start), analysis window and
     analysed duration, filters (when *filter_text* is given), RR bounds and
@@ -1203,6 +1375,9 @@ def analysis_provenance_rows(
     interval definitions / wave template (``interval_disclosure_rows``)."""
     r = results or {}
     rows: "list[tuple[str, str]]" = []
+    rate_text = fs_source_text(fs_source)
+    if rate_text:
+        rows.append(("Sampling rate source", rate_text))
     crop_text = signal_crop_text(signal_crop)
     if crop_text:
         rows.append(("Signal crop", crop_text))
@@ -1210,6 +1385,8 @@ def analysis_provenance_rows(
     if filter_text:
         rows.append(("Filters", filter_text))
     rows += rr_disclosure_rows(rr_exclusion_report(r))
+    if limit := rmssd_limit_text(r):
+        rows.append(("RMSSD", limit))
     rows.append(("Artifact correction", artifact_correction_text(artifact_report, r)))
     if qtc_formula is not None and MODELS_QT_REPORTED():
         rows.append(("QTc formula", qtc_formula_text(qtc_formula, r.get("intervals"))))
@@ -1423,7 +1600,7 @@ def hrv_time_domain(series: dict, fs: float) -> "pd.DataFrame":
     # pNN50 is near 0 % for all healthy mice because normal vagal RR swings are
     # only 5–10 ms, far below the 50 ms threshold.  pNN6 (≈ 5 % of mean RR)
     # captures the same physiological information at the right scale.
-    # Reference: Thireau et al. 2008, Am J Physiol Heart Circ Physiol 294:H977.
+    # See MouseECG.PNN_THRESHOLD for where the 6 ms comes from.
     # Gap-aware: only differences between two adjacent valid intervals.
     try:
         rr_a, rr_b = successive_valid_pairs(series["rr_ms"], series["valid"])
@@ -1436,6 +1613,7 @@ def hrv_time_domain(series: dict, fs: float) -> "pd.DataFrame":
         log.warning("pNN6 computation failed: %s", exc)
         df["HRV_pNN6"] = float("nan")
     df.attrs.update(rr_exclusion_summary(series))
+    df.attrs["fs_hz"] = float(fs)                       # for rmssd_limit_text
     return df
 
 
@@ -1556,9 +1734,7 @@ def _scored_beats(
 def _two_pass_template(beat_matrix: np.ndarray) -> "tuple[np.ndarray, np.ndarray, np.ndarray]":
     """(beat_template, beat_sd, beat_corr) of the beats in *beat_matrix*
     (one row per beat): Pearson r of each beat with a rough mean, a refined
-    template from the beats with r >= 0.75, then r again against it. Shared
-    by compute_beat_correlation and the signal quality score
-    (ecg.core.quality.sample_beat_corr)."""
+    template from the beats with r >= 0.75, then r again against it."""
     # ── Pass 1: rough mean beat from all beats ───────────────────────
     rough_mean    = beat_matrix.mean(axis=0)
 
@@ -1805,6 +1981,7 @@ def analyse_core(
     rr_min_ms:   float = MouseECG.RR_MIN_MS,
     rr_max_ms:   float = MouseECG.RR_MAX_MS,
     breaks:      "Optional[np.ndarray]" = None,
+    missed:      "Optional[np.ndarray]" = None,
 ) -> AnalysisResults:
     """Fast core analysis: RR intervals, HR stats, time-domain HRV, beat template.
 
@@ -1815,9 +1992,11 @@ def analyse_core(
     beat removed by artifact correction (*breaks*, the artifact report's
     ``break_samples``),
     are excluded from HR stats and HRV without being bridged (see
-    rr_interval_series); ``rr_ms`` keeps every interval (the tachogram
-    still shows a pause), ``rr_valid`` marks the ones used and ``rr_t_s``
-    holds each interval's end time (``rr_timeseries()`` puts the three
+    rr_interval_series). *missed*: the breaks of intervals holding a beat the
+    detection missed (detection.missed_beat_breaks), excluded the same way
+    and counted apart in ``hr["n_missed_beats"]``. ``rr_ms`` keeps every
+    interval (the tachogram still shows a pause), ``rr_valid`` marks the ones
+    used and ``rr_t_s`` holds each interval's end time (``rr_timeseries()`` puts the three
     together). ``hr`` and ``hrv_time.attrs`` carry the exclusion counts and
     the bounds used.
     Raises ValueError for fewer than 3 peaks or fewer than 3 valid
@@ -1839,19 +2018,27 @@ def analyse_core(
     # Gap-aware RR series: out-of-range intervals and intervals spanning a
     # removed beat are excluded, not bridged, and only a recording left with
     # too few valid intervals is refused.
+    all_breaks = breaks
+    if missed is not None and len(missed):
+        all_breaks = missed if breaks is None else np.union1d(breaks, missed)
     rr_series = rr_interval_series(rpeaks, fs, rr_min_ms, rr_max_ms,
-                                   breaks=breaks)   # also validates fs
+                                   breaks=all_breaks)   # also validates fs
     rr_ms     = rr_series["rr_ms"]
     rr_ok_mask = rr_series["valid"]
     rr_clean  = rr_series["rri"]
     exclusion = rr_exclusion_summary(rr_series)
+    # An interval both across a removed beat (or noisy) and holding a missed
+    # one counts with the former.
+    exclusion["n_missed_beats"] = int((_intervals_spanning_breaks(rpeaks, missed)
+                                       & ~_intervals_spanning_breaks(rpeaks, breaks)).sum())
     if len(rr_clean) < 3:
         n_span = exclusion["n_spanning_removed"]
         span_note = (f", {n_span} spanning beats removed by artifact correction"
                      if n_span else "")
         if n_span > max(exclusion["n_too_short"], exclusion["n_too_long"]):
             # Mostly breaks: the RR bounds are not what removed them.
-            hint = ("Most of them span beats removed by artifact correction: "
+            hint = ("Most of them span beats removed by artifact correction "
+                    "or missed by the detection: "
                     "review the removals (Review Artifacts) or turn auto-"
                     "correction off, then re-run.")
         else:
@@ -1948,10 +2135,10 @@ def analyse_hrv_freq(
     """Frequency-domain HRV (VLF, LF, HF, LF/HF) with mouse-specific bands.
 
     NeuroKit2's default bands (LF: 0.04–0.15 Hz, HF: 0.15–0.4 Hz) are tuned
-    for humans.  Mouse HRV uses completely different ranges (Thireau et al.
-    2008, Baudrie et al. 2007):
-        VLF : 0.000 – 0.400 Hz
-        LF  : 0.400 – 1.500 Hz   (baroreflex / sympathovagal oscillations)
+    for humans.  Mouse HRV uses completely different ranges (see MouseECG.LF
+    for the articles, which do not all start LF at the same frequency):
+        VLF : 0.000 – 0.150 Hz
+        LF  : 0.150 – 1.500 Hz   (baroreflex / sympathovagal oscillations)
         HF  : 1.500 – 5.000 Hz   (respiratory sinus arrhythmia, breathing at 2–4 Hz)
     *bands* = (vlf, lf, hf) overrides them (the band preset).
 
@@ -1966,7 +2153,8 @@ def analyse_hrv_freq(
     and differed from the plotted spectrum.)
 
     The minimum recommended recording length for stable spectral estimates is:
-        ≥ 5 × (1 / VLF_lo) ≈ impossible → use ≥ 5 / LF_lo ≈ 12.5 s (≥ ~100 beats)
+        10 / LF_lo (``lf_min_duration_s``): 67 s from 0.15 Hz, 25 s from 0.4 Hz.
+    A shorter window keeps its values, commented on by ``short_window_text``.
 
     RR intervals outside [rr_min_ms, rr_max_ms] and intervals spanning a
     removed beat (*breaks*) are excluded (see rr_interval_series); the
@@ -2030,6 +2218,7 @@ def analyse_hrv_freq(
             "psd_segments_left_out": int(spec.get("segments_left_out", 0)),
             "bands":         [list(map(float, vlf)), list(map(float, lf)),
                               list(map(float, hf))],
+            "mean_hr_bpm":   float(60_000.0 / np.mean(rr_series["rri"])),
             "method":        SPECTRAL_METHOD_TEXT,
         })
         if progress_cb:
@@ -2371,12 +2560,14 @@ def window_dfa(
 def compute_qtc(
     qt_ms:   "np.ndarray",
     rr_ms:   "np.ndarray",
-    formula: str = "mitchell",
+    formula: str = "none",
 ) -> np.ndarray:
     """Heart-rate-corrected QT (ms) for each (QT, RR) pair.
 
     formula (any value ``normalize_qtc_formula`` accepts):
 
+    * ``"none"``       — all NaN: no correction is applied and the raw QT
+      is what is reported. The default, see ``QTC_FORMULA_LABELS``.
     * ``"mitchell"``   — QT / √(RR_ms / 100)  — Mitchell et al. 1998 (Am J
       Physiol 274:H747): Bazett normalised to a 100 ms mouse RR, so QTc
       equals QT at ~600 bpm.
@@ -2392,6 +2583,8 @@ def compute_qtc(
     ok = np.isfinite(qt) & np.isfinite(rr) & (rr > 0)
     rr_safe = np.where(ok, rr, 1.0)   # keeps sqrt/cbrt warning-free on bad pairs
     key = normalize_qtc_formula(formula)
+    if key == "none":
+        return np.full(qt.shape, np.nan)
     if key == "bazett":
         qtc = qt / np.sqrt(rr_safe / 1000.0)
     elif key == "fridericia":
@@ -3400,7 +3593,7 @@ def analyse_intervals(
     beat_template:     "Optional[np.ndarray]"   = None,
     beat_time_arr:     "Optional[np.ndarray]"   = None,
     permissive_bounds: bool = False,
-    qtc_formula:       str  = "mitchell",
+    qtc_formula:       str  = "none",
     rr_min_ms:         float = MouseECG.RR_MIN_MS,
     rr_max_ms:         float = MouseECG.RR_MAX_MS,
     ensemble_beats:    int = 1,
@@ -3861,8 +4054,8 @@ def compute_segment_stats(
     t_lo:    float,
     t_hi:    float,
     label:   str = "Segment",
-    lf_band: "tuple[float, float]" = (0.40, 1.50),
-    hf_band: "tuple[float, float]" = (1.50, 5.00),
+    lf_band: "tuple[float, float]" = MouseECG.LF,
+    hf_band: "tuple[float, float]" = MouseECG.HF,
     rr_min_ms: float = MouseECG.RR_MIN_MS,
     rr_max_ms: float = MouseECG.RR_MAX_MS,
     breaks:    "Optional[np.ndarray]" = None,
@@ -4004,7 +4197,7 @@ def compute_segment_stats(
         "rr_mean":  float(np.mean(rr_ok)),    "rr_sd":  float(np.std(rr_ok, ddof=1)),
         "rr_min":   float(np.min(rr_ok)),     "rr_max": float(np.max(rr_ok)),
         "rr_cv":    float(100.0 * np.std(rr_ok, ddof=1) / np.mean(rr_ok)),
-        "sdnn":     sdnn,   "rmssd":    rmssd,
+        "sdnn":     sdnn,   "rmssd":    rmssd,  "fs_hz":  float(fs),
         "pnn6":     pnn6,
         "vlf":      vlf_p,  "lf":       lf_p,   "hf":       hf_p,
         "lf_nu":    lf_nu,  "hf_nu":    hf_nu,  "lf_hf":    lf_hf_r,

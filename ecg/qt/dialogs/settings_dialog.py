@@ -26,7 +26,7 @@ from ecg.qt.figure_host import Field
 if TYPE_CHECKING:
     from ecg.qt.main_window import MainWindow
 
-CLEAN_METHODS = ("neurokit", "pantompkins1985", "elgendi2010", "hamilton2002", "biosppy")
+CLEAN_METHODS = ("none", "neurokit", "pantompkins1985", "elgendi2010", "hamilton2002", "biosppy")
 
 
 LABEL_WIDTH = 290      # one label column for every section, as one form
@@ -139,7 +139,12 @@ class SettingsDialog(QtWidgets.QDialog):
         self.chk_ecg_like.toggled.connect(
             lambda on: channel_prefs.save({"open_most_ecg_like": bool(on)}))
         form.addRow("", self.chk_ecg_like)
-        self.sp_fs = num(MouseECG.FS_DEFAULT, 1, 1_000_000, 0, 100)
+        # 0 = read from the file. A file without its rate asks for it (no
+        # default rate: a file read at another's rate was off by that factor).
+        self.sp_fs = num(0, 0, 1_000_000, 0, 100)
+        self.sp_fs.setSpecialValueText("from the file")
+        self.sp_fs.setToolTip("Read from the file. A file that does not give its rate asks "
+                              "for it when opened; the rate entered is stated in the exports.")
         form.addRow("Sampling rate (Hz, if not in the file)", self.sp_fs)
         self.sp_t0 = num(0.0, 0, 1e7, 1)
         self.sp_t1 = num(0.0, 0, 1e7, 1)
@@ -156,7 +161,9 @@ class SettingsDialog(QtWidgets.QDialog):
         form.addRow("", self.chk_notch)
         self.cb_clean = QtWidgets.QComboBox()
         self.cb_clean.addItems(CLEAN_METHODS)
-        form.addRow("NeuroKit2 cleaning", self.cb_clean)
+        form.addRow("Signal cleaning", self.cb_clean)
+        note_below("none (default): band-pass and notch only. The other choices are NeuroKit2's, "
+                   "made for human ECG: they smear the mouse QRS and can move the peaks.")
         self.chk_invert = QtWidgets.QCheckBox("Invert signal polarity before detection")
         form.addRow("", self.chk_invert)
 
@@ -176,6 +183,11 @@ class SettingsDialog(QtWidgets.QDialog):
         self.sp_sg_win = num(20.0, 1, 200, 1)
         form.addRow("SG target fs (Hz)", self.sp_sg_fs)
         form.addRow("SG window (ms)", self.sp_sg_win)
+        self.chk_stim = QtWidgets.QCheckBox("Remove stimulation artifacts")
+        self.chk_stim.setToolTip("Drops the peaks on a pulse of the file's STIM channels that "
+                                 "do not look like a beat. Applied by Detect peaks, with "
+                                 "Filtering off only.")
+        form.addRow("", self.chk_stim)
         note_below("SG + Derivative: resample → Savitzky-Golay derivative → R detection. "
                    "The method and the threshold are on the Signal & Detection bar.")
 
@@ -248,6 +260,7 @@ class SettingsDialog(QtWidgets.QDialog):
         host.ent_minrr = Field(self.sp_minrr)
         host.ent_maxrr = Field(self.sp_maxrr)
         host.sw_invert_signal = Field(self.chk_invert)
+        host.sw_stim_artifacts = Field(self.chk_stim)
         host.sw_artifact = Field(self.chk_artifact)
         host.ent_sg_target_fs = Field(self.sp_sg_fs)
         host.ent_sg_window_ms = Field(self.sp_sg_win, text=True)
@@ -274,7 +287,7 @@ class SettingsDialog(QtWidgets.QDialog):
         from ecg.core.models import FilterParams
         fp = FilterParams()
         self.ed_channel.setText(fp.channel)
-        self.sp_fs.setValue(float(fp.fs))
+        self.sp_fs.setValue(0)       # from the file
         self.sp_t0.setValue(float(fp.t_start))
         self.sp_t1.setValue(float(fp.t_end))
         self.sp_lp.setValue(float(fp.lp))

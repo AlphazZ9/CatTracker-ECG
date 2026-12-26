@@ -107,8 +107,11 @@ class RecordingDialog(QtWidgets.QDialog):
             return
         notes = self.txt_notes.toPlainText().strip()
         self.win.figures.session.recording_notes = notes
-        if _DB_AVAILABLE:
-            set_notes(path, notes)
+        if _DB_AVAILABLE and set_notes(path, notes) is False:
+            # The text is kept in the box: Save can be tried again.
+            self.win.set_status("Notes not saved: the registry is locked or not writable. "
+                                "Try Save again.")
+            return
         self.win.session_dirty = True
         self.win.set_status("Notes saved ✓")
 

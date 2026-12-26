@@ -26,7 +26,8 @@ from typing import TYPE_CHECKING, Any, Optional
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ecg.core.analysis import compare_segments, compute_segment_stats, segment_comparison_text
+from ecg.core.analysis import (compare_segments, compute_segment_stats, lf_min_duration_s,
+                               rmssd_limit_text, segment_comparison_text, short_window_text)
 from ecg.core.metric_families import by_family, family_of
 from ecg.core.models import MouseECG
 from ecg.core.segment_plan import (MAX_SEGMENTS, PAIRS, PAIRWISE, comparators_caption,
@@ -437,9 +438,19 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
             self.lbl_status.configure(text=f"⚠  {errs[0]}", text_color="#C62828")
         else:
             withheld = [s["label"] for s in segs if s.get("freq_withheld_reason")]
+            # LF too low for the window, RMSSD under what the sampling rate
+            # can tell apart: said, the values kept.
+            short = [s["label"] for s in segs if np.isfinite(s.get("lf_hf", np.nan))
+                     and short_window_text(None, lf, s.get("duration_s"))]
+            low = [s["label"] for s in segs
+                   if rmssd_limit_text(None, s.get("rmssd"), s.get("fs_hz"))]
             self.lbl_status.configure(
                 text="✓  " + "  ·  ".join(f"{s['label']}: {s['n_beats']} beats" for s in segs)
                      + (f"  ·  LF/HF withheld for {', '.join(withheld)}" if withheld else "")
+                     + (f"  ·  ⚠ LF/HF uncertain for {', '.join(short)} "
+                        f"(under {lf_min_duration_s(lf):.0f} s)" if short else "")
+                     + (f"  ·  ⚠ RMSSD limited by the sampling rate for {', '.join(low)}"
+                        if low else "")
                      + (f"  ·  ⚠ {n_flag} segment(s) to check" if n_flag else ""))
         self.render()
         self.redraw_plot()
@@ -468,6 +479,8 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
         rp = self.win.recording.detection.rpeaks_ok
         ok = br is not None and self.win.breathing.is_current()
         if ok:
+            from ecg.io.breathing_export import rr_options
+            rr_opts = rr_options(self.win.figures)
             review = resp.exclusions(an)
             t_all, each_all = resp.rate_series(br, review)
             _t2, trend_all = rate_trend(br, review=review)
@@ -484,7 +497,8 @@ class CompareTab(CompareMoreMixin, QtWidgets.QScrollArea):
             s.update(resp.breath_metrics(br, lo, hi, review=review))
             if fs:
                 try:
-                    s.update(bh.coupling_metrics(bh.coupling(br, rp, float(fs), review, lo, hi)))
+                    s.update(bh.coupling_metrics(bh.coupling(br, rp, float(fs), review, lo, hi,
+                                                             **rr_opts)))
                 except Exception as exc:     # the other rows stay
                     log.debug("compare: breathing coupling: %s", exc)
         return ok
